@@ -267,32 +267,11 @@ static void checkProbeShapes(void) {
         waitFor(&finished);
     }
     replyError = nil;
-    reply = ^NSData *(NSURLRequest *request) { return json(@{@"code": @2001, @"subcode": @0,
-        @"data": @{@"song": @{@"itemlist": @[]}}}); };
+    reply = ^NSData *(NSURLRequest *request) {
+        return json(@{@"code": @0, @"req": @{@"code": @2001, @"data": @{@"body": @{@"song": @{@"list": @[]}}}}});
+    };
     SGLyricsRequestContext *context = [SGLyricsRequestContext new];
     CHECK(!probeAnswer(SGQQMusicAsk, context) && context.failed);
-    for (NSNumber *lyricCode in @[@10006, @0]) {
-        __block BOOL plain = NO;
-        reply = ^NSData *(NSURLRequest *request) {
-            if ([request.URL.host isEqual:@"c.y.qq.com"]) {
-                CHECK([[request valueForHTTPHeaderField:@"Referer"] isEqual:@"https://y.qq.com/"]);
-                return json(@{@"code": @0, @"subcode": @0, @"data": @{@"song": @{@"itemlist": @[
-                    @{@"id": @"21", @"name": @"Fixture", @"singer": @"Singer"}]}}});
-            }
-            NSString *wire = [[NSString alloc] initWithData:request.HTTPBody encoding:NSUTF8StringEncoding];
-            if ([wire containsString:@"CgiGetTrackInfo"]) return json(@{@"code": @0, @"req": @{@"code": @0, @"data": @{@"tracks": @[
-                @{@"id": @21, @"name": @"Fixture", @"singer": @[@{@"name": @"Singer"}], @"interval": @206}]}}});
-            CHECK([wire containsString:plain ? @"\"qrc\":0" : @"\"qrc\":1"]);
-            NSString *lyric = plain ? @"WzAwOjAxXUxSQw==" : @"9BCD223398A0FF7E";
-            plain = YES;
-            return json(@{@"code": @0, @"music.musichallSong.PlayLyricInfo.GetPlayLyricInfo":
-                @{@"code": lyricCode, @"data": @{@"lyric": lyric}}});
-        };
-        context = [SGLyricsRequestContext new];
-        SGLyricsResult *result = probeAnswer(SGQQMusicAsk, context);
-        if (lyricCode.integerValue) CHECK(!result && context.failed);
-        else CHECK(result.synced && [result.texts.firstObject isEqual:@"LRC"] && !context.failed);
-    }
     replyStatus = 404;
     reply = ^NSData *(NSURLRequest *request) {
         return json(@{@"success": @NO, @"error": @"Lyrics not found", @"code": @"NOT_FOUND"});
@@ -310,19 +289,11 @@ static void checkProbeShapes(void) {
     CHECK(!probeAnswer(SGGenieAsk, context) && !context.failed);
     reply = ^NSData *(NSURLRequest *request) {
         if ([request.URL.path containsString:@"search"]) return json(@{@"code": @200, @"result": @{@"songs": @[
-            @{@"id": @4, @"name": @"Fixture", @"duration": @200000, @"artists": @[@{@"name": @"Singer"}]},
-            @{@"id": @5, @"name": @"Fixture", @"duration": @201000, @"artists": @[@{@"name": @"Singer"}]},
-            @{@"id": @6, @"name": @"Fixture", @"duration": @202000, @"artists": @[@{@"name": @"Singer"}]}]}});
-        if ([request.URL.query containsString:@"id=5"]) { replyStatus = 429; return nil; }
-        CHECK([request.URL.query containsString:@"id=4"]);
+            @{@"id": @4, @"name": @"Fixture", @"duration": @200000, @"artists": @[@{@"name": @"Singer"}]}]}});
         return json(@{@"code": @200, @"lrc": @{@"lyric": @"[00:01]Only line timing"}});
     };
     context = [SGLyricsRequestContext new];
-    NSTimeInterval started = NSDate.date.timeIntervalSince1970;
-    SGLyricsResult *saved = probeAnswer(SGNetEaseAsk, context);
-    CHECK(saved.synced && [saved.texts.firstObject isEqual:@"Only line timing"] && !context.failed);
-    CHECK(context.rateLimitUntil >= started + 7 && context.rateLimitUntil <= NSDate.date.timeIntervalSince1970 + 7);
-    replyStatus = 200;
+    CHECK(!probeAnswer(SGNetEaseAsk, context) && !context.failed);
     fixtureISRC = @"FIXTUREISRC";
     reply = ^NSData *(NSURLRequest *request) {
         if ([request.URL.path isEqual:@"/s/FIXTUREISRC.ttml"]) { replyStatus = 404; return nil; }
@@ -511,7 +482,7 @@ int main(void) {
         waitFor(&finished);
         reply = ^NSData *(NSURLRequest *request) {
             CHECK(request.timeoutInterval == 3);
-            if ([request.URL.path isEqual:@"/api/cloudsearch/pc"]) return json(@{@"result": @{@"songs": @[
+            if ([request.URL.path isEqual:@"/api/search/get"]) return json(@{@"result": @{@"songs": @[
                 @{@"id": @1, @"name": @"Different", @"duration": @200000, @"artists": @[@{@"name": @"Singer"}]},
                 @{@"id": @2, @"name": @"Fixture (Live)", @"duration": @200000, @"artists": @[@{@"name": @"Singer"}]},
                 @{@"id": @3, @"name": @42, @"duration": @200000, @"artists": @[@{@"name": @"Singer"}]},

@@ -18,7 +18,6 @@
 #import "../../harness-fail.h"
 #import "../../harness-wait.h"
 #import "../../timer-lifecycle.h"
-#import "../../../NativeDownloads/src/UI/PixiePageNavigation.h"
 #import "Core/SGCore.h"
 #import "Settings/SGModPage.h"
 #import "Shared/Player/PlayerState.h"
@@ -26,31 +25,6 @@
 #import "Shared/ListeningStats/SGPlayLog.h"
 
 extern id<SGPlayerStateObserver> SGHarnessObserver;
-
-static BOOL voiceOver;
-BOOL UIAccessibilityIsVoiceOverRunning(void) { return voiceOver; }
-@interface UIViewController (StoryActions)
-- (void)held:(UILongPressGestureRecognizer *)hold;
-- (void)dragged:(UIPanGestureRecognizer *)pan;
-- (void)tick:(CADisplayLink *)link;
-- (void)shareCard;
-@end
-@interface StoryClock : NSObject
-@property CFTimeInterval timestamp;
-@end
-@implementation StoryClock @end
-@interface StoryPan : UIPanGestureRecognizer
-@property UIGestureRecognizerState phase;
-@end
-@implementation StoryPan
-- (UIGestureRecognizerState)state { return self.phase; }
-@end
-@interface StoryHold : UILongPressGestureRecognizer
-@property UIGestureRecognizerState phase;
-@end
-@implementation StoryHold
-- (UIGestureRecognizerState)state { return self.phase; }
-@end
 
 static void findViews(UIView *root, Class kind, NSMutableArray *found) {
     if ([root isKindOfClass:kind]) [found addObject:root];
@@ -104,7 +78,7 @@ static UIDocumentPickerViewController *SGHarnessPicker;
     NSArray<NSString *> *actions = [args subarrayWithRange:NSMakeRange(1, args.count - 1)];
     // erase and seed go before the page is built, so it opens on them.
     for (NSString *action in actions) if ([@[@"erase", @"seed", @"showcase"] containsObject:action]) [self run:action];
-    self.nav = SAPFallbackPageStack(SGListeningStatsPage());
+    self.nav = [[UINavigationController alloc] initWithRootViewController:SGListeningStatsPage()];
     self.window.rootViewController = self.nav;
     [self.window makeKeyAndVisible];
     __block NSUInteger i = 0;
@@ -371,40 +345,9 @@ static UIDocumentPickerViewController *SGHarnessPicker;
         HARNESS_CHECK(link.paused);
         [story viewDidAppear:NO];
         HARNESS_CHECK(!link.paused);
-        voiceOver = YES;
-        [center postNotificationName:UIAccessibilityVoiceOverStatusDidChangeNotification object:nil];
-        HARNESS_CHECK(link.paused);
-        voiceOver = NO;
-        [center postNotificationName:UIAccessibilityVoiceOverStatusDidChangeNotification object:nil];
-        HARNESS_CHECK(!link.paused);
-        for (UIGestureRecognizer *gesture in @[[StoryHold new],[StoryPan new]]) {
-            for (NSNumber *phase in @[@(UIGestureRecognizerStateBegan),@(UIGestureRecognizerStateCancelled)]) {
-                [gesture setValue:phase forKey:@"phase"];
-                if ([gesture isKindOfClass:UIPanGestureRecognizer.class]) [story dragged:(id)gesture];
-                else [story held:(id)gesture];
-                HARNESS_CHECK(link.paused == (phase.integerValue == UIGestureRecognizerStateBegan));
-            }
-        }
-        UIView *strip = [story valueForKey:@"strip"];
-        NSUInteger count = [[story valueForKey:@"count"] unsignedIntegerValue];
-        for (NSUInteger i=1;i<count;i++) [strip accessibilityIncrement];
-        StoryClock *clock = [StoryClock new];
-        clock.timestamp = 1; [story tick:(id)clock];
-        clock.timestamp = 8; [story tick:(id)clock];
-        HARNESS_CHECK(link.paused);
-        [strip accessibilityDecrement];
-        HARNESS_CHECK(!link.paused);
-        [story shareCard];
-        HARNESS_CHECK(link.paused);
         SGHarnessEndTimerCapture();
-        HarnessWhen(@"share sheet", ^BOOL { return [story.presentedViewController isKindOfClass:UIActivityViewController.class] && !story.presentedViewController.transitionCoordinator; }, ^{
-            UIActivityViewController *sheet = (id)story.presentedViewController;
-            [sheet dismissViewControllerAnimated:NO completion:^{
-                HARNESS_CHECK(!link.paused);
-                puts("PASS recap display link lifecycle, accessibility, final card and sharing");
-                exit(0);
-            }];
-        });
+        puts("PASS recap display link pauses in background and resumes only when visible");
+        exit(0);
     }];
 }
 

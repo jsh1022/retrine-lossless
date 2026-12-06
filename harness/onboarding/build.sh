@@ -21,7 +21,6 @@ xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fo
     "$SRC"/Settings/SGModPage.m "$SRC"/Settings/SGSettingsSearch.m "$SRC"/Settings/SGSettingsIndex.m "$SRC"/Settings/SGGlowSwitch.m \
     "$SRC"/Settings/SGPage.m "$SRC"/Settings/SGPageStyle.m \
     "$SRC"/Core/SGLog.m "$SRC"/Core/SGPrefs.m "$SRC"/Core/SGLocalize.m "$SRC"/Core/SGViewTree.m "$SRC"/Core/SGGlass.m \
-    "$SRC/Core/SGLegacyGlass.m" "$SRC/Core/SGGlassTouch.m" \
     "$SRC"/Core/SGBackdrop.m "$SRC"/Core/SGFlagForce.m \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework CoreImage -framework Foundation \
     -o "$OUT/OnboardingHarness.app/OnboardingHarness"

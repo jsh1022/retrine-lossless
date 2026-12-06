@@ -15,17 +15,12 @@
 // Threading: main thread only.
 #import <UIKit/UIKit.h>
 
-static const CFTimeInterval SGRFlowRecolorDuration = 1.2;
-
-NS_ASSUME_NONNULL_BEGIN
 @interface SGRFlowLayer : CALayer
 // Five colors, as -[SGRPalette flowColors] gives them: top left, top right, bottom left, bottom right,
 // the whole artwork's. Animated, they blend into the new ones where the discs are.
 - (void)setColors:(NSArray<UIColor *> *)colors animated:(BOOL)animated;
-- (void)setColors:(NSArray<UIColor *> *)colors animated:(BOOL)animated completion:(void (^ _Nullable)(void))completion;
 // The color under the discs, darker than the artwork's main one; nil before any colors are set.
-@property (nonatomic, readonly, nullable) UIColor *baseColor;
+@property (nonatomic, readonly) UIColor *baseColor;
 // Drifting, or held still where it is. Off to begin with.
 @property (nonatomic) BOOL moving;
 @end
-NS_ASSUME_NONNULL_END

@@ -74,7 +74,6 @@ SPTPlayerTrack *SGKaraokeTrackFor(NSString *trackID) { return nil; }
 NSString *SGLyricsTranslationLanguage(void) { return nil; }
 NSInteger SGKaraokeDelayMs(void) { return [NSUserDefaults.standardUserDefaults integerForKey:SGKeyLyricsDelay]; }
 NSNotificationName const SGLyricsOffsetsDidChangeNotification = @"harness.offsets";
-NSNotificationName const SGPlayerSpeedDidChangeNotification = @"harness.speedChanged";
 NSNotificationName const SGLyricsPinDidChangeNotification = @"harness.pin";
 NSNotificationName const SGLyricsSourceChosenNotification = @"harness.choice";
 static NSString *sg_pinKey;

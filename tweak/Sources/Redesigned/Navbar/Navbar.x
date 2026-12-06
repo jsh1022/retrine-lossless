@@ -29,7 +29,7 @@ static const CGFloat kIconSize = 24;
 static const CGFloat kIconTop = 12.5;
 static const CGFloat kLabelTop = 35;
 static const CGFloat kLabelHeight = 14;
-static char kCustomKey, kOrderKey, kCompositionKey, kApartKey, kPresentationKey, kLastStockIDKey;
+static char kCustomKey, kOrderKey, kApartKey, kPresentationKey, kLastStockIDKey;
 
 NSString *SGRLastStockID(UIView *source) {
     return objc_getAssociatedObject(source, &kLastStockIDKey);
@@ -174,15 +174,24 @@ static UIView *iconView(NSDictionary *entry) {
 
 // Spotify's items are told apart by the label under the icon: it survives the element views being
 // rebuilt, and it is the name the Navbar page lists them under.
-static NSString *measureItem(UIView *item, SGRTabItemPass *pass) {
-    SGRTabItemViews *views = SGRTabViewsFor(item, pass);
-    UIView *icon = views.sizingIcon;
-    UILabel *label = views.label;
+static NSString *stockID(UIView *item) {
+    __block NSString *text = nil;
+    SGForEachView(item, ^(UIView *v) {
+        if (!text && [v isKindOfClass:UILabel.class] && ((UILabel *)v).text.length) text = ((UILabel *)v).text;
+    });
+    return text;
+}
+
+static void measureItem(UIView *item) {
+    __block UIView *icon = nil, *label = nil;
+    SGForEachView(item, ^(UIView *v) {
+        if (!icon && [NSStringFromClass(v.class) containsString:@"IconView"] && v.bounds.size.width > 1) icon = v;
+        if (!label && [v isKindOfClass:UILabel.class] && ((UILabel *)v).text.length) label = v;
+    });
     if (icon) sg_iconBox = SGFrameIn(icon, item);
-    if (!label) return nil;
+    if (!label) return;
     sg_labelBox = SGFrameIn(label, item);
-    if (!sg_tabFont) sg_tabFont = label.font;
-    return label.text;
+    if (!sg_tabFont) sg_tabFont = ((UILabel *)label).font;
 }
 
 static NSMutableDictionary<NSString *, SGRTabItemView *> *customItems(UIStackView *stack) {
@@ -194,7 +203,7 @@ static NSMutableDictionary<NSString *, SGRTabItemView *> *customItems(UIStackVie
     return items;
 }
 
-void SGRComposeTabBar(UIView *tabBar, SGRTabItemPass *pass) {
+void SGRComposeTabBar(UIView *tabBar) {
     UIStackView *stack = SGRowIn(tabBar);
     if (!stack) return;
     sg_navbarRoot = tabBar;
@@ -206,7 +215,7 @@ void SGRComposeTabBar(UIView *tabBar, SGRTabItemPass *pass) {
     NSArray *arranged = stack.arrangedSubviews;
     for (UIView *item in arranged) {
         if ([item isKindOfClass:SGRTabItemView.class]) continue;
-        NSString *ident = measureItem(item, pass);
+        NSString *ident = stockID(item);
         if (ident) {
             objc_setAssociatedObject(item, &kLastStockIDKey, ident, OBJC_ASSOCIATION_COPY_NONATOMIC);
         } else {
@@ -218,6 +227,7 @@ void SGRComposeTabBar(UIView *tabBar, SGRTabItemPass *pass) {
         stockViews[key] = item;
         [slots addObject:key];
         [stockItems addObject:item];
+        measureItem(item);
     }
     SGRObserveNavbarStock(slots, fullyLabelled);
 
@@ -227,19 +237,6 @@ void SGRComposeTabBar(UIView *tabBar, SGRTabItemPass *pass) {
     BOOL enabled = SGEnabled(SGRKeyNavbar);
     SGRNavbarGroups *groups = enabled ? SGRReadNavbarGroups(NSUserDefaults.standardUserDefaults, slots) : nil;
     NSArray *visible = SGRVisibleNavbarGroups(groups, slots, enabled, NULL);
-    NSArray *inputs = @[stockViews, visible];
-    if (sg_row == stack && [inputs isEqual:objc_getAssociatedObject(stack, &kCompositionKey)]) {
-        NSArray *order = objc_getAssociatedObject(stack, &kOrderKey);
-        BOOL intact = YES;
-        for (UIView *item in stockItems) {
-            if (item.hidden == [order containsObject:item]) { intact = NO; break; }
-        }
-        for (UIView *item in order) {
-            if (![arranged containsObject:item]) { intact = NO; break; }
-        }
-        if (intact) return;
-    }
-    objc_setAssociatedObject(stack, &kCompositionKey, inputs, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     for (NSUInteger group = 0; group < visible.count; group++) {
         for (NSDictionary *entry in visible[group]) {
             id ident = entry[SGRNavbarID];
@@ -269,7 +266,7 @@ void SGRComposeTabBar(UIView *tabBar, SGRTabItemPass *pass) {
     // Items of the mod's own join the stack at the end, where they are past whatever Spotify
     // counts, and Spotify's own keep the places it gave them.
     for (UIView *item in wanted) {
-        if ([item isKindOfClass:SGRTabItemView.class] && ![arranged containsObject:item]) [stack addArrangedSubview:item];
+        if ([item isKindOfClass:SGRTabItemView.class] && item.superview != stack) [stack addArrangedSubview:item];
     }
     // Split tabs go to the end, each group in the list's order. With nothing left in the main group they
     // are the bar's one group.

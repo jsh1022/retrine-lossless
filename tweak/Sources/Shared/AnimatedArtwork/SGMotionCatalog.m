@@ -250,12 +250,6 @@ static NSNumber *albumExplicit(id rating) {
     return nil;
 }
 
-static NSNumber *releaseDateYear(id date) {
-    if (![date isKindOfClass:NSString.class] || [date rangeOfString:@"^[0-9]{4}(-[0-9]{2}(-[0-9]{2})?)?$"
-        options:NSRegularExpressionSearch].location == NSNotFound) return nil;
-    return @([[date substringToIndex:4] integerValue]);
-}
-
 NSDictionary *SGMotionAlbumNotesIn(NSArray *records, NSString *artist, NSString *album, NSDictionary *edition) {
     NSString *artistKey = plain(artist), *editionKey = plain(album);
     NSString *identity = [NSString stringWithFormat:@"notes %@ by %@", album, artist];
@@ -283,7 +277,9 @@ NSDictionary *SGMotionAlbumNotesIn(NSArray *records, NSString *artist, NSString 
             [NSString stringWithFormat:@"Apple id=%@ trackCount=%@ releaseDate=%@ contentRating=%@ editorialNotes.short=%d standard=%d",
                 dig(record, @"id"), count, date, rating ?: @"absent (clean)",
                 dig(attributes, @"editorialNotes/short") != nil, dig(attributes, @"editorialNotes/standard") != nil]);
-        NSNumber *explicit = albumExplicit(rating), *year = releaseDateYear(date);
+        NSNumber *explicit = albumExplicit(rating), *year = nil;
+        if ([date isKindOfClass:NSString.class] && [date rangeOfString:@"^[0-9]{4}(-[0-9]{2}(-[0-9]{2})?)?$"
+            options:NSRegularExpressionSearch].location != NSNotFound) year = @([[date substringToIndex:4] integerValue]);
         if (![count isKindOfClass:NSNumber.class] || ![edition[@"trackCount"] isEqualToNumber:count] ||
             !year || ![edition[@"releaseYear"] isEqualToNumber:year]) {
             reason = @"trackCount/releaseYear missing or mismatch";
@@ -826,39 +822,6 @@ static BOOL containsSong(id record, NSString *song, NSString *artist) {
     return NO;
 }
 
-static const NSInteger kYearSlack = 1;
-
-static NSInteger positiveIntegerCount(id value) {
-    if (![value isKindOfClass:NSNumber.class] || CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID() ||
-        !isfinite([value doubleValue]) || [value compare:@(NSIntegerMax)] == NSOrderedDescending) return 0;
-    NSInteger n = [value integerValue];
-    return n > 0 && [value isEqualToNumber:@(n)] ? n : 0;
-}
-
-static id explicitCleanPair(NSArray *records) {
-    if (records.count != 2) return nil;
-    id a = records[0], b = records[1];
-    id ra = dig(a, @"attributes/contentRating"), rb = dig(b, @"attributes/contentRating");
-    if (!(([ra isEqual:@"explicit"] && [rb isEqual:@"clean"]) || ([rb isEqual:@"explicit"] && [ra isEqual:@"clean"]))) return nil;
-    NSString *artist = coverKey(dig(a, @"attributes/artistName")), *name = releaseKey(dig(a, @"attributes/name"));
-    if (!artist.length || ![artist isEqual:coverKey(dig(b, @"attributes/artistName"))] ||
-        !name.length || ![name isEqual:releaseKey(dig(b, @"attributes/name"))]) return nil;
-    NSInteger count = positiveIntegerCount(dig(a, @"attributes/trackCount"));
-    if (!count || count != positiveIntegerCount(dig(b, @"attributes/trackCount"))) return nil;
-    NSInteger ya = releaseDateYear(dig(a, @"attributes/releaseDate")).integerValue;
-    NSInteger yb = releaseDateYear(dig(b, @"attributes/releaseDate")).integerValue;
-    if (!ya || !yb || labs(ya - yb) > kYearSlack) return nil;
-    NSString *va = videoOf(dig(a, @"attributes/editorialVideo")), *vb = videoOf(dig(b, @"attributes/editorialVideo"));
-    if (va.length && vb.length && ![va isEqual:vb]) return nil;
-    return !va.length && vb.length ? b : a;
-}
-
-static NSArray *editionsWithCount(NSArray *records, NSNumber *tracks) {
-    NSMutableArray *counted = [NSMutableArray array];
-    for (id record in records) if (positiveIntegerCount(dig(record, @"attributes/trackCount")) == tracks.integerValue) [counted addObject:record];
-    return counted;
-}
-
 // `withSingles` is the last resort, once neither the album nor the song found a release in a final result. `tracks` is
 // Spotify's track count for the album, nil when unknown. `several` (when given) is set when more than one release had
 // the title: the answer then belongs to Spotify's edition, not to the title.
@@ -882,10 +845,10 @@ static NSString *coverVideo(NSArray *records, NSString *album, NSString *artist,
     // Neither a shared recording nor a shared name makes one moving release the right one. Spotify's track count can:
     // Apple has Bruno Mars' "Doo-Wops & Hooligans" with Spotify's ten tracks (moving) and with two bonus tracks (still).
     if (found.count > 1 && several) *several = YES;
-    if (found.count > 1) {
-        NSArray *eligible = tracks.integerValue > 0 ? editionsWithCount(found, tracks) : found;
-        id winner = eligible.count == 1 ? eligible.firstObject : explicitCleanPair(eligible);
-        if (winner) [found setArray:@[winner]];
+    if (found.count > 1 && tracks.integerValue > 0) {
+        NSMutableArray *counted = [NSMutableArray array];
+        for (id record in found) if ([dig(record, @"attributes/trackCount") isEqual:tracks]) [counted addObject:record];
+        if (counted.count == 1) found = counted;
     }
     *matches = found.count;
     if (found.count > 1) return nil;
@@ -901,7 +864,7 @@ static const NSUInteger kCoverSearchLimit = 10;
 static void songCoverRecords(NSString *term, void (^done)(NSArray *records)) {
     lookUp([@"cover-tracks\n" stringByAppendingString:coverKey(term)], done, ^(void (^answer)(id, BOOL)) {
         NSString *url = [NSString stringWithFormat:@"%@?term=%@&types=albums&limit=%lu&extend=editorialVideo"
-            "&include%%5Balbums%%5D=tracks&fields%%5Bsongs%%5D=name,artistName&fields%%5Balbums%%5D=name,artistName,isSingle,editorialVideo,releaseDate,trackCount,contentRating", kSearch, escaped(term), (unsigned long)kCoverSearchLimit];
+            "&include%%5Balbums%%5D=tracks&fields%%5Bsongs%%5D=name,artistName&fields%%5Balbums%%5D=name,artistName,isSingle,editorialVideo,releaseDate,trackCount", kSearch, escaped(term), (unsigned long)kCoverSearchLimit];
         askCatalog(url, @"results/albums/data", YES, ^(NSArray *records, BOOL answered) { answer(records, answered); });
     });
 }
@@ -1015,24 +978,15 @@ static BOOL creditedTo(id record, NSArray<NSString *> *artists) {
 // A recording can be on several editions that share the edition-stripped name: the 2016 Moana soundtrack's ISRCs are on
 // its standard and deluxe editions (moving) and on its Japanese, Korean and Maori editions (still). Spotify's whole title,
 // then its album artists, choose among them; a step that would leave none is skipped.
-static NSArray *closestEditions(NSArray *records, NSString *album, NSArray *artists, NSNumber *tracks) {
+static NSArray *closestEditions(NSArray *records, NSString *album, NSArray *artists) {
     NSMutableArray *named = [NSMutableArray array], *credited = [NSMutableArray array];
     for (id record in records) if (sameRelease(record, coverKey(album))) [named addObject:record];
     if (named.count) records = named;
     for (id record in records) if (creditedTo(record, artists)) [credited addObject:record];
-    if (credited.count) records = credited;
-    NSMutableDictionary *byID = [NSMutableDictionary dictionary];
-    for (id record in records) {
-        NSString *identifier = record[@"id"];
-        if (!byID[identifier] || (!videoOf(dig(byID[identifier], @"attributes/editorialVideo")) &&
-                                  videoOf(dig(record, @"attributes/editorialVideo")))) byID[identifier] = record;
-    }
-    NSArray *distinct = byID.allValues;
-    id winner = explicitCleanPair(tracks.integerValue > 0 ? editionsWithCount(distinct, tracks) : distinct);
-    return winner ? @[winner] : records;
+    return credited.count ? credited : records;
 }
 
-static void recordingCover(NSString *track, NSString *album, NSString *uri, NSUInteger generation, CoverAnswer answer) {
+static void recordingCover(NSString *track, NSString *album, NSArray *artists, NSUInteger generation, CoverAnswer answer) {
     if (!SGSpotifyValidURI(track, @"track")) {
         SGLog(@"motion: ISRC not read for %@: no track URI", album);
         answer(nil, NO);
@@ -1073,7 +1027,7 @@ static void recordingCover(NSString *track, NSString *album, NSString *uri, NSUI
             SGLog(@"motion: %@ ISRC %@: %lu matching records (%@)", track, isrc, (unsigned long)albums.count,
                   complete ? @"complete" : @"incomplete catalog reply");
             if (!complete || !albums.count) { answer(nil, complete); return; }
-            selectIdentifierCover(closestEditions(albums, album, albumFact(uri, @"artists"), albumFact(uri, @"tracks")), answer);
+            selectIdentifierCover(closestEditions(albums, album, artists), answer);
         });
     });
 }
@@ -1101,6 +1055,7 @@ static void albumYear(NSString *uri, void (^done)(NSNumber *year)) {
 // title search after a still edition takes a release by its year or not at all. Two catalogs' dates for one release can
 // fall either side of a new year, never ten years apart (the 2016 and 2026 "Moana (Original Motion Picture
 // Soundtrack)").
+static const NSInteger kYearSlack = 1;
 static NSArray *inYear(NSArray *records, NSNumber *year) {
     if (!year || ![records isKindOfClass:NSArray.class]) return records;
     NSMutableArray *kept = [NSMutableArray array];
@@ -1154,7 +1109,7 @@ static void identifierCover(NSString *uri, NSString *album, NSString *track, CGF
         NSString *recording = track ?: result;
         NSString *key = [NSString stringWithFormat:@"album\nrecording\n%@\n%@\n%@", uri, recording, coverKey(album)];
         lookUp(key, ^(id record) { deliver(record, sg_kept[key] == NSNull.null); }, ^(CoverAnswer resolve) {
-            recordingCover(recording, album, uri, generation, resolve);
+            recordingCover(recording, album, albumFact(uri, @"artists"), generation, resolve);
         });
     }, ^(CoverAnswer answer) {
         SGSpotifyMetadataRequestAllowConstrained(path, nil, SGFlag(SGKeyMotionLowData, NO), ^(NSData *data, NSInteger status, NSError *error) {
@@ -1230,12 +1185,13 @@ static id mergeRecord(id a, id b) {
 }
 
 // A full page may have left out the album beside its single, so only a complete result may fall back to one.
-static SGRowVideo rowVideoIndex(NSArray *records, NSString *artist, NSString *album, NSNumber *tracks, NSString **exactVideo, BOOL *identified) {
+static SGRowVideo rowVideoIndex(NSArray *records, NSString *artist, NSString *album, NSString **exactVideo, BOOL *identified) {
     *identified = NO;
-    NSMutableArray *candidates = [NSMutableArray array], *exactArtists = [NSMutableArray array];
+    NSMutableArray *candidates = [NSMutableArray array], *videos = [NSMutableArray array];
     BOOL single = [album hasSuffix:@" - single"], complete = records.count < kCoverSearchLimit;
     NSString *singleVideo = nil;
     NSUInteger singles = 0;
+    NSUInteger exactReleases = 0;
     for (id record in records) {
         if (!sameRelease(record, album)) continue;
         id isSingle = dig(record, @"attributes/isSingle");
@@ -1246,29 +1202,23 @@ static SGRowVideo rowVideoIndex(NSArray *records, NSString *artist, NSString *al
             }
             continue;
         }
-        if ([coverKey(dig(record, @"attributes/artistName")) isEqual:artist]) [exactArtists addObject:record];
+        NSString *video = videoOf(dig(record, @"attributes/editorialVideo"));
+        if ([coverKey(dig(record, @"attributes/artistName")) isEqual:artist]) {
+            *identified = YES;
+            *exactVideo = ++exactReleases == 1 ? video : nil;
+        }
         if (!single && ![isSingle isEqual:@NO]) continue;
         [candidates addObject:record];
-    }
-    if (exactArtists.count) {
-        *identified = YES;
-        NSArray *eligible = exactArtists.count > 1 && tracks.integerValue > 0 ? editionsWithCount(exactArtists, tracks) : exactArtists;
-        id record = eligible.count == 1 ? eligible.firstObject : explicitCleanPair(eligible);
-        *exactVideo = videoOf(dig(record, @"attributes/editorialVideo"));
+        [videos addObject:video ?: (id)NSNull.null];
     }
     if (!*identified && !candidates.count && singles == 1 && singleVideo) {
         *identified = YES;
         *exactVideo = singleVideo;
     }
     if (*identified || !candidates.count) return nil;
-    if (candidates.count > 1 && tracks.integerValue > 0) [candidates setArray:editionsWithCount(candidates, tracks)];
-    id winner = explicitCleanPair(candidates);
-    NSMutableArray *videos = [NSMutableArray array];
-    if (winner) [videos addObject:videoOf(dig(winner, @"attributes/editorialVideo")) ?: (id)NSNull.null];
     NSMutableDictionary *exact = [NSMutableDictionary dictionary], *featured = [NSMutableDictionary dictionary];
     for (NSUInteger i = 0; i < candidates.count; i++) {
-        if (!winner) [videos addObject:videoOf(dig(candidates[i], @"attributes/editorialVideo")) ?: (id)NSNull.null];
-        NSNumber *release = winner ? @0 : @(i);
+        NSNumber *release = @(i);
         id tracks = dig(candidates[i], @"relationships/tracks/data");
         if (![tracks isKindOfClass:NSArray.class]) continue;
         for (id track in tracks) {
@@ -1307,11 +1257,10 @@ void SGMotionAlbumRowMatcher(NSString *albumArtist, NSString *album, NSString *u
     NSString *albumKey = coverKey(album);
     songCoverRecords(album, ^(NSArray *records) {
         if (!records || generation != sg_generation) { ready(nil); return; }
-        NSNumber *tracks = albumFact(uri, @"tracks");
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
             NSString *exact = nil;
             BOOL identified;
-            SGRowVideo lookup = rowVideoIndex(records, coverKey(albumArtist), albumKey, tracks, &exact, &identified);
+            SGRowVideo lookup = rowVideoIndex(records, coverKey(albumArtist), albumKey, &exact, &identified);
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (generation != sg_generation) { ready(nil); return; }
                 if (verifiedClip(uri)) { ready(nil); deliver(nil); return; }
@@ -1341,11 +1290,11 @@ void SGMotionAlbumRowMatcher(NSString *albumArtist, NSString *album, NSString *u
 
 // Cache values: URL for a clip, @NO for an identified release without video, nil for no match.
 // `year`, when given, holds the title search to Apple's releases of that year (inYear) and keeps its answers apart.
-// Only clips survive changes to the edition matching rules.
+// "5" and older stills and misses were decided before Spotify's track count told same-named editions apart: asked again.
 static NSString *releaseTitleKey(NSString *artistKey, NSString *albumKey) {
-    NSString *base = [NSString stringWithFormat:@"album\n7\n%@\n%@", artistKey, albumKey];
+    NSString *base = [NSString stringWithFormat:@"album\n6\n%@\n%@", artistKey, albumKey];
     if (sg_kept[base]) return base;
-    for (NSString *version in @[@"6", @"5", @"4"]) {
+    for (NSString *version in @[@"5", @"4"]) {
         NSString *legacy = [NSString stringWithFormat:@"album\n%@\n%@\n%@", version, artistKey, albumKey];
         if ([sg_kept[legacy] isKindOfClass:NSURL.class]) return legacy;
     }
@@ -1367,9 +1316,9 @@ static SGMotionTicket *requestCover(NSString *artist, NSString *album, NSString 
     NSString *key = base;
     if (needsSong) {
         NSString *song = [NSString stringWithFormat:@"%@\n%@\n%@", artistKey, albumKey, songKey];
-        key = [@"album\nsong10\n" stringByAppendingString:song];
+        key = [@"album\nsong9\n" stringByAppendingString:song];
         if (!sg_kept[key] || sg_kept[key] == NSNull.null) {
-            for (NSString *prefix in @[@"album\nsong9\n", @"album\nsong8\n", @"album\nsong7\n", @"album\nsong4\n"]) {
+            for (NSString *prefix in @[@"album\nsong8\n", @"album\nsong7\n", @"album\nsong4\n"]) {
                 NSString *older = [prefix stringByAppendingString:song];
                 if ([sg_kept[older] isKindOfClass:NSURL.class]) { key = older; break; }
             }
@@ -1407,16 +1356,6 @@ static SGMotionTicket *requestCover(NSString *artist, NSString *album, NSString 
         NSNumber *tracks = albumFact(albumURI, @"tracks") ?: @0;
         NSString *(^edition)(NSString *) = ^NSString *(NSString *title) { return [title stringByAppendingFormat:@"\ntracks\n%@", tracks]; };
         id kept = sg_kept[k] ?: sg_kept[edition(b)] ?: sg_kept[edition(k)];
-        if (!kept) {
-            for (NSString *scoped in @[k, edition(b), edition(k)]) {
-                NSString *oldPrefix, *prefix;
-                if ([scoped hasPrefix:(prefix = @"album\n7\n")]) oldPrefix = @"album\n6\n";
-                else if ([scoped hasPrefix:(prefix = @"album\nsong10\n")]) oldPrefix = @"album\nsong9\n";
-                else continue;
-                id old = sg_kept[[oldPrefix stringByAppendingString:[scoped substringFromIndex:prefix.length]]];
-                if ([old isKindOfClass:NSURL.class]) { kept = old; break; }
-            }
-        }
         if (kept) { deliver(kept == NSNull.null ? nil : kept, NO); return; }
         // A header (or its notes) may already have fetched the title's records. They are a title's evidence, so they
         // answer only where a title search would: after the identifiers, never in their place.

@@ -6,7 +6,6 @@ trap 'rm -rf "$OUT"' EXIT
 SDK=$(xcrun --sdk macosx --show-sdk-path)
 xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -isysroot "$SDK" \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -I"$HERE/../../tweak/Sources" \
-    "$HERE/../native-glass-mode.m" "$HERE/../../tweak/Sources/Core/SGLegacyGlass.m" "$HERE/../../tweak/Sources/Core/SGGlassTouch.m" -framework CoreGraphics \
     "$HERE/check.m" "$HERE/../../tweak/Sources/Core/SGGlass.m" -framework UIKit -framework QuartzCore -framework Foundation -o "$OUT/signing-check"
 for launch in tour after-restart already-warned; do
     "$OUT/signing-check" "$launch" "$OUT/defaults.plist"

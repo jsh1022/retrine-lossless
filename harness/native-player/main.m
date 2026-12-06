@@ -11,7 +11,6 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import "Native/Player/NowPlaying.h"
-#import "Native/Appearance/Appearance.h"
 #import "Core/SGBackdrop.h"
 #import "Shared/Gestures/Gestures.h"
 #import "../harness-fail.h"
@@ -389,14 +388,6 @@ static void runSponsorBlockChecks(UIWindow *window) {
     [self.window makeKeyAndVisible];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         NSArray<NSString *> *arguments = NSProcessInfo.processInfo.arguments;
-        if ([arguments containsObject:@"native-ui"]) {
-            extern void CheckNativeUI(UIWindow *, void (^)(void));
-            CheckNativeUI(self.window, ^{
-                NSLog(@"[harness] PASS native UI ownership, persistence, reload, reuse and lyric deadlines");
-                exit(0);
-            });
-            return;
-        }
         if ([arguments containsObject:@"sponsorblock"] || [arguments containsObject:@"sponsorblock-off"]) runSponsorBlockChecks(self.window);
         if ([NSProcessInfo.processInfo.arguments containsObject:@"audit"]) {
             runArtworkChecks(self.window);
@@ -420,7 +411,6 @@ static void runSponsorBlockChecks(UIWindow *window) {
 // Before every %ctor, so the native look's gate reads on.
 __attribute__((constructor(101))) static void sg_harnessDefaults(void) {
     [NSUserDefaults.standardUserDefaults setBool:NO forKey:@"spotifyglass.redesign"];
-    [NSUserDefaults.standardUserDefaults setBool:[NSProcessInfo.processInfo.arguments containsObject:@"native-ui"] forKey:SGKeyAmoled];
     // PlayerDeclutter snapshots this switch in its constructor, just as a real launch does.
     [NSUserDefaults.standardUserDefaults setBool:hiddenPreviewRun() forKey:SGHideLyricsInline];
     for (NSString *key in @[SGHideLyricsCard, SGHideAboutArtist, SGHideRelatedVideos, SGHideSongDNA,

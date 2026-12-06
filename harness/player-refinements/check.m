@@ -3,16 +3,12 @@
 // Rolling time digits: the rules (SGRRefinements.m) and the real roll (SGRRollingDigits.m over SGRRestyle.m's monospaced
 // label) on a label in a window: which characters roll, a change within 150 ms of the last shown at once, a label that
 // moved into a window shown at once, the first value counted as a change, a right-to-left or mixed text shown at once,
-// Reduce Motion a crossfade with no travel, the label's text and accessibility Spotify's. Add button and Saved mark:
-// the mappings and SGRPlainCheck.x through Logos on a player's and a row's add button, enabled and disabled, saved and
-// unsaved both ways.
+// Reduce Motion a crossfade with no travel, the label's text and accessibility Spotify's. Star add button and Plain
+// checkmark: the mapping and SGRPlainCheck.x through Logos on a player's and a row's add button, enabled and disabled.
 //
 // The launch arguments are the settings, read at launch as on the phone: `both` has Plain checkmark's old switch and
-// Star add button's old switch on (Add button unset, so it carries the switch's Star), `plain` the old Plain checkmark
-// switch alone (Saved mark unset, so it carries the switch's Plain checkmark), `dot` Saved mark's Dot stored beside the
-// old switch, on, `off` Add button's Off stored beside both old switches, on, `heart` Add button's Heart stored with
-// Saved mark's Dot, `spotify` Add button's Spotify stored beside both old switches, on, `saved-heart` Saved mark's Heart
-// with Spotify's player button. Reduce Motion and the accent are test
+// Star add button on, `plain` the old switch alone (Saved mark unset, so it carries the switch's Plain checkmark),
+// `dot` Saved mark's Dot stored beside the old switch, on. Reduce Motion and the accent are test
 // doubles (the system's setting cannot be set from here); everything else is the tweak's own code.
 #import <objc/runtime.h>
 #import <CoreText/CoreText.h>
@@ -314,75 +310,29 @@ static void checkRollingLabel(UIWindow *window) {
 #pragma mark - the add button
 
 static void checkAddMapping(void) {
-    struct { NSInteger stored; BOOL starAdd; SGRPlayerAddStyle want; NSString *what; } styles[] = {
-        {-1, NO, SGRPlayerAddStyleOff, @"nothing stored, old switch off"},
-        {-1, YES, SGRPlayerAddStyleStar, @"nothing stored, old switch on"},
-        {0, YES, SGRPlayerAddStyleOff, @"Off stored beside the old switch, on"},
-        {1, NO, SGRPlayerAddStyleStar, @"Star stored"},
-        {2, YES, SGRPlayerAddStyleSpotify, @"Spotify stored beside the old switch, on"},
-        {3, NO, SGRPlayerAddStyleHeart, @"Heart stored"},
-        {4, YES, SGRPlayerAddStyleStar, @"out of range, old switch on"},
-        {4, NO, SGRPlayerAddStyleOff, @"out of range, old switch off"},
-        {-2, YES, SGRPlayerAddStyleStar, @"negative, old switch on"},
-        {99, NO, SGRPlayerAddStyleOff, @"far out of range, old switch off"},
-    };
-    for (size_t i = 0; i < sizeof styles / sizeof *styles; i++) {
-        SGRPlayerAddStyle got = SGRPlayerAddStyleFrom(styles[i].stored, styles[i].starAdd);
-        CHECK(got == styles[i].want, @"add style %@: got %ld, want %ld", styles[i].what, (long)got, (long)styles[i].want);
-    }
-
     const SGRSavedMark spotify = SGRSavedMarkSpotify, plain = SGRSavedMarkPlainCheck, dot = SGRSavedMarkDot;
-    CHECK(SGRSavedMarkFrom(3, NO) == SGRSavedMarkHeart, @"stored mark 3 is Heart");
-    const SGRPlayerAddStyle off = SGRPlayerAddStyleOff, star = SGRPlayerAddStyleStar, native = SGRPlayerAddStyleSpotify, heart = SGRPlayerAddStyleHeart;
-    struct { BOOL saved, enabled, player; SGRPlayerAddStyle style; SGRSavedMark mark; SGRAddGlyph want; NSString *what; } cases[] = {
-        {NO, YES, YES, star, spotify, SGRAddGlyphStarOutline, @"player, unsaved, star"},
-        {YES, YES, YES, star, spotify, SGRAddGlyphStarFilled, @"player, saved, star"},
-        {YES, YES, YES, star, plain, SGRAddGlyphStarFilled, @"player, saved, star and plain check: star wins"},
-        {NO, YES, YES, star, plain, SGRAddGlyphStarOutline, @"player, unsaved, star and plain check: star wins"},
-        {YES, YES, YES, star, dot, SGRAddGlyphStarFilled, @"player, saved, star and dot: star wins"},
-        {NO, NO, YES, star, spotify, SGRAddGlyphSpotify, @"player, unsaved, star, disabled"},
-        {YES, NO, YES, star, plain, SGRAddGlyphSpotify, @"player, saved, star and plain check, disabled"},
-        {NO, YES, YES, heart, spotify, SGRAddGlyphHeartOutline, @"player, unsaved, heart"},
-        {YES, YES, YES, heart, spotify, SGRAddGlyphHeartFilled, @"player, saved, heart"},
-        {YES, YES, YES, heart, plain, SGRAddGlyphHeartFilled, @"player, saved, heart and plain check: heart wins"},
-        {NO, YES, YES, heart, dot, SGRAddGlyphHeartOutline, @"player, unsaved, heart and dot: heart wins"},
-        {YES, YES, YES, heart, dot, SGRAddGlyphHeartFilled, @"player, saved, heart and dot: heart wins"},
-        {NO, NO, YES, heart, spotify, SGRAddGlyphSpotify, @"player, unsaved, heart, disabled"},
-        {YES, NO, YES, heart, dot, SGRAddGlyphSpotify, @"player, saved, heart and dot, disabled"},
-        {NO, YES, YES, native, spotify, SGRAddGlyphSpotify, @"player, unsaved, Spotify"},
-        {YES, YES, YES, native, spotify, SGRAddGlyphSpotify, @"player, saved, Spotify"},
-        {YES, YES, YES, native, plain, SGRAddGlyphSpotify, @"player, saved, Spotify and plain check: Spotify wins"},
-        {YES, YES, YES, native, dot, SGRAddGlyphSpotify, @"player, saved, Spotify and dot: Spotify wins"},
-        {YES, NO, YES, native, plain, SGRAddGlyphSpotify, @"player, saved, Spotify and plain check, disabled"},
-        {YES, YES, NO, star, plain, SGRAddGlyphPlainCheck, @"row, saved, star and plain check: plain check keeps the rows"},
-        {YES, YES, NO, star, dot, SGRAddGlyphDot, @"row, saved, star and dot: the dot keeps the rows"},
-        {NO, YES, NO, star, plain, SGRAddGlyphSpotify, @"row, unsaved, star and plain check"},
-        {YES, YES, NO, star, spotify, SGRAddGlyphSpotify, @"row, saved, star only"},
-        {YES, YES, NO, heart, plain, SGRAddGlyphPlainCheck, @"row, saved, heart and plain check: plain check keeps the rows"},
-        {YES, YES, NO, heart, dot, SGRAddGlyphDot, @"row, saved, heart and dot: the dot keeps the rows"},
-        {NO, YES, NO, heart, dot, SGRAddGlyphSpotify, @"row, unsaved, heart and dot"},
-        {YES, YES, NO, native, plain, SGRAddGlyphPlainCheck, @"row, saved, Spotify and plain check: plain check keeps the rows"},
-        {YES, YES, NO, native, dot, SGRAddGlyphDot, @"row, saved, Spotify and dot: the dot keeps the rows"},
-        {NO, YES, NO, native, plain, SGRAddGlyphSpotify, @"row, unsaved, Spotify and plain check"},
-        {YES, YES, YES, off, plain, SGRAddGlyphPlainCheck, @"player, saved, plain check only"},
-        {NO, YES, YES, off, plain, SGRAddGlyphSpotify, @"player, unsaved, plain check only"},
-        {YES, YES, YES, off, dot, SGRAddGlyphDot, @"player, saved, dot only"},
-        {YES, NO, YES, off, dot, SGRAddGlyphDot, @"player, saved, dot only, disabled"},
-        {NO, YES, NO, off, dot, SGRAddGlyphSpotify, @"row, unsaved, dot: Spotify's plus"},
-        {YES, YES, YES, off, spotify, SGRAddGlyphSpotify, @"player, saved, neither"},
-        {YES, YES, NO, off, SGRSavedMarkHeart, SGRAddGlyphSavedHeart, @"row, saved, Heart with player Off"},
-        {NO, YES, NO, off, SGRSavedMarkHeart, SGRAddGlyphSpotify, @"row, unsaved, Heart keeps Spotify's plus"},
+    struct { BOOL saved, enabled, player, star; SGRSavedMark mark; SGRAddGlyph want; NSString *what; } cases[] = {
+        {NO, YES, YES, YES, spotify, SGRAddGlyphStarOutline, @"player, unsaved, star"},
+        {YES, YES, YES, YES, spotify, SGRAddGlyphStarFilled, @"player, saved, star"},
+        {YES, YES, YES, YES, plain, SGRAddGlyphStarFilled, @"player, saved, star and plain check: star wins"},
+        {NO, YES, YES, YES, plain, SGRAddGlyphStarOutline, @"player, unsaved, star and plain check: star wins"},
+        {YES, YES, YES, YES, dot, SGRAddGlyphStarFilled, @"player, saved, star and dot: star wins"},
+        {NO, NO, YES, YES, spotify, SGRAddGlyphSpotify, @"player, unsaved, star, disabled"},
+        {YES, NO, YES, YES, plain, SGRAddGlyphSpotify, @"player, saved, star and plain check, disabled"},
+        {YES, YES, NO, YES, plain, SGRAddGlyphPlainCheck, @"row, saved, both: plain check keeps the rows"},
+        {YES, YES, NO, YES, dot, SGRAddGlyphDot, @"row, saved, star and dot: the dot keeps the rows"},
+        {NO, YES, NO, YES, plain, SGRAddGlyphSpotify, @"row, unsaved, both"},
+        {YES, YES, NO, YES, spotify, SGRAddGlyphSpotify, @"row, saved, star only"},
+        {YES, YES, YES, NO, plain, SGRAddGlyphPlainCheck, @"player, saved, plain check only"},
+        {NO, YES, YES, NO, plain, SGRAddGlyphSpotify, @"player, unsaved, plain check only"},
+        {YES, YES, YES, NO, dot, SGRAddGlyphDot, @"player, saved, dot only"},
+        {NO, YES, NO, NO, dot, SGRAddGlyphSpotify, @"row, unsaved, dot: Spotify's plus"},
+        {YES, YES, YES, NO, spotify, SGRAddGlyphSpotify, @"player, saved, neither"},
     };
     for (size_t i = 0; i < sizeof cases / sizeof *cases; i++) {
-        SGRAddGlyph got = SGRAddGlyphFor(cases[i].saved, cases[i].enabled, cases[i].player, cases[i].style, cases[i].mark);
+        SGRAddGlyph got = SGRAddGlyphFor(cases[i].saved, cases[i].enabled, cases[i].player, cases[i].star, cases[i].mark);
         CHECK(got == cases[i].want, @"add glyph %@: got %ld, want %ld", cases[i].what, (long)got, (long)cases[i].want);
     }
-
-    // What the launch read (SGRPlainCheck.x), the settings being the launch arguments of the mode.
-    NSDictionary<NSString *, NSNumber *> *chosen = @{@"both": @(star), @"plain": @(off), @"dot": @(off), @"off": @(off), @"heart": @(heart), @"spotify": @(native), @"saved-heart": @(native)};
-    SGRPlayerAddStyle want = chosen[sg_mode].integerValue;
-    CHECK(SGRPlayerAddStyleChosen() == want, @"the launch's add style: got %ld, want %ld", (long)SGRPlayerAddStyleChosen(), (long)want);
-    CHECK(SGRStarAddOn() == (want != off), @"the add button beside the title is %@ with style %ld", SGRStarAddOn() ? @"kept" : @"put away", (long)want);
 }
 
 // Spotify's add button: a UIButton whose Lottie animation sits in a child view.
@@ -419,28 +369,15 @@ static NSString *shownNow(UIButton *button, UIView *animation) {
     UIImageView *glyph = glyphIn(button);
     BOOL drawn = glyph && glyph.alpha > 0.5;
     if (drawn == (animation.alpha > 0.5)) HARNESS_FAIL(@"the glyph and Spotify's animation both %@", drawn ? @"show" : @"hide");
-    if (!drawn) {
-        CHECK(animation.alpha == 1 && (!glyph || glyph.alpha == 0), @"Spotify's glyph shows half: animation %.2f, Kit glyph %.2f", animation.alpha, glyph.alpha);
-        return @"spotify";
-    }
-    CHECK(glyph.alpha == 1 && animation.alpha == 0, @"the Kit's glyph shows half: glyph %.2f, animation %.2f", glyph.alpha, animation.alpha);
+    if (!drawn) return @"spotify";
     if (glyph.userInteractionEnabled || glyph.isAccessibilityElement) HARNESS_FAIL(@"the glyph takes touches or is an element");
-    NSString *description = glyph.image.description;
-    NSString *name = [description containsString:@"star.fill"] ? @"star.fill"
-                   : [description containsString:@"star"] ? @"star"
-                   : [description containsString:@"heart.fill"] ? @"heart.fill"
-                   : [description containsString:@"heart"] ? @"heart"
-                   : [description containsString:@"checkmark"] ? @"checkmark"
-                   : [description containsString:@"circle.fill"] ? @"dot" : description;
-    if ([name hasPrefix:@"star"] || [name hasPrefix:@"heart"]) {
-        NSInteger size = [sg_mode isEqualToString:@"saved-heart"] ? 18 : 22;
-        UIImageSymbolConfiguration *want = [[UIImageSymbolConfiguration configurationWithPointSize:size weight:UIImageSymbolWeightMedium]
-                                            configurationWithTraitCollection:glyph.image.symbolConfiguration.traitCollection];
-        CHECK([glyph.image.symbolConfiguration isEqualToConfiguration:want], @"%@ is drawn at %@, want %ld pt medium", name, glyph.image.symbolConfiguration, (long)size);
-    }
+    NSString *name = [glyph.image.description containsString:@"star.fill"] ? @"star.fill"
+                   : [glyph.image.description containsString:@"star"] ? @"star"
+                   : [glyph.image.description containsString:@"checkmark"] ? @"checkmark"
+                   : [glyph.image.description containsString:@"circle.fill"] ? @"dot" : glyph.image.description;
     BOOL accent = [glyph.tintColor isEqual:SGRAccent()] && [glyph.accessibilityIdentifier isEqualToString:SGRPlainCheckIdentifier];
     // UIKit can expose the symbol's identifier when the view's own identifier is unset.
-    UIImageView *reference = [[UIImageView alloc] initWithImage:glyph.image];
+    UIImageView *reference = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"star"]];
     reference.accessibilityIdentifier = nil;
     BOOL unmarked = glyph.accessibilityIdentifier == reference.accessibilityIdentifier
         || [glyph.accessibilityIdentifier isEqualToString:reference.accessibilityIdentifier];
@@ -477,38 +414,28 @@ static void checkAddButtons(UIWindow *window) {
     [window addSubview:row];
     UIButton *rowButton = addButton(row, &rowAnimation);
 
-    // The player's glyph by mode, the outline unsaved and the filled one saved; neither where the player keeps Saved
-    // mark's (`plain`, `dot`, `off`: Off) or Spotify's own whatever Saved mark is (`spotify`).
-    NSString *outline = nil, *filled = nil;
-    if ([sg_mode isEqualToString:@"both"]) outline = @"star primary", filled = @"star.fill accent";
-    if ([sg_mode isEqualToString:@"heart"]) outline = @"heart primary", filled = @"heart.fill accent";
-    BOOL savedHeart = [sg_mode isEqualToString:@"saved-heart"];
-    BOOL native = [sg_mode isEqualToString:@"spotify"] || savedHeart;
-    // `dot` stores Saved mark's Dot beside Plain checkmark's old switch, on: the stored mark wins. `heart` stores Dot too.
-    NSString *mark = [@[@"dot", @"heart"] containsObject:sg_mode] ? @"dot accent" : @"checkmark accent";
-    if (savedHeart) mark = @"heart.fill accent";
-    NSString *unsaved = outline ?: @"spotify", *saved = filled ?: native ? @"spotify" : mark;
-    expectShown(player, playerAnimation, NO, unsaved, @"the player's button, unsaved");
-    expectShown(player, playerAnimation, YES, saved, @"the player's button, saved");
-    expectShown(player, playerAnimation, NO, unsaved, @"the player's button, unsaved again");
-    // Disabled: Spotify's own glyph, which shows it disabled, in place of the star or the heart, at once (no layout
-    // pass); the glyph again once enabled.
+    BOOL star = [sg_mode isEqualToString:@"both"];
+    // `dot` stores Saved mark's Dot beside Plain checkmark's old switch, on: the stored mark wins.
+    NSString *mark = [sg_mode isEqualToString:@"dot"] ? @"dot accent" : @"checkmark accent";
+    expectShown(player, playerAnimation, NO, star ? @"star primary" : @"spotify", @"the player's button, unsaved");
+    expectShown(player, playerAnimation, YES, star ? @"star.fill accent" : mark, @"the player's button, saved");
+    expectShown(player, playerAnimation, NO, star ? @"star primary" : @"spotify", @"the player's button, unsaved again");
+    // Disabled: Spotify's own glyph, which shows it disabled, in place of the star, at once (no layout pass); the
+    // star again once enabled.
     player.enabled = NO;
     NSString *got = shownNow(player, playerAnimation);
     CHECK([got isEqualToString:@"spotify"], @"the player's button, disabled: shows %@", got);
     player.selected = YES;
-    NSString *want = outline ? @"spotify" : saved;
+    NSString *want = star ? @"spotify" : mark;
     got = shownNow(player, playerAnimation);
     CHECK([got isEqualToString:want], @"the player's button, saved and disabled: shows %@, want %@", got, want);
     CHECK([shown(player, playerAnimation) isEqualToString:want], @"the player's button, saved and disabled, laid out: changed");
     player.enabled = YES;
+    want = star ? @"star.fill accent" : mark;
     got = shownNow(player, playerAnimation);
-    CHECK([got isEqualToString:saved], @"the player's button, enabled again: shows %@, want %@", got, saved);
-    // Unsaved after the toggle: the outline takes the primary color back and drops the identifier Follow the cover paints by.
-    expectShown(player, playerAnimation, NO, unsaved, @"the player's button, unsaved after enabled again");
+    CHECK([got isEqualToString:want], @"the player's button, enabled again: shows %@, want %@", got, want);
     expectShown(rowButton, rowAnimation, YES, mark, @"a row's button, saved");
     expectShown(rowButton, rowAnimation, NO, @"spotify", @"a row's button, unsaved");
-    CHECK(glyphIn(rowButton).accessibilityIdentifier == nil, @"unsaved row retained glyph identifier %@", glyphIn(rowButton).accessibilityIdentifier);
     // A song saved again after it was unsaved gets the mark back.
     expectShown(rowButton, rowAnimation, YES, mark, @"a row's button, saved again");
     // Reuse can replace the whole state view while the old animation still has a superview.
@@ -575,8 +502,8 @@ static void run(UIWindow *window) {
 int main(int argc, char *argv[]) {
     @autoreleasepool {
         sg_mode = [NSUserDefaults.standardUserDefaults stringForKey:@"harness.mode"];
-        if (![@[@"both", @"plain", @"dot", @"off", @"heart", @"spotify", @"saved-heart"] containsObject:sg_mode ?: @""]) {
-            fprintf(stderr, "usage: -harness.mode both|plain|dot|off|heart|spotify|saved-heart with the settings as launch arguments\n");
+        if (![@[@"both", @"plain", @"dot"] containsObject:sg_mode ?: @""]) {
+            fprintf(stderr, "usage: -harness.mode both|plain|dot with the settings as launch arguments\n");
             return 2;
         }
         return UIApplicationMain(argc, argv, nil, NSStringFromClass(PlayerRefinementsApp.class));

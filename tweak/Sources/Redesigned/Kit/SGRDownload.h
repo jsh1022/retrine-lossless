@@ -29,6 +29,8 @@ BOOL SGRReadDownload(UIView *source, SGRDownloadState *state, CGFloat *progress)
 // album or a playlist), with whether it is saved. Lottie draws that one too, so the state is read off its
 // Encore owner's `currentStatus` (AddToButtonState: notAdded, added); NO when that cannot be read.
 BOOL SGRReadAddTo(UIView *source, BOOL *added);
+// The actual animated mark, which can sit outside the hit button's subtree.
+UIView *SGRAddToMarkView(UIView *button);
 
 // The glyph, 24pt square, drawn in the middle of a round action row button. A change of state is animated
 // (symbol replaced in place, or the old shape shrinking away as the new one grows in), so the moment the

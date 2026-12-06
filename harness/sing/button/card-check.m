@@ -1,7 +1,6 @@
 #import "Shared/Player/PlayerState.h"
 #import "Shared/Player/SGLastTrack.h"
 #import "Shared/Sing/Sing.h"
-#import "Core/SGLegacyGlass.h"
 #import "../../harness-fail.h"
 #import "../../reduce-motion-fixture.h"
 
@@ -47,17 +46,6 @@ void SGCheckSingCard(UIView *root) {
     scroll.contentSize = CGSizeMake(root.bounds.size.width, 2 * root.bounds.size.height);
     [scroll addSubview:card];
     [card layoutIfNeeded];
-    if ([NSUserDefaults.standardUserDefaults boolForKey:@"harness.below26"]) {
-        for (UIView *host in @[[card valueForKey:@"column"], [card valueForKey:@"play"]]) {
-            SGLegacyGlassView *pane = nil;
-            for (UIView *sub in host.subviews) if ([sub isKindOfClass:SGLegacyGlassView.class]) pane = (id)sub;
-            [pane layoutIfNeeded];
-            HARNESS_CHECK(pane.window && !CGRectIsEmpty(host.bounds) && CGRectEqualToRect(pane.frame, host.bounds));
-            HARNESS_CHECK([pane.layer.sublayers.firstObject valueForKey:@"meshTransform"]);
-        }
-        puts("PASS sing-glass");
-        exit(0);
-    }
     NSTimer *timer = [card valueForKey:@"timer"];
     HARNESS_CHECK(timer.valid);
     NSUInteger before = reads;

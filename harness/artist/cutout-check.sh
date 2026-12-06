@@ -40,7 +40,6 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -O0 -g -isysroot
     "$SRC/Settings/SGPage.m" "$SRC/Settings/SGPageStyle.m" "$SRC/Settings/SGModPage.m" "$SRC/Settings/SGSettingsSearch.m" \
     "$SRC/Settings/SGSettingsIndex.m" "$SRC/Settings/SGGlowSwitch.m" "$SRC/Settings/SGSourcesPage.m" \
     "$SRC/Core/SGLog.m" "$SRC/Core/SGPrefs.m" "$SRC/Core/SGLocalize.m" "$SRC/Core/SGGlass.m" "$SRC/Core/SGViewTree.m" \
-    "$SRC/Core/SGLegacyGlass.m" "$SRC/Core/SGGlassTouch.m" \
     "$SRC/Core/SGFlagForce.m" "$SRC/Core/SGUIMode.m" \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework CoreImage -framework Foundation -framework Symbols -framework CoreText \
     -o "$APP/Contents/MacOS/cutout-check"

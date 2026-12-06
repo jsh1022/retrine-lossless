@@ -49,6 +49,8 @@ UIViewController *SGRAlbumSettingsPage(void);
 // AlbumRows.x. A track row's artist line goes when it only repeats the album's artist, with the explicit badge
 // moved up beside the title; on until switched off (AlbumSettings.m).
 #define SGRKeyAlbumHideTrackArtists @"spotifyglass.redesign.album.hide.trackArtists"
+#define SGRKeyAlbumSimplifyTrackTitles @"spotifyglass.redesign.album.simplifyTrackTitles"
+#define SGRKeyPlaylistSimplifyTrackTitles @"spotifyglass.redesign.playlist.simplifyTrackTitles"
 #define SGRKeyAlbumTrackNumbers @"spotifyglass.redesign.album.trackNumbers"
 // The album's artist as the header of the page `view` is on shows it, for the rows to compare theirs with. A
 // change lays the page's track rows out again; the same artist again is a no-op.
@@ -77,6 +79,8 @@ BOOL SGRCreditRepeatsAlbum(NSString *albumArtist, NSString *rowArtist, NSString 
 // off.
 #define SGRKeyAlbumPlayCountsPlace @"spotifyglass.redesign.album.playCounts.place"
 #define SGRKeyAlbumPlayCounts @"spotifyglass.redesign.album.playCounts"
+#define SGRKeyPlaylistPlayCountsPlace @"spotifyglass.redesign.playlist.playCounts.place"
+#define SGRKeyPlaylistPlayCountsSource @"spotifyglass.redesign.playlist.playCounts.source"
 #define SGRKeyAlbumPlayCountsSource @"spotifyglass.redesign.album.playCounts.source"
 // 0 Your plays (default), 1 Spotify plays. Placement remains independent.
 BOOL SGRAlbumUsesSpotifyCounts(void);
@@ -93,7 +97,14 @@ SGRAlbumPlayCountsPlace SGRAlbumPlayCountsWhere(void);
 // AlbumPlaysMenu.x. A ⋯ of an album's track row sent its action: the sheet that opens next, at once, is that
 // track's, `title` on the album `album`. Nil for either clears the mark.
 void SGRAlbumPlaysMarkMenu(NSString *album, NSString *title);
-// AlbumRows.x and AlbumPlaysMenu.x. "12 plays", the count in the locale's grouping; nil for none.
+void SGRTrackPlaysMarkMenu(NSString *(^text)(void));
+void SGRShowListTrackTitle(UIView *cell, UILabel *label);
+void SGRRestoreListTrackTitle(UIView *cell);
+BOOL SGRRestoreTrackCount(UIView *cell);
+CGFloat SGRTrackCountTextWidth(NSString *text);
+void SGRDrawTrackCount(UIView *cell, UIView *row, UILabel *title, UIView *subtitle, UIView *menu, NSString *text, CGFloat columnWidth);
+void SGRDrawPlaylistTrackCount(UIView *cell, UIView *row, UILabel *title, UIView *subtitle, UIView *menu, NSString *text, CGFloat columnWidth);
+// A play glyph and the count in the locale's compact notation; nil for no personal plays.
 NSString *SGRAlbumPlaysText(NSUInteger plays);
 // The album's title as the header of the page `view` is on shows it, for the rows to match their plays by. A
 // change lays the page's track rows out again; the same title again is a no-op.
@@ -101,6 +112,8 @@ void SGRAlbumSetTitle(UIView *view, NSString *title);
 // AlbumPlays.m. The plays in Listening stats of the track `title` on the album `album`, matched folded and
 // trimmed; 0 for none, and until the log has been read. The first call starts reading it.
 NSUInteger SGRAlbumPlayCount(NSString *album, NSString *title);
+NSUInteger SGRPlayCountForTrackURI(NSString *uri);
+NSArray<NSNumber *> *SGRLocalCountsForAlbum(NSString *album);
 // Posted on the main thread, object nil, when the counts change: the log was read, grew, was imported into or
 // erased.
 extern NSNotificationName const SGRAlbumPlayCountsDidChangeNotification;

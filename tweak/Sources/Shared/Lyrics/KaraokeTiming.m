@@ -1,5 +1,4 @@
-#import "KaraokeTiming.h"
-#import <objc/runtime.h>
+#import "Lyrics.h"
 #import "Shared/AdBlock/Protobuf.h"
 #import <math.h>
 
@@ -62,14 +61,10 @@ NSString *SGLyricsBareText(NSString *text) {
     return bare;
 }
 
-NSString *SGLyricsShownTranslationFor(NSString *translation, NSString *shownText) {
-    if (!translation.length) return nil;
-    return [SGLyricsBareText(translation) isEqualToString:SGLyricsBareText(shownText)] ? nil : translation;
-}
-
 NSString *SGLyricsShownTranslation(SGKaraokeLine *line) {
     NSString *translation = line.translation;
-    return translation.length ? SGLyricsShownTranslationFor(translation, SGKaraokeLineText(line)) : nil;
+    if (!translation.length) return nil;
+    return [SGLyricsBareText(translation) isEqualToString:SGLyricsBareText(SGKaraokeLineText(line))] ? nil : translation;
 }
 
 NSInteger SGKaraokeSungEnd(SGKaraokeLine *line) {
@@ -364,32 +359,6 @@ SGKaraokeTiming SGKaraokeLinesTiming(NSArray<SGKaraokeLine *> *lines) {
     SGKaraokeTiming finest = SGKaraokeTimingNone;
     for (SGKaraokeLine *line in lines) finest = MIN(finest, line.timing);
     return finest;
-}
-
-SGKaraokeTiming SGKaraokePublishedTiming(NSArray<SGKaraokeLine *> *lines) {
-    if (!lines.count) return SGKaraokeTimingNone;
-    static char key;
-    NSNumber *cached = objc_getAssociatedObject(lines, &key);
-    if (!cached) {
-        cached = @(SGKaraokeLinesTiming(lines));
-        objc_setAssociatedObject(lines, &key, cached, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    return cached.integerValue;
-}
-
-NSInteger SGKaraokePublishedLead(NSArray<SGKaraokeLine *> *lines, NSInteger position, NSInteger *msToChange) {
-    static NSArray *source;
-    static NSInteger from, until, index;
-    if (!lines.count) { *msToChange = -1; return -1; }
-    if (lines != source || position < from || position >= until) {
-        source = lines;
-        from = position;
-        index = SGKaraokeLeadLine(lines, position);
-        NSInteger ms = SGKaraokeMsToChange(lines, position, -1);
-        until = ms > 0 ? position + ms : NSIntegerMax;
-    }
-    *msToChange = until == NSIntegerMax ? -1 : until - position;
-    return index;
 }
 
 NSString *SGKaraokeTimingName(NSArray<SGKaraokeLine *> *lines) {

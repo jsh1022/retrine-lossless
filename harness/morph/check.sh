@@ -34,15 +34,8 @@ if result.returncode or '[morph] PASS' not in result.stdout or '[harness] FAIL' 
     sys.exit('compact checks failed, musicClose=' + sys.argv[2])
 PY
 }
-if [ "${1:-}" = legacy ]; then
-    SIMCTL_CHILD_MORPH_LEGACY=1 run_case 0
-    SIMCTL_CHILD_MORPH_LEGACY=1 run_case 1
-    exit
-fi
 run_case 1
 run_case 0
-SIMCTL_CHILD_MORPH_LEGACY=1 run_case 0
-SIMCTL_CHILD_MORPH_LEGACY=1 run_case 1
 export MORPH_OUT="$OUT/unsupported" MORPH_UNSUPPORTED_OWNER=1
 sh "$ROOT/harness/morph/build.sh"
 xcrun simctl install "$DEVICE" "$MORPH_OUT/MorphHarness.app"

@@ -11,15 +11,13 @@
   `KaraokeTiming.m` runs together into words, as the Lyricsfile's are: which pieces join, and where each
   word and line ends;
 - the QQ Music and KuGou asks against made-up search replies: titles, singers and lengths that do not
-  fit are passed over, the closest KuGou lengths are tried first and at most three, and QQ verifies
-  smartbox hits by track metadata and resolved singer ID before asking for lyrics;
+  fit are passed over, the closest KuGou lengths are tried first and at most three, and QQ's LRC is read;
 - QQ QRC XML/UTF-8 and zlib payloads, absolute unequal word clocks, joined pieces, entities, non-ASCII,
   malformed clocks and the 1 MiB expansion limit; a failed QRC reply falls back to the old LRC request.
   Short catalog names reject IU/MIURA while keeping exact names, edge aliases and middle joined credits;
 - the actual shared JSON transport with a worker session double: JSON decode and pure transforms
   precede main delivery, including large input, malformed JSON and HTTP error bodies. NetEase rejects
-  same-artist/same-duration wrong titles and keeps normalized title matches. Cloudsearch artist aliases
-  count, song aliases do not, and a later YRC takes priority over a saved LRC;
+  same-artist/same-duration wrong titles and keeps normalized title matches;
 - Bugs' second-to-millisecond rounding, malformed and backwards sheets, plain fallback, and title,
   artist and four-second duration matching (a music video's length does not stand in for the track's);
 - Genie's bounded HTML rows and entity decoding, browser headers, JSONP removal, numeric-key

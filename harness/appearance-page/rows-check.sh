@@ -10,8 +10,6 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -O0 -isysroot "$
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -I"$SRC" \
     "$HERE/rows-check.m" "$SRC/Native/Appearance/AppearanceSettings.m" "$SRC/Native/Appearance/AccentHistory.m" \
     "$SRC/Redesigned/Kit/SGRAppearanceSettings.m" "$SRC/Redesigned/Kit/SGRAccentHistory.m" \
-    "$SRC/Redesigned/ContextMenu/MenuLayout.m" \
-    "$SRC/Core/SGGlass.m" "$SRC/Core/SGGlassTouch.m" "$HERE/../glass-choices/legacy-renderer.m" \
     "$SRC/Redesigned/Kit/SGRGlass.m" "$SRC/Redesigned/Kit/SGRRefinements.m" "$SRC/Core/SGViewTree.m" \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework Foundation -o "$OUT/check"
 "$OUT/check"

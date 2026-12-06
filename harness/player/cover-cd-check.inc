@@ -103,7 +103,6 @@ extern void SGRHarnessSetTransition(SGTransitionFacts *);
                       UIApplication.sharedApplication.applicationState == UIApplicationStateActive), ^{
             HARNESS_CHECK(!discAllocations && !discIn(tilt) && CGSizeEqualToSize(sleeve.bounds.size, tilt.bounds.size));
             slot = sleeve.frame;
-            HARNESS_CHECK(CGRectIsNull(SGRPlayerCoverCDFrameIn(tilt, NULL)));
             CGRect compact = CGRectMake(12, 9, 65.4, 65.4);
             SGRPlayerCoverCDGeometry compactCD = SGRPlayerCoverCDInSlot(compact, UIUserInterfaceLayoutDirectionLeftToRight);
             HARNESS_CHECK(CGRectContainsRect(compact, CGRectUnion(compactCD.sleeve, compactCD.disc)));
@@ -122,8 +121,6 @@ extern void SGRHarnessSetTransition(SGTransitionFacts *);
                 sleeve.semanticContentAttribute = rtl.boolValue ? UISemanticContentAttributeForceRightToLeft : UISemanticContentAttributeForceLeftToRight;
                 [tilt setNeedsLayout]; [tilt layoutIfNeeded]; [disc layoutIfNeeded];
                 HARNESS_CHECK(CGRectContainsRect(slot, sleeve.frame) && CGRectContainsRect(slot, disc.frame));
-                HARNESS_CHECK(CGRectEqualToRect(SGRPlayerCoverCDFrameIn(tilt.window, NULL),
-                                                [disc convertRect:disc.bounds toView:tilt.window]));
                 CGFloat hole = disc.bounds.size.width * 0.065;
                 HARNESS_CHECK(rtl.boolValue ? disc.center.x + hole < CGRectGetMinX(sleeve.frame) :
                                               disc.center.x - hole > CGRectGetMaxX(sleeve.frame));
@@ -188,11 +185,6 @@ extern void SGRHarnessSetTransition(SGTransitionFacts *);
         @[PLAYER_GATE(centered(0)), enterLead],
         @[PLAYER_GATE(fixedStage()), ^{
             captureLease();
-            CFTimeInterval phase = -1, before = CACurrentMediaTime();
-            fixedDisc.rotationPhase = 5;
-            CGRect visible = SGRPlayerCoverCDFrameIn(self.window, &phase);
-            HARNESS_CHECK(CGRectEqualToRect(visible, [fixedDisc convertRect:fixedDisc.bounds toView:self.window]));
-            HARNESS_CHECK(phase >= 5 && phase <= 5 + CACurrentMediaTime() - before);
             ((UIImageView *)firstOfClass(liveSleeve, @"UIImageView")).image = solid(UIColor.magentaColor);
             HARNESS_CHECK(fixedDisc.artwork == red && liveDisc.artwork != red);
             testProgrammaticScroll = YES;
@@ -303,9 +295,6 @@ extern void SGRHarnessSetTransition(SGTransitionFacts *);
         }],
         @[PLAYER_GATE(fabs(sleeve.transform.a - 0.73) < 0.001), ^{
             HARNESS_CHECK(sleeve.alpha == 0 && disc.alpha == 0);
-            CFTimeInterval frozen;
-            HARNESS_CHECK(CGRectEqualToRect(SGRPlayerCoverCDFrameIn(self.window, &frozen),
-                                            [disc convertRect:disc.bounds toView:self.window]) && frozen == disc.rotationPhase);
             SGRPlayerSetCoverHidden(NO);
             CFTimeInterval before = CACurrentMediaTime();
             SGRHarnessSetTrack(@"spotify:track:harnessA", imageURI(@"aaaa"), NO);
@@ -335,7 +324,6 @@ extern void SGRHarnessSetTransition(SGTransitionFacts *);
         }],
         @[PLAYER_GATE(rotor(disc).speed == 1 && SGRPlayerLyricsAvailable()), ^{ SGRPlayerToggleLyrics(); }],
         @[PLAYER_GATE(pager.alpha == 0 && SGRPlayerLyricsOpen()), ^{
-            HARNESS_CHECK(CGRectIsNull(SGRPlayerCoverCDFrameIn(self.window, NULL)));
             HARNESS_CHECK(rotor(disc).speed == 0);
             SGRPlayerToggleLyrics();
         }],
@@ -344,7 +332,6 @@ extern void SGRHarnessSetTransition(SGTransitionFacts *);
             SGRPlayerToggleQueuePage();
         }],
         @[PLAYER_GATE(pager.alpha == 0 && SGRPlayerPageOpen()), ^{
-            HARNESS_CHECK(CGRectIsNull(SGRPlayerCoverCDFrameIn(self.window, NULL)));
             HARNESS_CHECK(rotor(disc).speed == 0);
             SGRPlayerToggleQueuePage();
         }],

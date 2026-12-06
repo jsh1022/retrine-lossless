@@ -22,7 +22,6 @@ xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fo
     "$SRC"/Redesigned/Kit/SGRPagePreview.m "$SRC"/Redesigned/Kit/SGRTokens.m "$SRC"/Redesigned/Kit/SGRPalette.m \
     "$SRC"/Redesigned/Kit/SGRAccentContext.m "$SRC"/Core/SGTopController.m \
     "$SRC"/Core/SGLog.m "$SRC"/Core/SGPrefs.m "$SRC"/Core/SGLocalize.m "$SRC"/Core/SGGlass.m "$SRC"/Core/SGViewTree.m "$SRC"/Core/SGFlagForce.m "$SRC"/Core/SGUIMode.m \
-    "$SRC/Core/SGLegacyGlass.m" "$SRC/Core/SGGlassTouch.m" \
     "${PROMPT_SOURCE:-$SRC/Shared/LyricsTranslation/TranslationPrompt.m}" \
     -framework UIKit -framework IOKit -framework QuartzCore -framework CoreGraphics -framework CoreImage -framework Foundation -framework Security \
     -o "$OUT/ModSettingsHarness.app/ModSettingsHarness"

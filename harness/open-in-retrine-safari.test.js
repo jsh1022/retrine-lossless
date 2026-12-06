@@ -35,15 +35,13 @@ function page({ href = track, sessionStorage = storage(), hidden = false, framed
   const body = { append(element) { host = element; host.isConnected = true; } };
   if (idle) document.body = body;
   vm.runInNewContext(content, { document, window, location, sessionStorage,
-    setInterval: callback => { assert.equal(tick, undefined); return tick = callback; },
-    clearInterval: handle => { if (handle === tick) tick = undefined; },
-    retrineDestination: map, retrineMatch: map.retrineMatch,
+    setInterval: callback => { tick = callback; }, retrineDestination: map, retrineMatch: map.retrineMatch,
     browser: { i18n: { getMessage: key => key } } });
   if (!idle) {
     document.body = body;
     document.dispatchEvent(new Event("DOMContentLoaded"));
   }
-  return { document, window, location, assignments, get tick() { return tick; }, visible: () => !!host?.isConnected,
+  return { document, window, location, assignments, tick, visible: () => !!host?.isConnected,
     click(label, trusted = true) {
       assert.ok(host?.isConnected);
       const event = new Event("click");
@@ -104,33 +102,12 @@ test("full attempt history keeps new items manual without re-opening the first i
 });
 
 test("legacy navigation polling attempts only new items", () => {
-  const sessionStorage = storage();
-  const get = sessionStorage.getItem;
-  let reads = 0;
-  sessionStorage.getItem = key => { reads++; return get(key); };
-  const p = page({ legacy: true, hidden: true, sessionStorage });
-  assert.equal(p.tick, undefined);
-  p.document.visibilityState = "visible";
-  p.document.dispatchEvent(new Event("visibilitychange"));
-  assert.deepEqual(p.assignments, [first]);
+  const p = page({ legacy: true });
   p.tick();
-  assert.equal(reads, 1);
   p.location.href = `${origin}/album/${id}`;
   p.tick();
   p.tick();
-  assert.equal(reads, 2);
   assert.deepEqual(p.assignments, [first, second]);
-  p.document.visibilityState = "hidden";
-  p.document.dispatchEvent(new Event("visibilitychange"));
-  assert.equal(p.tick, undefined);
-  p.document.visibilityState = "visible";
-  p.document.dispatchEvent(new Event("visibilitychange"));
-  p.window.dispatchEvent(new Event("pagehide"));
-  assert.equal(p.tick, undefined);
-  p.location.href = `${origin}/artist/${id}`;
-  p.window.dispatchEvent(new Event("pageshow"));
-  assert.deepEqual(p.assignments, [first, second, `retrine://open.spotify.com/artist/${id}`]);
-  p.tick();
 });
 
 test("only visible top-level tabs automatically hand off", () => {

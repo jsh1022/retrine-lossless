@@ -118,11 +118,7 @@ static NSAttributedString *linkedBody(NSString *body) {
     // itself at the large detent and under Reduce Transparency; a fill here would cover it.
     if (@available(iOS 26.0, *)) {
     } else {
-        static char kMeaningGlass;
-        UIView *pane = SGGlassFor(self.view, &kMeaningGlass);
-        pane.frame = self.view.bounds;
-        pane.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        self.view.backgroundColor = UIColor.clearColor;
+        self.view.backgroundColor = UIColor.systemBackgroundColor;
     }
     _scroll = [[UIScrollView alloc] initWithFrame:self.view.bounds];
     _scroll.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;

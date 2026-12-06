@@ -14,11 +14,10 @@
 #import "Core/SGCore.h"
 #import "Artist.h"
 #import "Native/Declutter/Declutter.h"
-#import "Native/Appearance/NativePreferences.h"
 
 static BOOL onArtistPage(UIView *view) {
     for (UIView *v = view.superview; v; v = v.superview) {
-        if ([v.accessibilityIdentifier isEqualToString:SGNativeArtistIdentifier]) return YES;
+        if ([v.accessibilityIdentifier isEqualToString:@"creator-page"]) return YES;
     }
     return NO;
 }
@@ -273,20 +272,31 @@ static NSString *headingIn(UIView *cell) {
     return title ?: @"";
 }
 
-static unsigned sectionMask;
-static BOOL hideLiked;
+static UICollectionView *listOf(UIView *cell) {
+    for (UIView *v = cell.superview; v; v = v.superview) {
+        if ([v isKindOfClass:UICollectionView.class]) return (UICollectionView *)v;
+    }
+    return nil;
+}
 
 static BOOL collapsed(UICollectionViewCell *cell, NSIndexPath *path) {
-    if (!hideLiked && !sectionMask) return NO;
-    SGNativeListPage page;
-    BOOL nested;
-    UICollectionView *list = SGNativeOuterList(cell, &nested, &page);
-    if (nested || (list ? page != SGNativeArtist : !onArtistPage(cell))) return NO;
+    BOOL hideLiked = SGHidden(SGHideArtistLikedSongs), anySection = SGNativeAnySectionHidden(sections, kSections);
+    if (!hideLiked && !anySection) return NO;
+    for (UIView *v = cell.superview; v; v = v.superview) {
+        if ([v isKindOfClass:cell.class]) return NO;   // a card inside a carousel: its row decides
+    }
+    if (!onArtistPage(cell)) return NO;
     static char likedKey;
     if (hideLiked && SGFindIdentifier(cell, @"Components.UI.LikedSongs.Row", &likedKey)) return YES;
-    if (!sectionMask || !path || !list) return NO;
-    NSString *section = SGNativeRecordHeading(list, page, path, headingIn(cell));
-    return section && SGNativeSectionHidden(section, sections, kSections, sectionMask);
+    if (!anySection || !path) return NO;
+
+    UICollectionView *list = listOf(cell);
+    if (!list) return NO;
+    static char headingsKey;
+    NSMutableDictionary *headings = SGNativeHeadings(list, &headingsKey);
+    headings[path] = headingIn(cell);
+    NSString *section = SGNativeSectionAt(path, headings);
+    return section && SGNativeSectionHidden(section, sections, kSections);
 }
 
 %hook _TtC12Element_List18CollectionViewCell
@@ -303,10 +313,6 @@ static BOOL collapsed(UICollectionViewCell *cell, NSIndexPath *path) {
 
 %ctor {
     if (!SGNativeUI()) return;
-    SGObserveNativePreferences(^{
-        sectionMask = SGNativeSectionMask(sections, kSections);
-        hideLiked = SGHidden(SGHideArtistLikedSongs);
-    });
     %init;
     SGRequireClasses(@[
         @"_TtC35CreativeWorkPlatform_ImageHeaderKit15ImageHeaderView",

@@ -345,7 +345,6 @@ static void takeEnabled(UIControl *mirror, UIView *source, NSArray<UIView *> *dr
 }
 
 - (void)sgr_down {
-    if ([objc_getAssociatedObject(self, &kCapsuleGlassKey) isKindOfClass:SGLegacyGlassView.class]) return;
     SGRAnimate(SGRMotionPress, ^{ self.transform = CGAffineTransformMakeScale(0.94, 0.94); }, nil);
 }
 
@@ -440,13 +439,13 @@ static void claimPinnedMore(SGRMirrorButton *button);
     CGRect bounds = self.bounds;
     // Until its state is known the button draws nothing: a guess would flash the wrong glyph first.
     if (_downloadPaused) [self sgr_updateDownloadTimer];
+    if (self.readState && _stateShown < 0) {
+        ((UIView *)objc_getAssociatedObject(self, &kMirrorGlassKey)).hidden = YES;
+        return;
+    }
     CGFloat reach = self.sgr_glassReach;
-    BOOL pending = self.readState && _stateShown < 0;
-    if (pending || reach < 0) {
-        UIView *glass = objc_getAssociatedObject(self, &kMirrorGlassKey);
-        SGGlassDetachTouch(glass);
-        glass.hidden = YES;
-        if (pending) return;
+    if (reach < 0) {
+        ((UIView *)objc_getAssociatedObject(self, &kMirrorGlassKey)).hidden = YES;
     } else {
         CGFloat side = SGRGlassCircleSize;
         UIView *glass = SGRGlassCapsuleInside(self, &kMirrorGlassKey, CGSizeMake(side + reach, side), NO);
@@ -762,7 +761,6 @@ static UIImage *savedDisc(void) {
 }
 
 - (void)sgr_down {
-    if (self.sgr_glassReach >= 0 && [objc_getAssociatedObject(self, &kMirrorGlassKey) isKindOfClass:SGLegacyGlassView.class]) return;
     [self sgr_pressed:YES];
 }
 

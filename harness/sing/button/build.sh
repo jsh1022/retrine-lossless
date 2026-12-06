@@ -7,14 +7,12 @@ SRC=$HERE/../../../tweak/Sources
 APP=${OUT:-$HERE/build}/SingButtonHarness.app
 rm -rf "$APP"; mkdir -p "$APP"
 SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
-sh "$HERE/../../prefs/mode-source.sh" "$SRC" > "$(dirname "$APP")/SGUIMode.m"
 xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fobjc-arc -g -O0 -isysroot "$SDK" -Wall -Wno-deprecated-declarations \
     -Wno-undeclared-selector -I"$SRC" "$HERE/main.m" "$HERE/sing-stubs.m" "$HERE/../../scene.m" \
     "$SRC"/Shared/Sing/SGSingCard.m "$SRC"/Settings/SGMarquee.m "$HERE/card-check.m" \
     "$SRC"/Redesigned/Lyrics/SGRSingButton.m "$SRC"/Redesigned/Kit/SGRGlass.m "$SRC"/Redesigned/Kit/SGRTokens.m "$HERE/../../page-style-with-presenter-stubs.m" \
     "$SRC"/Core/SGGlass.m "$SRC"/Core/SGLog.m "$SRC"/Core/SGPrefs.m "$SRC"/Core/SGLocalize.m \
-    "$SRC/Core/SGLegacyGlass.m" "$SRC/Core/SGGlassTouch.m" \
-    "$SRC"/Core/SGViewTree.m -iquote "$SRC/Core" "$(dirname "$APP")/SGUIMode.m" "$SRC"/Core/SGFlagForce.m \
+    "$SRC"/Core/SGViewTree.m "$SRC"/Core/SGUIMode.m "$SRC"/Core/SGFlagForce.m \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework Foundation -framework Symbols -o "$APP/SingButtonHarness"
 cat > "$APP/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

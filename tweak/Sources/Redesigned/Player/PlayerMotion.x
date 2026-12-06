@@ -535,7 +535,6 @@ static CGImageRef veilImage(NSData *rowData, CGFloat seam, CGFloat bottom, CGFlo
 }
 
 @interface SGRPlayerMotionView : UIView <SGPlayerStateObserver>
-@property (nonatomic, readonly) BOOL inkMoving;
 @property (nonatomic) CGFloat screenHeight;
 // Plays inside the cover, filling it: no foot, dim or blur. Set before -playFile:poster:.
 @property (nonatomic) BOOL inCover;
@@ -557,7 +556,6 @@ static CGImageRef veilImage(NSData *rowData, CGFloat seam, CGFloat bottom, CGFlo
 - (void)handover;
 @end
 
-static SGRPlayerMotionView *sg_motion;
 @implementation SGRPlayerMotionView {
     AVQueuePlayer *_player;
     AVPlayerLooper *_looper;
@@ -590,7 +588,7 @@ static SGRPlayerMotionView *sg_motion;
     NSUInteger _blurTurn;   // counts the lyrics' turns, so a fade cut short leaves the filter to the turn after it
     UIVisualEffectView *_seamBlur;
     CGFloat _aspect;
-    NSTimer *_firstFrameDeadline;
+    BOOL _timing;   // the give-up's count is running
     BOOL _checking;   // a failure's pass is on its way, so the item and the looper are read once for it
     BOOL _drawWatched;   // the layer's readiness is observed, so it comes off once
     AVPlayerItem *_watchedItem;   // the item the player has, watched for failing
@@ -642,14 +640,6 @@ static NSArray *liftColors(void) {
 
 static UIBlurEffect *blurEffect(void) {
     return [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialDark];
-}
-
-static BOOL sg_inactive;
-
-static BOOL seen(UIView *view) {
-    UIWindow *window = view.window;
-    return window && !sg_inactive && UIApplication.sharedApplication.applicationState == UIApplicationStateActive
-        && !SGRPlayerLandscapeCovers(window);
 }
 
 // `mask` comes in from `from` to `to` (points down a layer `width` by `total`) in the middle, kBlurArc higher at the sides.
@@ -764,7 +754,6 @@ static CAReplicatorLayer *softCopy(void) {
         [center addObserver:self selector:@selector(updateMotionSoon) name:name object:nil];
     }
     [center addObserver:self selector:@selector(updateDim) name:UIAccessibilityDarkerSystemColorsStatusDidChangeNotification object:nil];
-    [center addObserver:self selector:@selector(updateMotion) name:SGRPlayerVisibilityDidChangeNotification object:nil];
     [center addObserver:self selector:@selector(updateDim) name:UIAccessibilityReduceTransparencyStatusDidChangeNotification object:nil];
     SGRObservePlayerTransition(self, ^(id owner) { [owner updateMotion]; });
     SGAddPlayerStateObserver(self);
@@ -780,7 +769,6 @@ static CAReplicatorLayer *softCopy(void) {
     // and the layer lets the player go before any of them can be freed playing.
     [self unwatch];
     [self dropLive];
-    [_firstFrameDeadline invalidate];
     [_player pause];
     [_looper disableLooping];
     _clip.player = nil;
@@ -819,7 +807,9 @@ static CAReplicatorLayer *softCopy(void) {
     CGFloat width = bounds.size.width, total = MAX(1, bounds.size.height);
     CGFloat screen = _screenHeight > 0 ? _screenHeight : total;
     CGFloat height = round(width * _aspect);
-    if (_aspect > kCanvasAspect) height = MAX(height, screen);
+    // Only moving clips stretch: the still keeps its 3:4 top placement and blurred lower fill.
+    BOOL fill = _file != nil && SGFlag(SGRKeyPlayerFillArtwork, NO);
+    if (fill || _aspect > kCanvasAspect) height = MAX(height, screen);
     BOOL tall = height < screen - 0.5;
     CGFloat from = tall ? kTallFootFrom : kFootFrom;
     CGFloat seam = round(height * from), blurFrom = MIN(seam, round(screen * kBlurByControls));
@@ -832,10 +822,14 @@ static CAReplicatorLayer *softCopy(void) {
     _clip.frame = _still.bounds;
     _clipMask.frame = _still.bounds;
     _clipMask.locations = @[@0, @(from), @1];
+    _still.mask = fill ? nil : _clipMask;
+    _foot.hidden = fill;
+    _seamBlur.hidden = fill;
     _foot.frame = CGRectMake(0, seam, width, MAX(0, total - seam));
     // A cover shorter than the screen gets the blurred foot below it, a Canvas (which fills the screen) none.
     BOOL shorter = _veilRow && height < screen - 0.5 && total > seam;
     _veil.hidden = !shorter;
+    [self updateDeepen];
     [self layoutSoftFor:shorter width:width height:height total:total];
     if (shorter) {
         _veil.frame = _foot.frame;
@@ -1047,7 +1041,6 @@ static CAReplicatorLayer *softCopy(void) {
     _player.preventsDisplaySleepDuringVideoPlayback = NO;
     [_player addObserver:self forKeyPath:@"currentItem" options:NSKeyValueObservingOptionInitial | NSKeyValueObservingOptionNew
                  context:&SGRPlayerMotionPlayerContext];
-    [_player addObserver:self forKeyPath:@"timeControlStatus" options:0 context:&SGRPlayerMotionPlayerContext];
     _looper = [AVPlayerLooper playerLooperWithPlayer:_player templateItem:[AVPlayerItem playerItemWithURL:_file]];
     [_looper addObserver:self forKeyPath:@"status" options:0 context:&SGRPlayerMotionLooperContext];
     _clip.player = _player;
@@ -1072,10 +1065,7 @@ static CAReplicatorLayer *softCopy(void) {
         [_clip removeObserver:self forKeyPath:@"readyForDisplay" context:&SGRPlayerMotionDrewContext];
         _drawWatched = NO;
     }
-    if (_player) {
-        [_player removeObserver:self forKeyPath:@"currentItem" context:&SGRPlayerMotionPlayerContext];
-        [_player removeObserver:self forKeyPath:@"timeControlStatus" context:&SGRPlayerMotionPlayerContext];
-    }
+    if (_player) [_player removeObserver:self forKeyPath:@"currentItem" context:&SGRPlayerMotionPlayerContext];
     if (_looper) [_looper removeObserver:self forKeyPath:@"status" context:&SGRPlayerMotionLooperContext];
 }
 
@@ -1097,19 +1087,13 @@ static CAReplicatorLayer *softCopy(void) {
 // replaced says nothing about the new one.
 - (void)mediaChanged:(id)object context:(void *)context {
     if (context == &SGRPlayerMotionPlayerContext) {
-        if (object != _player) return;
         [self watchItem:_player.currentItem];
-        [self updateInkMotion];
     } else if (context == &SGRPlayerMotionItemContext) {
         if (object == _watchedItem && _watchedItem.status == AVPlayerItemStatusFailed) [self recover];
     } else if (context == &SGRPlayerMotionDrewContext) {
         // One decoded frame, on this player or an earlier one, stays this clip's. Read from the layer rather than
         // the change, so a swap that has already taken readiness away since does not lose it.
-        if (object == _clip) {
-            SGRPlayerMotionRecoverySaw(&_recovery, _clip.readyForDisplay);
-            [self updateInkMotion];
-            if (self == sg_motion) SGRBackdropInkFollow(0);
-        }
+        if (object == _clip) SGRPlayerMotionRecoverySaw(&_recovery, _clip.readyForDisplay);
     } else {
         if (object == _looper && _looper.status == AVPlayerLooperStatusFailed) [self recover];
     }
@@ -1200,39 +1184,27 @@ static CAReplicatorLayer *softCopy(void) {
 - (void)updateDim {
     // Reduce Transparency puts the lyrics on black, as the material it replaced went opaque there.
     BOOL contrast = UIAccessibilityDarkerSystemColorsEnabled();
-    BOOL hideAdjustment = _soft.hidden || _lyricsUp || contrast;
-    BOOL changed = _adjust.hidden != hideAdjustment;
-    if (changed) _adjust.hidden = _adjustLift.hidden = hideAdjustment;
-    CGFloat bright = brightEnd(_luminances);
-    CGFloat dim = _lyricsUp && SGRReduceTransparency() ? 1 : SGRPlayerClipDim(bright, contrast, _lyricsUp);
+    _adjust.hidden = _adjustLift.hidden = _soft.hidden || _lyricsUp || contrast;
+    CGFloat dim = _lyricsUp && SGRReduceTransparency() ? 1 : SGRPlayerClipDim(brightEnd(_luminances), contrast, _lyricsUp);
     // Eased toward the Music app's look, except where the text's contrast is a setting's (Increase Contrast) or the
     // lyrics' own.
     if (!_lyricsUp && !contrast) dim *= kDimSoften;
-    if (_dim.opacity != (float)dim) { _dim.opacity = (float)dim; changed = YES; }
+    _dim.opacity = (float)dim;
     // Behind the lyrics their own colors stand (setBlurred:animated:).
     if (!_lyricsUp) {
         BOOL topOnly = [self adjusted];
         if (topOnly != _dimTopOnly) {
             _dimTopOnly = topOnly;
             _dim.colors = dimColors(NO, topOnly);
-            changed = YES;
         }
     }
-    float beforeDeepen = _deepen.opacity;
     [self updateDeepen];
-    changed |= beforeDeepen != _deepen.opacity;
     // The gray a dark clip ends in: all of it for a black one, less up to kLiftNone, none behind the lyrics.
-    CGFloat share = MIN(1, MAX(0, (kLiftNone - bright) / (kLiftNone - kLiftDark)));
+    CGFloat bright = brightEnd(_luminances), share = MIN(1, MAX(0, (kLiftNone - bright) / (kLiftNone - kLiftDark)));
     // Under the color adjustment its own lift (kAdjustLift) stands for this one.
-    float lift = _lyricsUp || !_adjust.hidden ? 0 : (float)(kLiftFoot * share);
-    if (_lift.opacity != lift) { _lift.opacity = lift; changed = YES; }
+    _lift.opacity = _lyricsUp || !_adjust.hidden ? 0 : (float)(kLiftFoot * share);
     [self redrawVeilIfShaded];
-    float scrim = (float)(contrast ? kStillScrimTop * SGRPlayerClipDim(1, YES, NO) / SGRPlayerClipDim(1, NO, NO) : kStillScrimTop);
-    if (_scrim.opacity != scrim) { _scrim.opacity = scrim; changed |= !_scrim.hidden; }
-    if (changed && self == sg_motion) {
-        SGRArtworkField *field = SGRPlayerField();
-        if (field.backdropChanged) field.backdropChanged(CATransaction.disableActions ? 0 : CATransaction.animationDuration);
-    }
+    _scrim.opacity = (float)(contrast ? kStillScrimTop * SGRPlayerClipDim(1, YES, NO) / SGRPlayerClipDim(1, NO, NO) : kStillScrimTop);
 }
 
 // `done` runs once the clip is opaque, unless something cut the fade in short.
@@ -1265,7 +1237,6 @@ static CAReplicatorLayer *softCopy(void) {
 - (void)setBlurred:(BOOL)blurred animated:(BOOL)animated {
     // Asked again on every footer layout pass: the same state again would restart the fade.
     if (blurred == _lyricsUp) return;
-    if (self == sg_motion) SGRBackdropInkFollow(animated ? SGRCrossfade : 0);
     _lyricsUp = blurred;
     // Behind the lyrics the whole clip is blurred and dimmed instead (the dim's lyrics share).
     NSUInteger turn = ++_blurTurn;
@@ -1323,23 +1294,16 @@ static CAReplicatorLayer *softCopy(void) {
 // being in one. A failure is rebuilt only while this holds, so a pause, a detachment or a stand-down cancels
 // the recovery it would have had.
 - (BOOL)mayPlay {
-    return seen(self) && !SGRPlayerIsTransitioning() && !SGRReduceMotion() && !SGRMotionHeldForPowerOrHeat()
+    BOOL front = UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
+    return self.window && front && !SGRPlayerIsTransitioning() && !SGRReduceMotion() && !SGRMotionHeldForPowerOrHeat()
         && !SGPlayerState().isPaused;
 }
 
-- (void)updateInkMotion {
-    BOOL inkMoving = sg_motion == self && _clip.readyForDisplay && _player.timeControlStatus == AVPlayerTimeControlStatusPlaying;
-    if (_inkMoving != inkMoving) {
-        _inkMoving = inkMoving;
-        SGRPlayerHoldField();
-    }
-}
-
 - (void)updateMotion {
+    BOOL front = UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
     BOOL may = [self mayPlay];
     if (may) [_player play];
     else [_player pause];
-    [self updateInkMotion];
     if (may && _player && !_inCover && SGRPlayerIsVisible()) [self startLive];
     else [self stopLive];
     // A clip that plays again is asked whether its item or looper failed while it could not: the failure is
@@ -1350,19 +1314,18 @@ static CAReplicatorLayer *softCopy(void) {
         if (_watchedItem.status == AVPlayerItemStatusFailed || _looper.status == AVPlayerLooperStatusFailed) [self recover];
     }
     // A paused player still draws the clip's first frame, so the count runs whenever it is on screen in front.
-    if (!_player || !seen(self) || _clip.readyForDisplay) {
-        [_firstFrameDeadline invalidate];
-        _firstFrameDeadline = nil;
-    } else if (!_firstFrameDeadline) {
+    if (_player && self.window && front && !_timing && !_clip.readyForDisplay) {
+        _timing = YES;
         __weak SGRPlayerMotionView *weakSelf = self;
-        _firstFrameDeadline = [NSTimer timerWithTimeInterval:kGiveUp repeats:NO block:^(NSTimer *timer) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kGiveUp * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             SGRPlayerMotionView *view = weakSelf;
             if (!view) return;
-            view->_firstFrameDeadline = nil;
-            if (seen(view) && !view->_clip.readyForDisplay && view.gaveUp)
+            view->_timing = NO;
+            // Taken off screen meanwhile, the count starts again when it is back.
+            BOOL shown = view.window && UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
+            if (shown && !view->_clip.readyForDisplay && view.gaveUp)
                 view.gaveUp([NSString stringWithFormat:@"drew nothing in %.0f s", kGiveUp]);
-        }];
-        [NSRunLoop.mainRunLoop addTimer:_firstFrameDeadline forMode:NSRunLoopCommonModes];
+        });
     }
 }
 
@@ -1375,6 +1338,7 @@ static CAReplicatorLayer *softCopy(void) {
 
 @end
 
+static SGRPlayerMotionView *sg_motion;
 static SGRPlayerMotionView *sg_coverClip;   // a square clip, in the cover rather than behind the player
 static NSString *sg_track;   // the track playing
 static NSString *sg_shown;   // the track sg_motion is the clip of
@@ -1392,7 +1356,8 @@ static UIImage *sg_motionPoster;
 static BOOL sg_covering;
 // The list the mask went on, so it comes off even while the player is closed and the list cannot be found,
 // and the mask, told from any other.
-static __weak CALayer *sg_maskedCovers, *sg_coverMask;
+static NSHashTable<UIView *> *sg_maskedArtwork;
+static char kArtworkMaskKey;
 
 // The clip from the top of the field, as wide as it is, its foot down to the bottom of the field's bleed.
 static void layOut(void) {
@@ -1404,6 +1369,12 @@ static void layOut(void) {
     CGRect frame = CGRectMake(0, 0, size.width, MAX(size.height, screen) + field.bleed.bottom);
     if (!CGRectEqualToRect(sg_motion.frame, frame)) sg_motion.frame = frame;
     sg_motion.screenHeight = screen;
+    static BOOL knownFill, lastFill;
+    BOOL fill = SGFlag(SGRKeyPlayerFillArtwork, NO);
+    if (!knownFill || fill != lastFill) {
+        knownFill = YES; lastFill = fill;
+        [sg_motion setNeedsLayout];
+    }
     // A field Spotify built again is covered too.
     field.covered = sg_covering;
 }
@@ -1446,32 +1417,35 @@ static void fadeCoverMask(CALayer *covers, CALayer *mask, float opacity, BOOL an
 // it does nothing, so the field's layout passes do not cut a fade short.
 static void setCoverShown(BOOL shown, BOOL animated) {
     SGRPlayerRefreshCoverSpin();
-    CALayer *covers = shown ? sg_maskedCovers : SGRPlayerCoverList().layer;
-    if (!covers) return;
-    CALayer *mask = covers.mask;
-    BOOL ours = mask && mask == sg_coverMask;
-    if (shown) {
-        if (!ours) return;
-        // Keep ownership through the fade: an opaque backdrop may need the cover back before it ends.
-        if (mask.opacity == 1 && SGRPlayerBackgroundFromArtwork(SGRPlayerBackground())) return;
-        fadeCoverMask(covers, mask, 1, animated, ^{
-            if (covers.mask == mask && mask.opacity == 1) {
-                covers.mask = nil;
-                if (sg_maskedCovers == covers) sg_maskedCovers = nil;
+    if (!sg_maskedArtwork) sg_maskedArtwork = [NSHashTable weakObjectsHashTable];
+    NSArray<UIView *> *surfaces = shown ? sg_maskedArtwork.allObjects : SGRPlayerArtworkSurfaces();
+    for (UIView *surface in surfaces) {
+        CALayer *layer = surface.layer;
+        CALayer *mask = objc_getAssociatedObject(surface, &kArtworkMaskKey);
+        if (shown) {
+            if (!mask || layer.mask != mask || mask.opacity == 1) continue;
+            fadeCoverMask(layer, mask, 1, animated, ^{
+                // A reversal may already be fading the same mask back out.
+                if (layer.mask == mask && mask.opacity == 1) {
+                    layer.mask = nil;
+                    objc_setAssociatedObject(surface, &kArtworkMaskKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                    [sg_maskedArtwork removeObject:surface];
+                }
+            });
+        } else {
+            if (layer.mask && layer.mask != mask) continue;
+            if (mask && mask.opacity == 0) continue;
+            if (!mask) {
+                mask = [CALayer layer]; mask.backgroundColor = UIColor.blackColor.CGColor;
+                objc_setAssociatedObject(surface, &kArtworkMaskKey, mask, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                layer.mask = mask;
             }
-        });
-        return;
+            [sg_maskedArtwork addObject:surface];
+            fadeCoverMask(layer, mask, 0, animated, nil);
+        }
     }
-    if ((ours && covers == sg_maskedCovers && mask.opacity == 0) || (mask && !ours)) return;
-    if (!mask) {
-        mask = [CALayer layer];
-        mask.backgroundColor = UIColor.blackColor.CGColor;
-        covers.mask = mask;
-        sg_coverMask = mask;
-    }
-    sg_maskedCovers = covers;
-    fadeCoverMask(covers, mask, 0, animated, nil);
 }
+
 
 // The Visualizer's Poster or Cut is showing a line, whose type then owns the cover's place (PlayerVisualiser.m).
 static BOOL sg_stageTakesCover;
@@ -1529,10 +1503,6 @@ static void attachCoverClip(void) {
 
 BOOL SGRPlayerMotionShowing(void) {
     return sg_motion != nil;
-}
-
-BOOL SGRPlayerMotionMoving(void) {
-    return sg_motion.inkMoving;
 }
 
 void SGRPlayerMotionLineMoved(void) { [sg_motion setNeedsLayout]; }
@@ -1642,16 +1612,17 @@ UIView *SGRPlayerMotionPreview(void (^arrived)(BOOL)) {
 }
 
 static SGMotionFollower *sg_follower;
+static BOOL sg_inactive;
 
 static BOOL consumerVisible(void) {
-    return seen(SGRPlayerField()) && SGRPlayerIsVisible();
+    return !sg_inactive && UIApplication.sharedApplication.applicationState == UIApplicationStateActive && SGRPlayerIsVisible();
 }
 
-// An open player under landscape, Notification Center or another app, or a close the user may still cancel.
+// An open player under Notification Center or another app, or a close the user may still cancel.
 // Its view holds its frame (mayPlay); retaining the view does not require keeping the follower's tickets.
 static BOOL brieflyUnseen(void) {
     if (!sg_motion && !sg_coverClip) return NO;
-    return SGRPlayerClosePending() || (SGRPlayerIsVisible() && (sg_inactive || SGRPlayerLandscapeCovers(SGRPlayerField().window)));
+    return SGRPlayerClosePending() || (sg_inactive && SGRPlayerIsVisible());
 }
 
 // Spotify's units that are showing its music video, held weakly: one that goes without saying so lets go.
@@ -1676,6 +1647,11 @@ static BOOL clipWanted(void) {
     return animatedBackground() && motionAllowed();
 }
 
+// The clip can be seen: in a window, with the app in front.
+static BOOL seen(UIView *view) {
+    return view.window && UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
+}
+
 // The clip fades out over the cover coming back where the player is seen, and goes at once where not.
 static void clearForReplacement(BOOL animated, BOOL fieldClipFollows) {
     SGRPlayerMotionView *old = sg_motion, *inCover = sg_coverClip;
@@ -1697,7 +1673,6 @@ static void clearForReplacement(BOOL animated, BOOL fieldClipFollows) {
     // The Fluid field under a clip holds still, as it does for a paused song (PlayerField.x): the clip covers it.
     SGRPlayerHoldField();
     animated = animated && seen(old);
-    if (old) SGRBackdropInkFollow(animated ? SGRCrossfade : 0);
     setCoverShown(coverWanted(), animated);
     if (animated) [old disappear:^{ [old removeFromSuperview]; }];
     else [old removeFromSuperview];
@@ -1743,7 +1718,6 @@ static void showBehind(NSString *track, NSString *name, void (^draw)(SGRPlayerMo
     SGRPlayerHoldField();
     [motion setBlurred:SGRPlayerPageOpen() animated:NO];
     BOOL animated = seen(motion);
-    SGRBackdropInkFollow(animated ? SGRCrossfade : 0);
     [motion appear:animated then:^{
         if (sg_motion == motion) cover(YES);
     }];
@@ -1786,7 +1760,10 @@ BOOL SGRPlayerStillOn(void) {
 static BOOL showStill(void) {
     NSString *uri = nil, *identity = nil;
     UIImage *picture = SGRNowPlayingArtwork(&uri, &identity);
-    if (!consumerVisible() || !SGRPlayerStillOn() || ![sg_noClip isEqualToString:sg_track] || !clipWanted() ||
+    BOOL forced = SGFlag(SGRKeyPlayerStaticCover, NO) && !videoShowing();
+    BOOL fallback = forced ? (!clipWanted() || [sg_noClip isEqualToString:sg_track])
+                           : (SGRPlayerStillOn() && [sg_noClip isEqualToString:sg_track] && clipWanted());
+    if (!consumerVisible() || !fallback ||
         ![uri isEqualToString:sg_track] || !picture.CGImage || picture.size.width * picture.scale < kStillLeastPixels) {
         if (sg_stillOf && ![sg_stillOf isEqual:identity]) clear(NO);
         return NO;
@@ -1804,6 +1781,11 @@ static BOOL showStill(void) {
     sg_stillOf = identity;
     SGLog(@"redesign player: no clip for %@, its cover as the still, %.0f px wide", sg_track, picture.size.width * picture.scale);
     return YES;
+}
+
+void SGRPlayerStaticCoverUpdate(void) {
+    if (!SGFlag(SGRKeyPlayerStaticCover, NO) && sg_stillOf && !SGRPlayerStillOn()) clear(YES);
+    [sg_follower restart];
 }
 
 void SGRPlayerStillChanged(void) {
@@ -1866,6 +1848,13 @@ static BOOL beginTrack(NSString *track) {
     BOOL visible = consumerVisible();
     if (!visible && sg_motionFile && [track isEqualToString:sg_shown] && brieflyUnseen() && clipWanted()) return NO;
     BOOL wanted = visible && clipWanted();
+    if (!wanted && visible && SGFlag(SGRKeyPlayerStaticCover, NO) && !videoShowing()) {
+        // No animation is requested: use the same single still renderer, without any clip lookup.
+        if (![sg_shown isEqualToString:track]) clear(NO);
+        sg_noClip = track;
+        showStill();
+        return NO;
+    }
     // The same track walked again (Notification Center, the player seen again, a setting) keeps its answer until the
     // walk gives a new one (`found`), so Still or Colors, the full-screen cover or the Visualizer stay up instead of
     // Fluid showing and the blur and palette being read again in between. Another track has no answer yet, and the
@@ -1919,20 +1908,15 @@ void SGPlayerMenuSetAnimatedArtwork(BOOL on) {
 }
 
 static void lifecycleChanged(NSNotificationName name) {
-    static BOOL reconciledVisible;
     BOOL background = [name isEqualToString:UIApplicationDidEnterBackgroundNotification];
     if (background || [name isEqualToString:UIApplicationWillResignActiveNotification]) sg_inactive = YES;
     else if ([name isEqualToString:UIApplicationDidBecomeActiveNotification]) sg_inactive = NO;
-    BOOL visible = consumerVisible();
-    if (visible && reconciledVisible && [name isEqualToString:SGRPlayerVisibilityDidChangeNotification]) return;
-    BOOL memoryWarning = [name isEqualToString:UIApplicationDidReceiveMemoryWarningNotification];
-    reconciledVisible = visible && !memoryWarning;
     sg_begun++;
-    if (memoryWarning) {
+    if ([name isEqualToString:UIApplicationDidReceiveMemoryWarningNotification]) {
         if (sg_motion || sg_coverClip) clear(NO);
         return;
     }
-    if (!visible) {
+    if (!consumerVisible()) {
         if (!brieflyUnseen() || (background && !sg_motionFile)) clear(NO);
         else if (!background) return;
     }

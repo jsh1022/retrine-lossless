@@ -4,6 +4,7 @@
 #import "SGRField.h"
 #import "SGRFluidGPU.h"
 #import "SGRTokens.h"
+#import "SGRBackdropInk.h"
 
 // The copies, laid out as the Music app's player lays its own: the unit is half the visible rect's longer side (its
 // height on a phone), measured from its middle with y up. Each copy is a square of the cover `side` units across,
@@ -136,9 +137,8 @@ NSInteger SGRFluidValue(SGRFluidSetting setting) {
 }
 
 void SGRSetFluidValue(SGRFluidSetting setting, NSInteger value) {
-    if (SGRFluidValue(setting) == value) return;
     SGSetInt(kSetting[setting].key, value);
-    [NSNotificationCenter.defaultCenter postNotificationName:SGRFluidSettingsDidChangeNotification object:@(setting)];
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRFluidSettingsDidChangeNotification object:nil];
 }
 
 void SGRResetFluidSettings(void) {
@@ -312,7 +312,7 @@ NSData *SGRFluidGradeTable(int side) {
     CGRect _laidOutFor;
     SGRFluidGPULayer *_gpu;   // Smooth, under the copies; nil while Light is chosen
     BOOL _gpuShown;           // its first frame is on screen and the copies are hidden
-    BOOL _requestedHidden, _preparing, _awaitingCoveredBlur, _deferredPrepare, _reblurPending;
+    BOOL _requestedHidden, _preparing, _awaitingCoveredBlur, _deferredPrepare;
     id _activeObserver;
 }
 
@@ -339,7 +339,7 @@ NSData *SGRFluidGradeTable(int side) {
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(contrastChanged)
         name:UIAccessibilityDarkerSystemColorsStatusDidChangeNotification object:nil];
     // Posted on the main thread by the Player page's sliders, so the change applies at once.
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(settingsChanged:)
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(settingsChanged)
         name:SGRFluidSettingsDidChangeNotification object:nil];
     __weak SGRFluidLayer *weakSelf = self;
     _activeObserver = [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification
@@ -380,7 +380,7 @@ NSData *SGRFluidGradeTable(int side) {
     [CATransaction commit];
 }
 
-- (void)settingsChanged:(NSNotification *)note {
+- (void)settingsChanged {
     // Restarted at the new speed from the angle each copy is at, and laid out again for the new warp.
     if (_turning) [self stop];
     [self applyWarp];
@@ -388,11 +388,7 @@ NSData *SGRFluidGradeTable(int side) {
     [self setNeedsLayout];
     [self applyRenderer];
     [self updateCopies];
-    if (_backdropChanged && !self.hidden) _backdropChanged(0);
-    SGRFluidSetting setting = [note.object integerValue];
-    if (note.object && (setting == SGRFluidSpeed || setting == SGRFluidWarp || setting == SGRFluidGrain)) return;
-    if (_preparing && !_requestedHidden && SGRArtworkAppIsActive()) _reblurPending = YES;
-    else [self reblur];
+    [self reblur];
 }
 
 #pragma mark - the renderer
@@ -406,10 +402,6 @@ NSData *SGRFluidGradeTable(int side) {
         __weak SGRFluidLayer *weakSelf = self;
         __weak SGRFluidGPULayer *weakGPU = _gpu;
         _gpu.drawn = ^{ [weakSelf gpuDrew:weakGPU]; };
-        _gpu.renderingChanged = ^{
-            SGRFluidLayer *layer = weakSelf;
-            if (layer && layer->_gpu == weakGPU && layer->_gpuShown && layer.backdropChanged) layer.backdropChanged(0);
-        };
         _gpu.held = self.hidden || _awaitingCoveredBlur;
         _gpu.moving = _moving;
         [self setNeedsLayout];
@@ -431,12 +423,9 @@ NSData *SGRFluidGradeTable(int side) {
 }
 
 - (void)gpuDrew:(SGRFluidGPULayer *)gpu {
-    if (!gpu || gpu != _gpu) return;
-    if (!_gpuShown) {
-        _gpuShown = YES;
-        [self showCopies];
-    }
-    if (_backdropChanged) _backdropChanged(0);
+    if (!gpu || gpu != _gpu || _gpuShown) return;
+    _gpuShown = YES;
+    [self showCopies];
 }
 
 // The copies shown and turning while Smooth is not on screen, hidden and still while it is.
@@ -480,10 +469,6 @@ NSData *SGRFluidGradeTable(int side) {
     return _moving;
 }
 
-- (BOOL)artworkMoving {
-    return _source && !self.hidden && (_gpuShown ? _gpu.rendering : _moving);
-}
-
 - (void)setVisibleRect:(CGRect)rect {
     if (CGRectEqualToRect(rect, _visibleRect)) return;
     _visibleRect = rect;
@@ -501,18 +486,10 @@ NSData *SGRFluidGradeTable(int side) {
     _shade.colors = colors;
 }
 
-- (CGRect)effectiveVisibleRect {
-    CGRect bounds = self.bounds;
-    if (CGRectIsEmpty(_visibleRect)) return bounds;
-    if (CGRectIsEmpty(bounds)) return _visibleRect;
-    CGRect visible = CGRectIntersection(_visibleRect, bounds);
-    return CGRectIsEmpty(visible) ? bounds : visible;
-}
-
 - (void)layoutSublayers {
     [super layoutSublayers];
     CGRect bounds = self.bounds;
-    CGRect visible = [self effectiveVisibleRect];
+    CGRect visible = CGRectIsEmpty(_visibleRect) ? bounds : _visibleRect;
     CGFloat total = MAX(1, bounds.size.height);
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -561,7 +538,6 @@ NSData *SGRFluidGradeTable(int side) {
 }
 
 - (void)prepareArtworkAnimated:(BOOL)animated {
-    _reblurPending = NO;
     NSUInteger generation = ++_generation;
     _deferredPrepare = _requestedHidden || !SGRArtworkAppIsActive();
     if (_deferredPrepare) {
@@ -577,7 +553,7 @@ NSData *SGRFluidGradeTable(int side) {
     BOOL contrast = SGRIncreaseContrast();
     // The blur in points on screen, as the Music app's (kBackdropSigma at the standard Blur), as a radius on the large
     // copy's cover: it is kCopy[0].side units across, a unit half the visible rect's longer side.
-    CGRect visible = [self effectiveVisibleRect];
+    CGRect visible = CGRectIsEmpty(_visibleRect) ? self.bounds : _visibleRect;
     CGFloat longer = MAX(visible.size.width, visible.size.height);
     if (longer < 1) longer = MAX(UIScreen.mainScreen.bounds.size.width, UIScreen.mainScreen.bounds.size.height);
     CGFloat points = kBackdropSigma * SGRFluidValue(SGRFluidBlur) / SGRFluidLimitsOf(SGRFluidBlur).standard;
@@ -599,10 +575,6 @@ NSData *SGRFluidGradeTable(int side) {
             SGRFluidLayer *layer = weakSelf;
             if (!layer || generation != layer->_generation) return;
             layer->_preparing = NO;
-            if (layer->_reblurPending) {
-                [layer reblur];
-                return;
-            }
             BOOL fade = animated && !layer->_awaitingCoveredBlur && !layer->_gpu.held;
             if (layer->_awaitingCoveredBlur || !cover) {
                 layer->_gpuShown = NO;
@@ -632,7 +604,7 @@ NSData *SGRFluidGradeTable(int side) {
     _lowerLight = lowerLight;
     // The player's ink follows the backdrop through the change: the crossfade, or Smooth's longer run-in while playing
     // (SGRFluidGPU.m's 1.4 s).
-    if (_backdropChanged) _backdropChanged(animated ? (_gpu ? 1.4 : kBackdropCrossfade) : 0);
+    if (animated) SGRBackdropInkFollow(_gpu ? 1.4 : kBackdropCrossfade);
     // The shade's peak follows the new cover's lower part, crossfading with the cover.
     [CATransaction begin];
     [CATransaction setDisableActions:!animated];
@@ -669,7 +641,6 @@ NSData *SGRFluidGradeTable(int side) {
     [CATransaction setAnimationTimingFunction:[CAMediaTimingFunction functionWithControlPoints:0.42 :0 :0.58 :1]];
     _canvas.transform = CATransform3DMakeScale(zoom, zoom, 1);
     [CATransaction commit];
-    if (_backdropChanged && !self.hidden) _backdropChanged(kSettle);
 }
 
 - (void)start {

@@ -27,11 +27,13 @@ static const CGFloat kSideMargin = 16, kVerticalPadding = 12;
 static NSString *sg_markedAlbum, *sg_markedTitle;
 static SGRAlbumCountPage *sg_markedSpotifyPage;
 static CFTimeInterval sg_markedAt;
+static NSString *(^sg_markedText)(void);
 static char kTrackKey, kInfoKey;
 static NSMutableSet<NSString *> *sg_logged;
 
 void SGRAlbumPlaysMarkMenu(NSString *album, NSString *title) {
     sg_markedSpotifyPage = nil;
+    sg_markedText = nil;
     BOOL marked = album.length && title.length;
     sg_markedAlbum = marked ? [album copy] : nil;
     sg_markedTitle = marked ? [title copy] : nil;
@@ -41,6 +43,11 @@ void SGRAlbumPlaysMarkMenu(NSString *album, NSString *title) {
 void SGRAlbumPlaysMarkSpotifyMenu(NSString *trackURI, SGRAlbumCountPage *page) {
     SGRAlbumPlaysMarkMenu(page.albumURI, trackURI);
     if (sg_markedAlbum) sg_markedSpotifyPage = page;
+}
+
+void SGRTrackPlaysMarkMenu(NSString *(^text)(void)) {
+    SGRAlbumPlaysMarkMenu(nil, nil);
+    sg_markedText = [text copy];
 }
 
 // The sheets with a track whose line may still come, go or change.
@@ -114,11 +121,15 @@ static void install(UIViewController *sheet);
 
 // The track this sheet is for, decided at its first pass and only from a row's ⋯ just before; the mark is used up by
 // the first sheet that asks, whichever it is.
-static NSArray *trackFor(UIViewController *sheet) {
+static id trackFor(UIViewController *sheet) {
     id decided = objc_getAssociatedObject(sheet, &kTrackKey);
     if (decided) return decided == NSNull.null ? nil : decided;
-    NSArray *track = sg_markedAlbum && CACurrentMediaTime() - sg_markedAt <= kMarkWindow
-        ? @[sg_markedAlbum, sg_markedTitle, sg_markedSpotifyPage ?: (id)NSNull.null] : nil;
+    id track = nil;
+    if (CACurrentMediaTime() - sg_markedAt <= kMarkWindow) {
+        track = sg_markedText;
+        if (!track && sg_markedAlbum) track = @[sg_markedAlbum, sg_markedTitle, sg_markedSpotifyPage ?: (id)NSNull.null];
+    }
+    sg_markedText = nil;
     sg_markedAlbum = sg_markedTitle = nil;
     sg_markedSpotifyPage = nil;
     objc_setAssociatedObject(sheet, &kTrackKey, track ?: (id)NSNull.null, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -146,8 +157,8 @@ static void setSlot(UITableView *table, BOOL footer, UIView *view) {
 
 static void install(UIViewController *sheet) {
     UIView *root = sheet.viewIfLoaded;
-    NSArray *track = root ? trackFor(sheet) : nil;
-    if (!track) return;
+    id identity = root ? trackFor(sheet) : nil;
+    if (!identity) return;
     UITableView *table = SGTableIn(root, 6);
     if (!table) {
         // Asked again at the next pass: the table may come in after the sheet's first.
@@ -158,10 +169,16 @@ static void install(UIViewController *sheet) {
     CGFloat width = table.bounds.size.width;
     if (width <= 0) return;
     NSString *text;
-    if (track[2] != NSNull.null) {
-        SGRAlbumCountPage *page = track[2];
-        text = [page.albumURI isEqual:track[0]] ? SGRAlbumSpotifyPlaysText(page.counts[track[1]]) : nil;
-    } else text = SGRAlbumPlaysText(SGRAlbumPlayCount(track[0], track[1]));
+    if ([identity isKindOfClass:NSArray.class]) {
+        NSArray *track = identity;
+        if (track[2] != NSNull.null) {
+            SGRAlbumCountPage *page = track[2];
+            text = [page.albumURI isEqual:track[0]] ? SGRAlbumSpotifyPlaysText(page.counts[track[1]]) : nil;
+        } else text = SGRAlbumPlaysText(SGRAlbumPlayCount(track[0], track[1]));
+    } else {
+        NSString *(^countText)(void) = identity;
+        text = countText();
+    }
     SGRPlaysInfoRow *info = objc_getAssociatedObject(sheet, &kInfoKey);
     if (!info) {
         if (!text) return;
@@ -211,7 +228,6 @@ static void install(UIViewController *sheet) {
 
 %ctor {
     if (!SGRedesignedUI()) return;
-    if (SGRAlbumPlayCountsWhere() != SGRAlbumPlayCountsInMenu) return;
     %init;
     // Posted on the main thread (AlbumPlays.m).
     [NSNotificationCenter.defaultCenter addObserverForName:SGRAlbumPlayCountsDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {

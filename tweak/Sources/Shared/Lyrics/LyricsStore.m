@@ -5,10 +5,6 @@
 #import "Core/SGFileHash.h"
 #import "Core/SGDataRoot.h"
 #import <math.h>
-#import <sys/stat.h>
-#import <sys/attr.h>
-#import <fcntl.h>
-#import <unistd.h>
 
 // A corrupt/cyclic record cannot exhaust the stack. Real lyrics have at most a few
 // levels (lead, backing, pronunciation).
@@ -178,9 +174,9 @@ static dispatch_queue_t storeQueue(void) {
 // These are confined to storeQueue, including directory discovery.
 static NSURL *sg_storeDirectory;
 NSNotificationName const SGLyricsStoreChanged = @"spotifyglass.lyrics.storeChanged";
-static void changed(NSString *track) {
+static void changed(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        [NSNotificationCenter.defaultCenter postNotificationName:SGLyricsStoreChanged object:track];
+        [NSNotificationCenter.defaultCenter postNotificationName:SGLyricsStoreChanged object:nil];
     });
 }
 static NSUInteger sg_countCap = 1000;
@@ -201,111 +197,22 @@ static NSURL *fileFor(NSString *track) {
     return [directory() URLByAppendingPathComponent:[key stringByAppendingPathExtension:@"plist"]];
 }
 
-static NSMutableDictionary<NSString *, NSDictionary *> *sg_files;
-static unsigned long long sg_bytes;
-static NSUInteger sg_entries;
-static struct stat sg_stamp;
-static dispatch_source_t sg_directoryEvents;
-
-static BOOL directoryStamp(struct stat *value) {
-    if (stat(directory().fileSystemRepresentation, value) == 0) return YES;
-    memset(value, 0, sizeof(*value));
-    return errno == ENOENT;
-}
-
-static BOOL sameDirectory(struct stat value) {
-    return value.st_ino == sg_stamp.st_ino && value.st_mtimespec.tv_sec == sg_stamp.st_mtimespec.tv_sec
-        && value.st_mtimespec.tv_nsec == sg_stamp.st_mtimespec.tv_nsec;
-}
-
-static void observeDirectory(void) {
-    if (sg_directoryEvents || !sg_stamp.st_ino) return;
-    int fd = open(directory().fileSystemRepresentation, O_EVTONLY);
-    if (fd < 0) return;
-    dispatch_source_t source = dispatch_source_create(DISPATCH_SOURCE_TYPE_VNODE, fd,
-        DISPATCH_VNODE_WRITE | DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME, storeQueue());
-    sg_directoryEvents = source;
-    dispatch_source_set_cancel_handler(source, ^{ close(fd); });
-    dispatch_source_set_event_handler(source, ^{
-        if (sg_directoryEvents != source) return;
-        struct stat now;
-        if (directoryStamp(&now) && sameDirectory(now)) return;
-        sg_files = nil;
-        dispatch_source_cancel(source);
-        sg_directoryEvents = nil;
-        changed(nil);
-    });
-    dispatch_resume(source);
-}
-
-static BOOL inventory(void) {
-    struct stat now;
-    if (!directoryStamp(&now)) { sg_files = nil; return NO; }
-    if (sg_files && sameDirectory(now)) return YES;
-    if (sg_files) changed(nil); // An inventory reader can see an external edit before the vnode callback.
-    if (sg_directoryEvents && now.st_ino != sg_stamp.st_ino) {
-        dispatch_source_cancel(sg_directoryEvents);
-        sg_directoryEvents = nil;
-    }
-    sg_files = nil;
-    NSMutableDictionary *files = [NSMutableDictionary dictionary];
-    unsigned long long total = 0;
+static NSMutableArray<NSDictionary *> *inventory(unsigned long long *total) {
+    NSMutableArray *files = [NSMutableArray array];
+    *total = 0;
     NSError *error = nil;
     NSArray *urls = [NSFileManager.defaultManager contentsOfDirectoryAtURL:directory()
         includingPropertiesForKeys:@[NSURLFileSizeKey, NSURLContentModificationDateKey, NSURLIsRegularFileKey] options:0 error:&error];
     if (!urls && !([error.domain isEqual:NSCocoaErrorDomain] &&
-        (error.code == NSFileReadNoSuchFileError || error.code == NSFileNoSuchFileError))) return NO;
+        (error.code == NSFileReadNoSuchFileError || error.code == NSFileNoSuchFileError))) return nil;
     for (NSURL *url in urls) {
         NSDictionary *values = [url resourceValuesForKeys:@[NSURLFileSizeKey, NSURLContentModificationDateKey, NSURLIsRegularFileKey] error:nil];
         if (![url.pathExtension isEqualToString:@"plist"] || ![values[NSURLIsRegularFileKey] boolValue]) continue;
         NSNumber *size = values[NSURLFileSizeKey] ?: @0;
-        total += size.unsignedLongLongValue;
-        files[url.lastPathComponent] = @{@"url": url, @"size": size, @"date": values[NSURLContentModificationDateKey] ?: NSDate.distantPast};
+        *total += size.unsignedLongLongValue;
+        [files addObject:@{@"url": url, @"size": size, @"date": values[NSURLContentModificationDateKey] ?: NSDate.distantPast}];
     }
-    sg_files = files;
-    sg_bytes = total;
-    sg_entries = urls.count;
-    sg_stamp = now;
-    observeDirectory();
-    return YES;
-}
-
-static void unknownMutation(void) {
-    if (!sg_files) return;
-    sg_files = nil;
-    changed(nil);
-}
-
-static void checkMutationStart(void) {
-    struct stat before;
-    if (!directoryStamp(&before) || !sameDirectory(before)) unknownMutation();
-}
-
-// A vnode event can cover both our syscall and an unrelated unlink. A newer stamp
-// alone cannot acknowledge both: check the actual number of entries before adopting it.
-static void publishedMutation(NSInteger delta) {
-    if (!sg_files) return;
-    struct stat after;
-    struct attrlist attributes = {.bitmapcount = ATTR_BIT_MAP_COUNT, .dirattr = ATTR_DIR_ENTRYCOUNT};
-    struct { uint32_t length, count; } entries;
-    if (!directoryStamp(&after) || (sg_stamp.st_ino && sg_stamp.st_ino != after.st_ino) ||
-        getattrlist(directory().fileSystemRepresentation, &attributes, &entries, sizeof(entries), 0) != 0 ||
-        entries.count != (NSInteger)sg_entries + delta) {
-        unknownMutation();
-        return;
-    }
-    sg_entries = entries.count;
-    sg_stamp = after;
-    observeDirectory();
-}
-
-static BOOL removeFile(NSURL *url) {
-    checkMutationStart();
-    if (![NSFileManager.defaultManager removeItemAtURL:url error:nil]) return NO;
-    sg_bytes -= [sg_files[url.lastPathComponent][@"size"] unsignedLongLongValue];
-    [sg_files removeObjectForKey:url.lastPathComponent];
-    publishedMutation(-1);
-    return YES;
+    return files;
 }
 
 // Plan against the projected size, excluding the destination from the victims.
@@ -384,68 +291,58 @@ static void save(NSString *track, NSArray<SGKaraokeLine *> *lines, NSString *cre
         if (data.length > sg_byteCap || !sg_countCap) { outcome = SGBulkCapacity; return; }
         NSURL *url = fileFor(track);
         if (!url) return;
-        __block unsigned long long bytes;
-        __block BOOL replacing, prunePlayback;
-        __block NSArray *victims;
-        BOOL (^admit)(void) = ^BOOL {
-            if (!inventory()) return NO;
-            NSDictionary *old = sg_files[url.lastPathComponent];
-            replacing = old != nil;
-            if (replacing && done) { outcome = SGBulkAlreadyPresent; return NO; }
-            bytes = sg_bytes - [old[@"size"] unsignedLongLongValue] + data.length;
-            victims = nil;
-            if (sg_files.count + !replacing > sg_countCap || bytes > sg_byteCap) {
-                if (!done) {
-                    NSMutableArray *files = [sg_files.allValues mutableCopy];
-                    if (old) [files removeObject:old];
-                    victims = evictionOrder(files, bytes, &prunePlayback);
-                }
-                if (!victims) { outcome = SGBulkCapacity; return NO; }
-            }
-            return YES;
-        };
-        if (!admit()) return;
+        unsigned long long bytes;
+        NSMutableArray *files = inventory(&bytes);
+        if (!files) return; // Cannot admit a write without knowing the remaining budget.
+        for (NSUInteger i = 0; i < files.count; i++) {
+            NSDictionary *file = files[i];
+            // Enumeration can return relative file URLs; both names are in directory().
+            if (![[file[@"url"] lastPathComponent] isEqual:url.lastPathComponent]) continue;
+            if (done) { outcome = SGBulkAlreadyPresent; return; }
+            bytes -= [file[@"size"] unsignedLongLongValue];
+            [files removeObjectAtIndex:i];
+            break;
+        }
+        bytes += data.length;
+        BOOL overBudget = files.count + 1 > sg_countCap || bytes > sg_byteCap;
+        BOOL prunePlayback = NO;
+        NSArray *victims = nil;
+        if (overBudget && (done || !(victims = evictionOrder(files, bytes, &prunePlayback)))) {
+            outcome = SGBulkCapacity; return;
+        }
         // Only this queue reads or writes the store. Stage the bytes first; the last
         // lease check orders publication against cancellation, without locking over I/O.
         NSURL *staged = [directory() URLByAppendingPathComponent:@".pending"];
         if (![NSFileManager.defaultManager createDirectoryAtURL:directory() withIntermediateDirectories:YES attributes:nil error:&error]
-            || ![directory() setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:&error]) {
-            SGLog(@"lyrics store: directory unavailable: %@", error);
-            return;
-        }
-        if (sg_stamp.st_ino) checkMutationStart();
-        if (![data writeToURL:staged options:0 error:&error]) {
+            || ![directory() setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:&error]
+            || ![data writeToURL:staged options:0 error:&error]) {
             SGLog(@"lyrics store: write failed: %@", error);
             [NSFileManager.defaultManager removeItemAtURL:staged error:nil];
             return;
         }
-        publishedMutation(1);
-        checkMutationStart();
-        if ((!sg_files && !admit()) || !lease.isCurrent) { [NSFileManager.defaultManager removeItemAtURL:staged error:nil]; return; }
+        if (!lease.isCurrent) { [NSFileManager.defaultManager removeItemAtURL:staged error:nil]; return; }
         if (rename(staged.fileSystemRepresentation,url.fileSystemRepresentation) != 0) {
             SGLog(@"lyrics store: publish failed (errno %d)",errno);
             [NSFileManager.defaultManager removeItemAtURL:staged error:nil];
             return;
         }
         outcome = SGBulkWritten;
-        sg_bytes = bytes;
-        sg_files[url.lastPathComponent] = @{@"url":url, @"size":@(data.length), @"date":NSDate.date};
-        publishedMutation(replacing ? -1 : 0);
         if (victims) {
-            NSUInteger removed = 0;
+            NSUInteger count = files.count + 1, removed = 0;
             NSUInteger countLimit = prunePlayback ? sg_countCap * 9 / 10 : sg_countCap;
             unsigned long long byteLimit = prunePlayback ? sg_byteCap * 9 / 10 : sg_byteCap;
             if (prunePlayback) sg_lastPrune = NSProcessInfo.processInfo.systemUptime;
             for (NSDictionary *file in victims) {
-                if (!sg_files && !inventory()) break;
-                if (sg_files.count <= countLimit && sg_bytes <= byteLimit) break;
-                if (removeFile(file[@"url"])) removed++;
+                if (count <= countLimit && bytes <= byteLimit) break;
+                if ([NSFileManager.defaultManager removeItemAtURL:file[@"url"] error:nil]) {
+                    bytes -= [file[@"size"] unsignedLongLongValue]; count--; removed++;
+                }
             }
             SGLog(@"lyrics store: pruned %lu files", (unsigned long)removed);
         }
-        changed(victims ? nil : track);
         };
         write();
+        if (outcome == SGBulkWritten) changed();
         if (done) dispatch_async(dispatch_get_main_queue(), ^{ done(outcome); });
     });
 }
@@ -472,26 +369,27 @@ static NSUInteger minimumAutomaticSheetBytes(void) {
 
 void SGLyricsStoreInventory(NSArray<NSString *> *tracks, void (^done)(NSSet<NSString *> *,unsigned long long)) {
     dispatch_async(storeQueue(), ^{
-        BOOL known = inventory();
+        unsigned long long bytes;
+        NSArray *files = inventory(&bytes);
+        NSSet *names = [NSSet setWithArray:[files valueForKeyPath:@"url.lastPathComponent"] ?: @[]];
         NSMutableSet *found = [NSMutableSet set];
-        for (NSString *track in tracks) if (sg_files[fileFor(track).lastPathComponent]) [found addObject:track];
-        unsigned long long room = known && sg_files.count < sg_countCap && sg_bytes < sg_byteCap ? sg_byteCap - sg_bytes : 0;
+        for (NSString *track in tracks) if ([names containsObject:fileFor(track).lastPathComponent]) [found addObject:track];
+        unsigned long long room = files.count < sg_countCap && bytes < sg_byteCap ? sg_byteCap - bytes : 0;
         if (room < minimumAutomaticSheetBytes()) room = 0;
-        dispatch_async(dispatch_get_main_queue(), ^{ done(known ? found : nil,room); });
+        dispatch_async(dispatch_get_main_queue(), ^{ done(files ? found : nil,room); });
     });
 }
 
 void SGLyricsStoreRemoveAutomatic(NSArray<NSString *> *tracks) {
     dispatch_async(storeQueue(), ^{
         BOOL removed = NO;
-        inventory();
         for (NSString *track in tracks) @autoreleasepool {
             NSURL *url = fileFor(track);
             // A later playback write owns its file even if a removal raced the ledger write.
             if ([[NSDictionary dictionaryWithContentsOfURL:url error:nil][@"automatic"] isEqual:@YES])
-                removed |= removeFile(url);
+                removed |= [NSFileManager.defaultManager removeItemAtURL:url error:nil];
         }
-        if (removed) changed(nil);
+        if (removed) changed();
     });
 }
 
@@ -541,11 +439,7 @@ void SGLyricsStoreLoad(NSString *track, void (^done)(NSArray<SGKaraokeLine *> *,
             metadata.creditLinks = decodeLinks(record[@"creditLinks"]);
             metadata.creditRequired = integer(record[@"creditRequired"], 0, 1) && [record[@"creditRequired"] boolValue];
         }
-        NSDate *now = NSDate.date;
-        if (lines && [NSFileManager.defaultManager setAttributes:@{NSFileModificationDate: now} ofItemAtPath:url.path error:nil]) {
-            NSDictionary *entry = sg_files[url.lastPathComponent];
-            if (entry) sg_files[url.lastPathComponent] = @{@"url":url, @"size":entry[@"size"], @"date":now};
-        }
+        if (lines) [NSFileManager.defaultManager setAttributes:@{NSFileModificationDate: NSDate.date} ofItemAtPath:url.path error:nil];
         dispatch_async(dispatch_get_main_queue(), ^{
             // Check at delivery, not on the I/O queue: the selection may change during a read.
             done(SGLyricsProviderTranslationsForLanguage(lines, SGLyricsTranslationLanguage()), credit, metadata);
@@ -556,14 +450,13 @@ void SGLyricsStoreLoad(NSString *track, void (^done)(NSArray<SGKaraokeLine *> *,
 void SGLyricsStoreDelete(NSString *track) {
     if (!track.length) return;
     dispatch_async(storeQueue(), ^{
-        inventory();
-        if (removeFile(fileFor(track))) { changed(track); SGLog(@"lyrics store: deleted track"); }
+        if ([NSFileManager.defaultManager removeItemAtURL:fileFor(track) error:nil]) { changed(); SGLog(@"lyrics store: deleted track"); }
     });
 }
 
 void SGLyricsStoreSize(void (^done)(unsigned long long)) {
     dispatch_async(storeQueue(), ^{
-        unsigned long long bytes = inventory() ? sg_bytes : 0;
+        unsigned long long bytes; inventory(&bytes);
         dispatch_async(dispatch_get_main_queue(), ^{ done(bytes); });
     });
 }
@@ -574,9 +467,8 @@ void SGLyricsStoreDeleteAll(void (^done)(unsigned long long)) {
         BOOL deleted = [NSFileManager.defaultManager removeItemAtURL:directory() error:&error];
         SGLog(@"lyrics store: delete saved lyrics: %@", deleted ? @"done" : error.localizedDescription);
         sg_lastPrune = 0;
-        changed(nil);
-        sg_files = nil;
-        unsigned long long bytes = inventory() ? sg_bytes : 0;
+        changed();
+        unsigned long long bytes; inventory(&bytes);
         dispatch_async(dispatch_get_main_queue(), ^{ if (done) done(bytes); });
     });
 }
@@ -584,9 +476,6 @@ void SGLyricsStoreDeleteAll(void (^done)(unsigned long long)) {
 void SGLyricsStoreConfigureForTests(NSURL *url, NSUInteger countCap, unsigned long long byteCap) {
     dispatch_async(storeQueue(), ^{
         sg_storeDirectory = [url copy]; sg_countCap = countCap; sg_byteCap = byteCap;
-        if (sg_directoryEvents) dispatch_source_cancel(sg_directoryEvents);
-        sg_directoryEvents = nil;
-        sg_files = nil;
         sg_lastPrune = 0;
     });
 }

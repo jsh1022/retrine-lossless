@@ -7,35 +7,9 @@
 #import "Core/SGCore.h"
 #import "NowPlaying.h"
 #import "Native/Appearance/Repaint.h"
-#import "Native/Appearance/PlayerSurfaces.h"
 
 static const CGFloat kCardRadius = 16;
 static char kCardGlassKey;
-static char kCardKey, kPaintKey;
-
-static void releaseCard(UIView *cell) {
-    UIView *glass = objc_getAssociatedObject(cell, &kCardGlassKey);
-    if (!glass) return;
-    if (sg_lyricsCardRoot == cell) sg_lyricsCardRoot = nil;
-    [glass removeFromSuperview];
-    [(SGCardPaint *)objc_getAssociatedObject(cell, &kPaintKey) restore];
-    objc_setAssociatedObject(cell, &kPaintKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    objc_setAssociatedObject(cell, &kCardKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    objc_setAssociatedObject(cell, &kCardGlassKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-}
-
-%hook _TtC12Element_List18CollectionViewCell
-- (void)prepareForReuse {
-    releaseCard((UIView *)self);
-    %orig;
-}
-- (void)layoutSubviews {
-    UIView *cell = (UIView *)self;
-    UIView *card = objc_getAssociatedObject(cell, &kCardKey);
-    if (card && ![card isDescendantOfView:cell]) releaseCard(cell);
-    %orig;
-}
-%end
 
 #pragma mark - the card in the player's scroll list
 
@@ -58,15 +32,9 @@ static UIView *cellAround(UIView *view) {
     if (!cell || cell.bounds.size.height < 40) return;
     // Spotify repaints the card with the album color when the track changes, which is no layout
     // pass of its own; Native/Appearance/Repaint.x keeps it clear in between.
-    SGCardPaint *paint = objc_getAssociatedObject(cell, &kPaintKey);
-    if (!paint) {
-        paint = [SGCardPaint new];
-        objc_setAssociatedObject(cell, &kPaintKey, paint, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    objc_setAssociatedObject(cell, &kCardKey, self, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     sg_lyricsCardRoot = cell;
-    SGStripPlayerSurface(cell, paint);
-    UIView *glass = SGGlassFor(cell, &kCardGlassKey);
+    SGStripBackgrounds(cell);
+    UIVisualEffectView *glass = SGGlassFor(cell, &kCardGlassKey);
     // Dark whatever the system is set to, as the player's header panes are (Player.x): light glass under
     // white lyrics otherwise, on a phone in light mode.
     if (glass.overrideUserInterfaceStyle != UIUserInterfaceStyleDark) glass.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;

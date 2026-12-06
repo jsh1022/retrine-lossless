@@ -10,6 +10,7 @@ SRC=$(cd "$HERE/../../tweak/Sources" && pwd)
 LOGOS=${THEOS:-$HOME/theos}/bin/logos.pl
 if [ -n "${OUT:-}" ]; then mkdir -p "$OUT"; else OUT=$(mktemp -d /tmp/retrine-cover-check.XXXXXX); trap 'rm -rf "$OUT"' EXIT; fi
 SDK=$(xcrun --sdk macosx --show-sdk-path)
+SWIFT_LIB="$(dirname "$(xcrun --find swiftc)")/../lib/swift/maccatalyst"
 CC="xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -g -O0 -isysroot $SDK -iframework $SDK/System/iOSSupport/System/Library/Frameworks -Wno-deprecated-declarations"
 FRAMEWORKS="-framework UIKit -framework QuartzCore -framework CoreGraphics -framework CoreImage -framework Foundation -framework Vision"
 
@@ -42,10 +43,16 @@ hero() {
         # Provider timing, player readiness and a recycled cache address are simulated at external boundaries.
         python3 "$HERE/cover-mutation.py" "$dir/gen/AlbumHeader.m" seams "$baseline"
     fi
-    $CC -DSGR_COVER_BASELINE="$baseline" -I"$SRC" -I"$SRC/Redesigned/Album" -I"$SRC/Redesigned/Kit" -I"$dir/gen" \
+    set --
+    if [ -f "$SRC/Redesigned/Album/AlbumCountFormat.swift" ]; then
+        xcrun swiftc -target "$(uname -m)-apple-ios17.0-macabi" -sdk "$SDK" -parse-as-library -emit-object \
+            "$SRC/Redesigned/Album/AlbumCountFormat.swift" -o "$dir/AlbumCountFormat.o"
+        set -- "$dir/AlbumCountFormat.o" -L"$SWIFT_LIB" -L"$SDK/usr/lib/swift"
+    fi
+    $CC "$@" -DSGR_COVER_BASELINE="$baseline" -I"$SRC" -I"$SRC/Redesigned/Album" -I"$SRC/Redesigned/Kit" -I"$dir/gen" \
         "$HERE/cover-hero-check.m" "$HERE/stubs.m" "$dir"/gen/*.m $cover $clip $menu \
         "$SRC/Redesigned/Kit/SGRPlayingBarsView.m" "$HERE/../shared/bars-player.m" \
-        "$SRC"/Core/SGLog.m "$SRC"/Core/SGPrefs.m "$SRC"/Core/SGViewTree.m "$SRC"/Core/SG*Glass*.m "$SRC"/Core/SGFileHash.m \
+        "$SRC"/Core/SGLog.m "$SRC"/Core/SGPrefs.m "$SRC"/Core/SGViewTree.m "$SRC"/Core/SGGlass.m "$SRC"/Core/SGFileHash.m \
         "$SRC"/Core/SGBackdrop.m "$SRC"/Core/SGFlagForce.m "$SRC"/Core/SGUIMode.m "$HERE/../page-style-with-presenter-stubs.m" \
         "$SRC"/Redesigned/Kit/SGRTokens.m "$SRC"/Redesigned/Kit/SGRPalette.m "$field" "$SRC"/Redesigned/Kit/SGRFlow.m \
         "$SRC"/Redesigned/Kit/SGRFluid.m "$SRC"/Redesigned/Kit/SGRFluidGPU.m "$SRC"/Shared/AnimatedArtwork/SGMotionCatalog.m "$SRC"/Shared/Lyrics/LyricsLanguage.m -framework NaturalLanguage -Wl,-dead_strip \
@@ -68,7 +75,6 @@ export SGR_COVER_ROOT="$OUT/data"
 "$OUT/hero/cover-hero-check" nav-appearance
 "$OUT/hero/cover-hero-check" row-settle
 "$OUT/hero/cover-hero-check" motion-identifiers -spotifyglass.redesign.album.adaptiveCover YES
-"$OUT/hero/cover-hero-check" motion-align
 SGR_COVER_ROOT="$OUT/verified" "$OUT/hero/cover-hero-check" motion-verified
 "$OUT/hero/cover-hero-check" on -spotifyglass.redesign.album.adaptiveCover YES
 "$OUT/hero/cover-hero-check" swap -spotifyglass.redesign.album.adaptiveCover YES

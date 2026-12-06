@@ -1046,7 +1046,6 @@ NSString *SGRAlbumCoverURI(UIView *hero) {
     _clip = [[SGRHeaderClip alloc] initWithFile:file appearance:^(BOOL shown, BOOL entrance) {
         [weakSelf sgr_motionShown:shown entrance:entrance];
     }];
-    _clip.alignTop = YES;
     _motion = _clip.layer;
     _motion.zPosition = 0.5;
     [_clip setFrame:self.restBounds];

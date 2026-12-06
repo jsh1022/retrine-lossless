@@ -15,7 +15,6 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -g -O0 -isysroot
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" \
     -I"$SRC" -I"$SRC/Redesigned/Player" -I"$HERE" -Wall -Wno-unused-parameter -Wno-deprecated-declarations \
     "$OUT/PlayerFooter.m" "$HERE/footer-disc-check.m" "$SRC/Shared/Navigation/TabIcons.m" \
-    "$SRC/Redesigned/Player/PlayerRouteModel.m" -framework CoreBluetooth \
     "$SRC/Redesigned/Kit/SGRGlyph.m" "$SRC/Redesigned/Kit/SGRTokens.m" \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework Foundation -framework Symbols -framework AVFoundation \
     -o "$APP/Contents/MacOS/Check"

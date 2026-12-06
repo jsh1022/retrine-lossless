@@ -1,7 +1,7 @@
 // Glass for the redesign's control layer, and only for it: never behind rows, cards or text. On iOS 26 a
 // UIGlassEffect in the listener's material, tint and touch response (below). Under Reduce Transparency a
-// shape uses a solid fill; before iOS 26 it otherwise uses a dark blur or the opt-in Legacy material.
-// A shape is dark whatever the system appearance: glass
+// shape is a solid SGRSolidGlassFill, on any OS; before iOS 26 without it, a dark thin material blur. Nothing
+// touches a glass class on an OS without them. A shape is dark whatever the system appearance: glass
 // takes the one it inherits, which outside the navigation stacks Spotify makes dark (the player) is the
 // system's, light on a phone in light mode.
 //
@@ -11,13 +11,13 @@
 
 #pragma mark - the listener's glass (the Appearance page), read once at launch
 
-// System and Legacy glass offer Regular and Clear; plain blur has no material setting.
+// The iOS 26 glass's material, UIGlassEffect's two styles. Below 26 the blur has none to choose.
 #define SGRKeyGlassMaterial @"spotifyglass.redesign.glass.material"
 typedef NS_ENUM(NSInteger, SGRGlassMaterial) {
     SGRGlassMaterialRegular,
     SGRGlassMaterialClear,
 };
-// A shade laid in system or Legacy glass.
+// A shade laid in the iOS 26 glass. Below 26 the blur stays as it is.
 #define SGRKeyGlassTint @"spotifyglass.redesign.glass.tint"
 typedef NS_ENUM(NSInteger, SGRGlassTint) {
     SGRGlassTintNone,
@@ -52,7 +52,6 @@ void SGRGlassRestyle(UIView *view);
 // laid the unit out again, trees/continuous/1.txt 2026-09-17). Takes no touches; made once per control
 // under `key`, and made again when Reduce Transparency changes the kind of shape.
 UIView *SGRGlassInside(UIView *control, const void *key, CGFloat side);
-BOOL SGRIsGlassShape(UIView *view);
 
 // The same, in a capsule `size` across rather than a circle: for the one control of an action row that
 // leads (the playlist header's Play). `prominent` lays a white film inside the shape, so that control
@@ -61,7 +60,7 @@ UIView *SGRGlassCapsuleInside(UIView *control, const void *key, CGSize size, BOO
 
 // The control a shape backs when the shape is not that control's own subview but sits behind it in a holder of its own
 // (Home's pill: the glass in a holder, the Filter button beside it): touch response follows that control's touches
-// rather than the holder's. Held weakly by system and Legacy glass; blur and solid shapes ignore it. Callers pass
+// rather than the holder's. Held weakly; only an iOS 26 glass shape takes it, any other shape ignores it. Callers pass
 // it on every pass they make the shape on, since the shape is made again when Reduce Transparency changes.
 void SGRGlassBacks(UIView *shape, UIControl *control);
 
@@ -76,8 +75,6 @@ UIView *SGRGlassGroupPillInside(UIView *holder, NSArray<UIView *> *controls, con
 // A menu opening from `source` (a control of a group, or a view inside one): the group's capsule goes, and its other
 // controls fade out in `animator`'s animations, each one's alpha kept. Nothing for a source in no group.
 void SGRGlassGroupMenuOpened(UIView *source, id<UIContextMenuInteractionAnimating> animator);
-void SGRGlassGroupDropdownOpened(UIView *source, void (*holdPeer)(UIView *, BOOL));
-BOOL SGRGlassGroupPeerHasSlot(UIView *control);
 // That menu ended, whatever ended it: the capsule is back and every other control at the alpha it had, or was given
 // through SGRGlassGroupSetAlpha while the menu was up, set at once and faded in.
 void SGRGlassGroupMenuClosed(UIView *source);

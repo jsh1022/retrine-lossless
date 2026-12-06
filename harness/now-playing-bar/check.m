@@ -7,7 +7,6 @@
 #import "../reduce-motion-fixture.h"
 #import "../harness-fail.h"
 #import "Shared/Player/PlayerState.h"
-#import "Shared/Fonts/Fonts.h"
 #include "repeat.inc"
 
 #pragma mark - the player's state, a double
@@ -285,36 +284,6 @@ static void expectTwoLines(NSString *name, SGRBarText *text, CGFloat height, CGF
 }
 
 static UIView *plainPage(void) { return makePage(@"Stay High", nil, NO, @"Juice WRLD"); }
-
-static void checkMarqueeFonts(void) {
-    extern SGAppFont sg_harnessFont;
-    UIWindow *window = [(id)UIApplication.sharedApplication.delegate window];
-    setTextSize(window, UIContentSizeCategoryLarge);
-    UIView *page = plainPage();
-    [window.rootViewController.view addSubview:page];
-    NSArray<UIView *> *marquees = page.subviews.firstObject.subviews;
-    UILabel *title = (UILabel *)marquees[0].subviews.firstObject, *artists = (UILabel *)marquees[1].subviews.firstObject;
-    title.attributedText = [[NSAttributedString alloc] initWithString:@"Stay High" attributes:@{NSFontAttributeName: [UIFont fontWithName:@"Georgia" size:27]}];
-    artists.font = [UIFont fontWithName:@"Courier" size:24];
-    placeText(page);
-    SGRBarText *text = objc_getAssociatedObject(page, &kTextKey);
-    HARNESS_CHECK([text.title.font isEqual:[UIFont systemFontOfSize:15 weight:UIFontWeightSemibold]]);
-    HARNESS_CHECK([text.artists.font isEqual:[UIFont systemFontOfSize:13 weight:UIFontWeightRegular]]);
-    sg_harnessFont = SGAppFontSpotify;
-    placeText(page);
-    HARNESS_CHECK([text.title.font.familyName isEqualToString:@"Georgia"] && text.title.font.pointSize == 15);
-    HARNESS_CHECK([text.artists.font.familyName isEqualToString:@"Courier"] && text.artists.font.pointSize == 13);
-    setTextSize(window, UIContentSizeCategorySmall);
-    HARNESS_CHECK([text.title.font.familyName isEqualToString:@"Georgia"] && text.title.font.pointSize == 14);
-    HARNESS_CHECK([text.artists.font.familyName isEqualToString:@"Courier"] && text.artists.font.pointSize == 12);
-    title.text = @"Stay High • Juice WRLD";
-    title.font = [UIFont fontWithName:@"Palatino-Roman" size:27];
-    marquees[1].hidden = YES;
-    placeText(page);
-    HARNESS_CHECK([text.title.font.familyName isEqualToString:@"Palatino"] && [text.artists.font.familyName isEqualToString:@"Palatino"]);
-    sg_harnessFont = SGAppFontSystem;
-    [page removeFromSuperview];
-}
 
 static void checkInlineArtist(void) {
     UIWindow *window = [(id)UIApplication.sharedApplication.delegate window];
@@ -783,12 +752,6 @@ static void checkShownTitle(dispatch_block_t next) {
     sg_state.track.URI = @"spotify:track:shown";
     [window layoutIfNeeded];
     expectShown(@"both settings off", page, @"Echo");
-    UIView *replacement = makePage(@"Late arrival", nil, NO, @"Neighbor");
-    [bar.view addSubview:replacement];
-    [bar.view setNeedsLayout];
-    [container.view setNeedsLayout];
-    [window layoutIfNeeded];
-    expectShown(@"new page in a joint container and child layout", replacement, @"Late arrival");
     switchTitles(SGKeyLyricsTranslateTitles, YES, ^{
         [window layoutIfNeeded];
         expectShown(@"Translate song titles switched on", page, @"Echo (translated)");
@@ -956,7 +919,6 @@ static void runDisabled(void) {
 
     checkInlineArtist();
     checkTextSize();
-    checkMarqueeFonts();
     checkPagedMarquee(NO);
     checkPagedMarquee(YES);
     checkNextButton();

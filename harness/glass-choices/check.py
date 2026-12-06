@@ -65,9 +65,9 @@ def make_simulator():
     return run(["xcrun", "simctl", "create", f"GlassChoicesHarness-{os.getpid()}", device, runtimes[-1]])
 
 
-def scene(udid, name, arguments, bundle=BUNDLE):
+def scene(udid, name, arguments):
     """Runs one scene, taking a screenshot at each SHOT line; fails the run unless the scene passes."""
-    command = ["xcrun", "simctl", "launch", "--console-pty", "--terminate-running-process", udid, bundle,
+    command = ["xcrun", "simctl", "launch", "--console-pty", "--terminate-running-process", udid, BUNDLE,
                "-harness.scene", name] + arguments
     log = []
     with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True) as process:
@@ -98,8 +98,6 @@ def touch_change(held, rest):
 
 def main():
     subprocess.run(["sh", os.path.join(HERE, "build.sh")], check=True, env=dict(os.environ, OUT=OUT))
-    appearance = os.path.join(OUT, "appearance")
-    subprocess.run(["sh", os.path.join(HERE, "../appearance-page/build.sh")], check=True, env=dict(os.environ, OUT=appearance))
     os.makedirs(SHOTS, exist_ok=True)
     udid = make_simulator()
     # Deleted however the run ends from here, booting included.
@@ -107,27 +105,11 @@ def main():
         run(["xcrun", "simctl", "boot", udid])
         run(["xcrun", "simctl", "bootstatus", udid])
         run(["xcrun", "simctl", "install", udid, os.path.join(OUT, "GlassChoicesHarness.app")])
-        run(["xcrun", "simctl", "install", udid, os.path.join(appearance, "AppearancePageHarness.app")])
-        for args in (["-harness.below26", "YES", "redesign", "pre-restart"],
-                     ["-spotifyglass.redesign", "YES", f"-{GLASS}tint", "2", f"-{GLASS}interactive", "NO"]):
-            scene(udid, "appearance", ["-AppleLanguages", "(en)", "-spotifyglass.redesign.legacyglass", "YES"] + args,
-                  "com.vojta.appearancepageharness")
-        scene(udid, "renderer", ["-harness.below26", "YES"])
-        for flags in ([], ["-harness.below26", "YES", "-harness.native", "YES"],
-                      ["-harness.below26", "YES", "-harness.failMesh", "YES"],
-                      ["-harness.below26", "YES", "-harness.failLiveMesh", "YES"],
-                      ["-harness.below26", "YES", f"-{GLASS}interactive", "NO"],
-                      ["-harness.below26", "YES", f"-{GLASS}interactive", "YES"]):
-            scene(udid, "renderer", ["-spotifyglass.redesign.legacyglass", "YES", f"-{GLASS}material", "1", f"-{GLASS}tint", "2"] + flags)
         for name, stored, (material, tint, interactive) in GLASS_RUNS:
             print(f"glass {name}")
             arguments = [x for key, value in stored.items() for x in (f"-{GLASS}{key}", value)]
             scene(udid, "glass", arguments + ["-harness.shot", name, "-harness.wantMaterial", material,
                                               "-harness.wantTint", tint, "-harness.wantInteractive", interactive])
-        for interactive in ("YES", "NO"):
-            scene(udid, "touch", ["-harness.below26", "YES", "-spotifyglass.redesign.legacyglass", "YES",
-                                  f"-{GLASS}interactive", interactive, "-harness.wantInteractive", interactive,
-                                  "-harness.shot", f"legacy-{interactive}", "-harness.arrangement", "inside"])
         print("glass under Reduce Transparency")
         scene(udid, "glass", [f"-{GLASS}material", "1", f"-{GLASS}tint", "2", "-harness.reduceTransparency", "YES",
                               "-harness.shot", "reduce-transparency"])

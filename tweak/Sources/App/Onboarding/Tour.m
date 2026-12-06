@@ -26,7 +26,7 @@ static UIFont *tourFont(UIFontTextStyle style, CGFloat size, UIFontWeight weight
 static char kPaneKey;
 - (void)layoutSubviews {
     [super layoutSubviews];
-    UIView *pane = SGGlassFor(self, &kPaneKey);
+    UIVisualEffectView *pane = SGGlassFor(self, &kPaneKey);
     pane.frame = self.bounds;
     SGShapeGlass(pane, kCardRadius, NO);
 }

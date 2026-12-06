@@ -543,9 +543,6 @@ static void playerDeadlines(void) {
     reportOnly();
     if (getenv("LSL")) check(harnessRowDelay == (int64_t)(11.8755 * NSEC_PER_SEC), @"player-first seek advances the row deadline");
     check(harnessArtDelay == (int64_t)(9.8755 * NSEC_PER_SEC), @"player-first seek advances the artwork deadline");
-    NSUInteger timing = harnessTimingReads;
-    for (unsigned i=0;i<10;i++) { position++; reportOnly(); }
-    check(harnessTimingReads == timing, @"small advancing reports do not reclassify the artwork sheet");
     position = 25000;
     reportOnly();
     if (getenv("LSL")) check([harnessSystem()[MPMediaItemPropertyArtist] isEqual:@"second"], @"seek publishes the new row before MediaPlayer reports it");

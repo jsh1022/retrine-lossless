@@ -1,5 +1,4 @@
 #import "SGViewTree.h"
-#import "SGGlass.h"
 #import <objc/runtime.h>
 #import <mach-o/dyld.h>
 #import <os/lock.h>
@@ -71,7 +70,7 @@ UITableView *SGTableIn(UIView *view, NSInteger remainingDepth) {
 BOOL SGIsInside(UIView *view, UIView *root) {
     if (!root) return NO;
     for (UIView *v = view; v; v = v.superview) {
-        if (SGIsGlassSurface(v)) return NO;
+        if ([v isKindOfClass:UIVisualEffectView.class]) return NO;
         if (v == root) return YES;
     }
     return NO;
@@ -153,8 +152,8 @@ BOOL SGKeepsColor(UIView *view) {
     return [view isKindOfClass:UIImageView.class] || [view isKindOfClass:UILabel.class] || view.bounds.size.height <= 4;
 }
 
-static void stripBackgrounds(UIView *view) {
-    if (SGIsGlassSurface(view)) return;
+void SGStripBackgrounds(UIView *view) {
+    if ([view isKindOfClass:UIVisualEffectView.class]) return;
     Class cls = view.class;
     // The karaoke views paint nothing to strip and hold a label for every word in sight.
     if (SGClassNamed(cls, @"SGRKaraoke")) return;
@@ -163,12 +162,7 @@ static void stripBackgrounds(UIView *view) {
     for (CALayer *layer in view.layer.sublayers) {
         if ([layer isKindOfClass:CAGradientLayer.class]) layer.hidden = YES;
     }
-    for (UIView *sub in view.subviews) stripBackgrounds(sub);
-}
-
-void SGStripBackgrounds(UIView *view) {
-    if (SGIsGlassPane(view.superview)) return;
-    stripBackgrounds(view);
+    for (UIView *sub in view.subviews) SGStripBackgrounds(sub);
 }
 
 BOOL SGIsVisibleColor(CGColorRef color) {

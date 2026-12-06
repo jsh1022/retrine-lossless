@@ -31,12 +31,9 @@ static void applyBadge(UIView *view) {
         mask = [CALayer layer];
         objc_setAssociatedObject(view, &hiddenMaskKey, mask, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    CALayer *target = hide ? mask : original == NSNull.null ? nil : original;
-    if (view.layer.mask != target) {
-        applying = YES;
-        view.layer.mask = target;
-        applying = NO;
-    }
+    applying = YES;
+    view.layer.mask = hide ? mask : original == NSNull.null ? nil : original;
+    applying = NO;
     if (!hide) {
         [badges removeObject:view];
         objc_setAssociatedObject(view, &originalMaskKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -82,7 +79,6 @@ void SGRefreshExplicitBadges(void) {
     }
     id delegate = enabled && !applying ? self.delegate : nil;
     if (delegate && [delegate isKindOfClass:UIView.class] && ((UIView *)delegate).layer == self && explicitBadge(delegate)) {
-        if (mask && mask == objc_getAssociatedObject(delegate, &hiddenMaskKey)) return;
         objc_setAssociatedObject(delegate, &originalMaskKey, mask ?: NSNull.null, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         applyBadge(delegate);
         return;

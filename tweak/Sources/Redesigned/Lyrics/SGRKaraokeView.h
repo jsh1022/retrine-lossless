@@ -40,8 +40,9 @@
 // The ascent of the lines' font, so a caller can rest the sung line's baseline rather than its top.
 @property (nonatomic, readonly) CGFloat lineAscent;
 @property (nonatomic, readonly) BOOL untimed;
-// A tap reserved for the host must not also seek the song.
-@property (nonatomic, copy) BOOL (^tapYieldsToHost)(UITouch *touch);
+// Whether a touch is on a line it would seek to when tapped (not a corner control, a bubble or the credit), for a
+// host that lets a tap on the lines stay theirs while its controls are hidden.
+- (BOOL)touchIsOnLine:(UITouch *)touch;
 // The place it shows in: its words take the size chosen for that place (LyricsLook.h), and follow a change of it at
 // once. SGRLyricsPlaceNone, the look's size, until set.
 @property (nonatomic) SGRLyricsPlace sizePlace;

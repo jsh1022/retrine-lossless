@@ -22,6 +22,7 @@
 #import "Native/Player/NowPlaying.h"
 #import "Shared/LiveActivity/LiveActivity.h"
 #import "Shared/Lossless/SGLossless.h"
+#import "Shared/AudioSources/SGAddons.h"
 #import "Shared/LocalFiles/LocalAudioImport.h"
 #import "Redesigned/Lyrics/LyricsText.h"
 #import "Redesigned/Lyrics/LyricsLook.h"
@@ -48,14 +49,20 @@ void SGSetRedesignedUI(BOOL on) {
 }
 
 NSString *SGRedesignUntestedWarning(void) {
-    return [NSString stringWithFormat:SGL(@"settings.redesign.untested.alert.message", @"On iOS %@ the redesign uses a dark blur. On supported devices you can try Legacy Liquid Glass in Appearance. The redesign is untested here: pages may not fit, and Spotify may freeze at startup. If it cannot start, the next launch goes back to Native."),
+    return [NSString stringWithFormat:SGL(@"settings.redesign.untested.alert.message", @"The redesign is built on iOS 26's Liquid Glass. iOS %@ draws a blur in its place, and nobody has tested the redesign there: pages can be laid out wrongly, and Spotify can freeze as it starts. If Spotify does not start with it, the next launch goes back to Native."),
             UIDevice.currentDevice.systemVersion];
 }
 
 // The whole look changes hands at launch, so the switch asks for the restart straight away rather than
 // leaving Spotify half in the old look.
 static void offerRestart(BOOL on) {
-    SGOfferRestart(on ? SGL(@"settings.redesign.restart_on.alert.message", @"The redesign takes over when Spotify starts again. Spotify closes now; open it again to see it.") : SGL(@"settings.redesign.restart_off.alert.message", @"Spotify's own look comes back when Spotify starts again. Spotify closes now; open it again to see it."));
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:SGL(@"settings.redesign.restart.alert.title", @"Restart Spotify")
+        message:on ? SGL(@"settings.redesign.restart_on.alert.message", @"The redesign takes over when Spotify starts again. Spotify closes now; open it again to see it.") : SGL(@"settings.redesign.restart_off.alert.message", @"Spotify's own look comes back when Spotify starts again. Spotify closes now; open it again to see it.")
+        preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.later", @"Later") style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[UIAlertAction actionWithTitle:SGL(@"settings.redesign.action.restart_now", @"Restart now") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { SGRestartSpotify(); }]];
+    SGPresentDark(alert);
+    [SGTopController() presentViewController:alert animated:YES completion:nil];
 }
 
 // Below iOS 26 the switch stores the warning's key, not the look's: it is on only once the warning has
@@ -110,7 +117,7 @@ static SGModRow *named(SGModRow *row, NSString *name) {
     return SGSearchIdentified(row, [NSString stringWithFormat:@"page.%@", name]);
 }
 
-// The stored look's own rows, then the font and the app icon, which work under either look on any iOS.
+// The stored look's own rows, then the Native font and the app icon.
 // Redesigned UI itself leads Mod Settings' main page.
 //
 // A row is remembered by the search under its own key (SGModRow.searchIdentifier falls back to it), which is already
@@ -119,16 +126,21 @@ static SGModRow *named(SGModRow *row, NSString *name) {
 // either look's list that have no key of their own (the accent preset and color rows, whose keys their blocks hold)
 // carry a searchIdentifier set where they are built.
 UIViewController *SGAppearancePage(void) {
-    NSMutableArray<SGModRow *> *everywhere = [NSMutableArray arrayWithArray:SGAppFontRows()];
-    SGModRow *icon = SGAppIconRow();
-    if (icon) [everywhere addObject:icon];
-    NSMutableArray *sections = [(SGRedesignedUIStored() ? SGRAppearanceSections() : SGNativeAppearanceSections()) mutableCopy];
+    BOOL redesigned = SGRedesignedUIStored();
+    NSMutableArray *sections = [(redesigned ? SGRAppearanceSections() : SGNativeAppearanceSections()) mutableCopy];
     for (SGModSection *section in sections)
         foundBy(section.rows, SGL(@"settings.search.appearance.look.keywords", @"theme colour color accent typeface amoled black dark"));
-    foundBy(everywhere, SGL(@"settings.search.appearance.everywhere.keywords", @"typeface font app icon"));
-    [sections addObject:SGSection(SGL(@"settings.appearance.font_icon.header", @"Font & app icon"), everywhere)];
+    SGModRow *icon = SGAppIconRow();
+    if (redesigned) {
+        if (icon) [sections addObject:SGSection(nil, @[icon])];
+    } else {
+        NSMutableArray<SGModRow *> *rows = [SGAppFontRows() mutableCopy];
+        if (icon) [rows addObject:icon];
+        foundBy(rows, SGL(@"settings.search.appearance.everywhere.keywords", @"typeface font app icon"));
+        [sections addObject:SGSection(SGL(@"settings.appearance.font_icon.header", @"Font & app icon"), rows)];
+    }
     return [[SGModPage alloc] initWithTitle:SGL(@"settings.appearance.title", @"Appearance")
-        intro:SGRedesignedUIStored()
+        intro:redesigned
             ? SGL(@"settings.appearance.intro", @"Explicit badge applies immediately. Restart Spotify to apply Saved mark and some color and layout changes.")
             : SGL(@"settings.appearance.native.intro", @"Hide explicit badge applies immediately. Some color and layout changes require restarting Spotify.")
         sections:sections footer:nil];
@@ -184,15 +196,11 @@ static UIViewController *lyricsPage(void) {
                          @"Sync in the lyrics' corner menu adds an offset for one song, and one for the headphones it plays through. Applies at once.")
                    : SGL(@"settings.lyrics.timing.footer", @"Every line shows this much later than the song, for Bluetooth headphones that play a little behind the lyrics. Applies at once."));
     if (redesigned) {
-        SGModRow *backing = SGOptionRow(SGL(@"settings.lyrics.progressive_backing.title", @"Show backing vocals on cue"),
-                                        SGL(@"settings.lyrics.progressive_backing.subtitle", @"Keep sub-lyrics hidden until they are sung"), SGRKeyLyricsProgressiveBacking);
-        backing.changed = ^(BOOL on) { [NSNotificationCenter.defaultCenter postNotificationName:SGRLyricsTextDidChangeNotification object:nil]; };
         [sections addObject:SGNotedSection(SGL(@"settings.lyrics.display.header", @"Display"), @[
                 SGWithNew(named(SGPageRow(SGL(@"settings.lyricsstyle.title", @"Lyrics styles"), ^UIViewController *{ return SGRLyricsStylesSettingsPage(); }), @"lyricsstyles"), @"lyricsStyles"),
                 SGRLyricsTextSizesRow(), SGLyricsWordTimingRow(), SGLyricsRomanisedRow(),
                 SGLyricsAlphabetRow(), SGLyricsJapaneseReadingRow(), SGLyricsFuriganaRow(), SGRLyricsKeepAwakeRow(), SGRLyricsFullRateRow(),
                 SGOptionRow(SGL(@"settings.lyrics.break_labels.title", @"Name the breaks"), SGL(@"settings.lyrics.break_labels.subtitle", @"Intro, Interlude or Outro beside the dots"), SGRKeyLyricsBreakLabels),
-                backing,
                 SGRLyricsHideRow(),
                 SGRLyricsKeepMicRow(),
                 SGSwitchRow(SGL(@"settings.lyrics.landscape.title", @"Landscape lyrics"), SGL(@"settings.lyrics.landscape.subtitle", @"Turn the phone with the lyrics open"), SGRKeyLyricsLandscape)],
@@ -228,12 +236,8 @@ UIViewController *SGPlaybackSettingsPage(void) {
     return [[SGModPage alloc] initWithTitle:SGL(@"settings.playback.title", @"Playback & local files") intro:nil sections:@[
         SGPlaybackRulesSection(blocked, songs),
         SGNotedSection(SGL(@"settings.playback.local", @"Local audio & lossless"), @[
-            SGOptionRow(SGL(@"settings.lossless.files.title", @"Lossless files"), SGL(@"settings.lossless.files.subtitle", @"Your own FLACs in place of Spotify's stream"), SGKeyLossless),
             local,
-        ], SGL(@"settings.lossless.footer", @"Put FLAC or ALAC files in Files › Spotify › Lossless. A file plays when its title and length match the song "
-           @"and its sound matches what Spotify plays, from about 4 s after the song starts or you seek. Spotify still "
-           @"streams its own copy, at its lowest quality while the next song has a file. Karaoke and speeds other than "
-           @"1x keep Spotify's sound. Applies after you restart Spotify.")),
+        ], nil),
         SGSection(SGL(@"settings.playback.data", @"Data & prefetch"), @[SGLoadAheadRow(),
             SGOptionRow(SGL(@"settings.player.motion_low_data.title", @"Download in Low Data Mode"),
                 SGL(@"settings.player.motion_low_data.subtitle", @"Up to about 7 MB a song. Applies to animated artwork throughout Retrine."), SGKeyMotionLowData),
@@ -272,6 +276,7 @@ UIViewController *SGPlayerSettingsPage(void) {
     SGModRow *quality = SGOptionRow(SGL(@"settings.player.audio_quality.title", @"Audio quality"),
                                     SGL(@"settings.player.audio_quality.subtitle", @"The quality Spotify plays the song in, under the progress bar"),
                                     SGKeyPlayerAudioQuality);
+    quality.defaultOn = !native;
     quality.changed = ^(BOOL on) { SGAudioQualitySettingChanged(); };
     [sections addObject:SGNotedSection(nil, @[quality],
         SGL(@"settings.player.audio_quality.footer", @"Applies at once. Tap the badge for the sample rate and where the song comes from. "
@@ -285,3 +290,5 @@ UIViewController *SGPlayerSettingsPage(void) {
     page.tiles = YES;
     return page;
 }
+
+UIViewController *SGLosslessSettingsPage(void) { return SGAudioSourcesPage(); }

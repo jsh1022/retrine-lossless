@@ -1,10 +1,6 @@
 #import "PlayerCoverCD.h"
 #import "Shared/AnimatedArtwork/SGAlbumCovers.h"
 
-// Zero lets Core Animation choose the commit time, even on a frozen rotor.
-static const CFTimeInterval kSpinOrigin = 1e-6;
-static const CFTimeInterval kSpinDuration = 12;
-
 static CGPoint midpoint(CGRect rect) {
     return CGPointMake(CGRectGetMidX(rect), CGRectGetMidY(rect));
 }
@@ -70,12 +66,10 @@ static CAShapeLayer *sheen(CALayer *parent, CGFloat white, CGFloat alpha) {
     _groove = sheen(_discRotor.layer, 0, 0.24);
     _hub = sheen(_discRotor.layer, 1, 0.42);
     _discRotor.layer.speed = 0;
-    _discRotor.layer.timeOffset = kSpinOrigin;
     CABasicAnimation *spin = [CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
     spin.fromValue = @0;
     spin.toValue = @(2 * M_PI);
-    spin.beginTime = kSpinOrigin;
-    spin.duration = kSpinDuration;
+    spin.duration = 12;
     spin.repeatCount = HUGE_VALF;
     spin.removedOnCompletion = NO;
     [_discRotor.layer addAnimation:spin forKey:@"rotation"];
@@ -140,18 +134,6 @@ static CAShapeLayer *sheen(CALayer *parent, CGFloat white, CGFloat alpha) {
     [self updateRotation];
 }
 - (void)setPlaybackVisible:(BOOL)value { _playbackVisible = value; [self updateRotation]; }
-- (CFTimeInterval)rotationPhase {
-    CALayer *layer = _discRotor.layer;
-    CFTimeInterval raw = layer.speed == 0 ? layer.timeOffset : [layer convertTime:CACurrentMediaTime() fromLayer:nil];
-    return fmod(MAX(0, raw - kSpinOrigin), kSpinDuration);
-}
-- (void)setRotationPhase:(CFTimeInterval)phase {
-    CALayer *layer = _discRotor.layer;
-    CFTimeInterval wrapped = fmod(phase, kSpinDuration);
-    CFTimeInterval target = kSpinOrigin + (wrapped < 0 ? wrapped + kSpinDuration : wrapped);
-    if (layer.speed == 0) layer.timeOffset = target;
-    else layer.beginTime = [layer.superlayer convertTime:CACurrentMediaTime() fromLayer:nil] - target;
-}
 - (void)updateRotation {
     BOOL run = _playbackVisible && self.window && !_resigning && !UIAccessibilityIsReduceMotionEnabled() &&
         UIApplication.sharedApplication.applicationState == UIApplicationStateActive;

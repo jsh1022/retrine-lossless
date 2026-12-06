@@ -39,7 +39,6 @@
 @end
 
 CGRect SGRPlayerCoverFrameIn(UIView *host) { return CGRectMake(20,80,260,260); }
-CGRect SGRPlayerCoverCDFrameIn(UIView *host, CFTimeInterval *phase) { return CGRectNull; }
 void SGRPlayerSetCoverHidden(BOOL hidden) {}
 CGFloat SGRPlayerCoverScale(void) { return 1; }
 BOOL SGRPlayerCoverHidden(void) { return NO; }

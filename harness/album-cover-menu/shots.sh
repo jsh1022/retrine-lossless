@@ -14,7 +14,6 @@ mkdir -p "$APP"
 SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
 xcrun -sdk iphonesimulator clang -target "$(uname -m)-apple-ios17.0-simulator" -isysroot "$SDK" -fobjc-arc -Wall -Werror -Wno-deprecated-declarations \
     -I"$SRC" "$HERE/shots.m" "$HERE/../scene.m" "$SRC/Redesigned/Album/AlbumCoverMenu.m" "$SRC/Core/SGGlass.m" "$SRC/Core/SGPrefs.m" \
-    "$SRC/Core/SGLegacyGlass.m" "$SRC/Core/SGGlassTouch.m" "$SRC/Core/SGUIMode.m" \
     -framework UIKit -framework CoreGraphics -framework QuartzCore -framework PhotosUI -framework UniformTypeIdentifiers \
     -o "$APP/AlbumCoverShots"
 cat > "$APP/Info.plist" <<'PLIST'

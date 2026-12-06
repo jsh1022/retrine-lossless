@@ -7,6 +7,5 @@ SRC=$(cd "$HERE/../../tweak/Sources" && pwd)
 mkdir -p "$HERE/build"
 xcrun -sdk macosx clang -target $(uname -m)-apple-ios17.0-macabi -isysroot "$(xcrun --sdk macosx --show-sdk-path)" -iframework "$(xcrun --sdk macosx --show-sdk-path)/System/iOSSupport/System/Library/Frameworks" -fobjc-arc -g -Wall -I"$SRC" \
     "$HERE/check.m" "$SRC/Shared/LyricsSources/SGTTML.m" "$SRC/Shared/Lyrics/KaraokeTiming.m" "$SRC/Core/SGLocalize.m" "$SRC/Core/SGGlass.m" "$SRC/Shared/AdBlock/Protobuf.m" \
-    "$SRC/Core/SGLegacyGlass.m" "$SRC/Core/SGGlassTouch.m" "$HERE/../native-glass-mode.m" -framework CoreGraphics \
     -framework UIKit -framework QuartzCore -framework Security -framework Foundation -o "$HERE/build/check"
 "$HERE/build/check"

@@ -11,17 +11,12 @@ typedef struct {
     __unsafe_unretained NSString *marker, *key;
 } SGNativeMarkerRule;
 
-unsigned SGNativeSectionMask(const SGNativeSectionRule *rules, size_t count);
-BOOL SGNativeSectionHidden(NSString *title, const SGNativeSectionRule *rules, size_t count, unsigned mask);
-void SGNativeForgetList(UICollectionView *list);
-void SGNativeForgetItems(UICollectionView *list, NSArray<NSIndexPath *> *paths, BOOL shiftsFollowingItems);
-void SGNativeForgetItemRange(UICollectionView *list, NSInteger section, NSRange range);
-void SGNativeForgetSections(UICollectionView *list, NSIndexSet *sections);
-void SGNativeForgetSectionsFrom(UICollectionView *list, NSUInteger first);
-typedef NS_ENUM(unsigned, SGNativeListPage) { SGNativeOther, SGNativeAlbum, SGNativeArtist };
-NSString *SGNativeRecordHeading(UICollectionView *list, SGNativeListPage page, NSIndexPath *path, NSString *title);
-#define SGNativeAlbumIdentifier @"CreativeWorkPlatform.CreativeWorkTemplateView"
-#define SGNativeArtistIdentifier @"creator-page"
-UICollectionView *SGNativeOuterList(UIView *cell, BOOL *nested, SGNativeListPage *page);
-unsigned SGNativeMarkerMask(const SGNativeMarkerRule *rules, size_t count);
-NSString *SGNativeHiddenMarkerIn(UIView *cell, const SGNativeMarkerRule *rules, size_t count, unsigned mask);
+BOOL SGNativeSectionHidden(NSString *title, const SGNativeSectionRule *rules, size_t count);
+BOOL SGNativeAnySectionHidden(const SGNativeSectionRule *rules, size_t count);
+// Each caller supplies its own key: album and artist histories must not share a namespace.
+NSMutableDictionary<NSIndexPath *, NSString *> *SGNativeHeadings(UICollectionView *list, const void *key);
+// nil means an unsized cell or no preceding heading; @"" records a sized nonheading cell.
+NSString *SGNativeSectionAt(NSIndexPath *path, NSDictionary<NSIndexPath *, NSString *> *headings);
+BOOL SGNativeAnyMarkerHidden(const SGNativeMarkerRule *rules, size_t count);
+// Snapshots switches before traversal; lowest rule index wins, not the first matching view.
+NSString *SGNativeHiddenMarkerIn(UIView *cell, const SGNativeMarkerRule *rules, size_t count);

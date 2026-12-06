@@ -11,7 +11,6 @@
 #import "Shared/AdBlock/AdBlock.h"
 #import "NowPlaying.h"
 #import "Native/Declutter/Declutter.h"
-#import "Native/Appearance/NativePreferences.h"
 
 // Like the other switches, the inline preview setting takes effect at launch.
 static BOOL sg_hideLyricsInline;
@@ -33,8 +32,6 @@ static const SGNativeMarkerRule cards[] = {
 };
 
 enum { kCards = sizeof(cards) / sizeof(cards[0]) };
-static unsigned cardMask;
-static BOOL hideAds;
 
 static BOOL hasPlayerControls(UIView *view) {
     static char key;
@@ -63,14 +60,15 @@ static BOOL holdsAd(UIView *cell) {
 
 static NSString *hiddenKeyFor(UICollectionViewCell *cell) {
     // Only the player's cards are looked into: they name the page, which every other list's cells do not.
-    if (!(hideAds || cardMask) || !onPlayer(cell)) return nil;
+    BOOL hideAds = SGHidden(SGKeyHideAds), anyCard = SGNativeAnyMarkerHidden(cards, kCards);
+    if (!(hideAds || anyCard) || !onPlayer(cell)) return nil;
     // A cell inside another card's list: the outer card decides.
-    BOOL nested;
-    SGNativeOuterList(cell, &nested, NULL);
-    if (nested) return nil;
+    for (UIView *v = cell.superview; v; v = v.superview) {
+        if ([v isKindOfClass:cell.class]) return nil;
+    }
     // The ad card has been seen only with the name on its content view, so only that shape is searched for ads.
     if (hideAds && SGClassNamed(cell.contentView.subviews.firstObject.class, @"NowPlaying_ScrollAPI") && holdsAd(cell)) return SGKeyHideAds;
-    return SGNativeHiddenMarkerIn(cell, cards, kCards, cardMask);
+    return anyCard ? SGNativeHiddenMarkerIn(cell, cards, kCards) : nil;
 }
 
 %hook _TtC12Element_List18CollectionViewCell
@@ -104,21 +102,12 @@ static BOOL hidePlayerHeader(UIView *view) {
     return inPlayerScroll(view) && !hasPlayerControls(view);
 }
 
-static char kCardAttributes, kContentSize;
-
 static void trimCardSpacing(UICollectionView *list) {
     if (![list.accessibilityIdentifier isEqualToString:kPlayerListID] || list.dragging || list.decelerating) return;
     // Query the whole layout, not the cells on screen: a later card or footer must stay reachable.
     CGSize size = list.contentSize;
     CGFloat end = 0;
-    UICollectionViewLayout *layout = list.collectionViewLayout;
-    NSArray *attributes = objc_getAssociatedObject(layout, &kCardAttributes);
-    if (!attributes || !CGSizeEqualToSize([objc_getAssociatedObject(layout, &kContentSize) CGSizeValue], size)) {
-        attributes = [layout layoutAttributesForElementsInRect:(CGRect){CGPointZero, size}];
-        objc_setAssociatedObject(layout, &kCardAttributes, attributes, OBJC_ASSOCIATION_COPY_NONATOMIC);
-        objc_setAssociatedObject(layout, &kContentSize, [NSValue valueWithCGSize:size], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    for (UICollectionViewLayoutAttributes *a in attributes) {
+    for (UICollectionViewLayoutAttributes *a in [list.collectionViewLayout layoutAttributesForElementsInRect:(CGRect){CGPointZero, size}]) {
         if (a.hidden || a.alpha == 0 || a.size.height <= 0) continue;
         UIView *view;
         if (a.representedElementCategory == UICollectionElementCategoryCell) view = [list cellForItemAtIndexPath:a.indexPath];
@@ -146,20 +135,6 @@ static void trimCardSpacing(UICollectionView *list) {
 }
 
 %group SGHiddenPlayerHeaders
-%hook UICollectionViewLayout
-- (void)invalidateLayoutWithContext:(UICollectionViewLayoutInvalidationContext *)context {
-    objc_setAssociatedObject(self, &kCardAttributes, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    %orig;
-}
-- (void)invalidateLayout {
-    objc_setAssociatedObject(self, &kCardAttributes, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    %orig;
-}
-- (void)prepareForCollectionViewUpdates:(NSArray *)updates {
-    objc_setAssociatedObject(self, &kCardAttributes, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    %orig;
-}
-%end
 %hook UICollectionView
 - (void)layoutSubviews {
     %orig;
@@ -341,14 +316,12 @@ static BOOL inCoverCell(UIView *tilt) {
 %ctor {
     if (!SGNativeUI()) return;
     sg_hideLyricsInline = SGHidden(SGHideLyricsInline);
-    SGObserveNativePreferences(^{
-        cardMask = SGNativeMarkerMask(cards, kCards);
-        hideAds = SGHidden(SGKeyHideAds);
-    });
     %init;
     // Unmarked section headers cannot be attributed to one card switch. Only hide
     // them when every card is switched off on the native Player page.
-    if (cardMask == (1u << kCards) - 1) {
+    BOOL allHidden = YES;
+    for (size_t i = 0; i < kCards; i++) allHidden &= SGHidden(cards[i].key);
+    if (allHidden) {
         %init(SGHiddenPlayerHeaders);
     }
     SGRequireClasses(@[

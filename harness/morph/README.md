@@ -32,7 +32,5 @@ The player-owned cover slot uses the production Encore hook, a marked 640×573 s
 letterboxed native bitmap. Its crop is checked at rest, on the first native drag frame and after
 cancellation; on tap close the flying artwork keeps the same crop.
 
-`sh harness/morph/check.sh legacy` isolates the forced below-26 case on iOS 26.5. It links `BarTransition.x`
-and Core's material with the compact UIKit animator double, tracking active links, sheet masks, live panes and
-the flying CD through completion, reversal, detachment, backgrounding and the next open. Not covered:
-Spotify's real player, physical iOS 16 graphics, actual gesture routing or physical 120 Hz rendering.
+Not covered: Spotify's real player/list, its snapshot glass (`BarTransition.x`), actual gesture routing,
+physical 120 Hz rendering, or visual/device acceptance. The sheet is black here.

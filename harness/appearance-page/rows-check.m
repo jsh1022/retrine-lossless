@@ -8,16 +8,10 @@
 
 @implementation SGModRow @end
 @implementation SGModSection @end
-UIViewController *SGRPlayerMenuSettingsPage(void) { return nil; }
-SGModRow *SGPageRow(NSString *title, UIViewController *(^page)(void)) {
-    SGModRow *row = [SGModRow new]; row.title = title; row.page = page; return row;
-}
 SGModSection *SGSection(NSString *title, NSArray *rows) {
     SGModSection *section = [SGModSection new]; section.title = title; section.rows = rows; return section;
 }
 static BOOL glassAvailable = YES;
-static BOOL redesignRunning = YES;
-extern NSUInteger legacyBackdrops;
 BOOL SGRedesignAvailable(void) { return glassAvailable; }
 // In-memory settings boundary: row callbacks are real, no shared preferences domain is written.
 static NSMutableDictionary *values;
@@ -27,11 +21,11 @@ BOOL SGEnabled(NSString *key) { return SGFlag(key, YES); }
 BOOL SGHidden(NSString *key) { return SGFlag(key, NO); }
 SGModRow *SGSearchIdentified(SGModRow *row, NSString *identifier) { row.searchIdentifier = identifier; return row; }
 // What SGRGlass.m draws with; the rows only read and store the choices.
-static BOOL offeredRestart;
-void SGOfferRestart(NSString *message) { offeredRestart = message.length > 0; }
+UIVisualEffect *SGGlassEffect(void) { return nil; }
+void SGShapeGlass(UIView *glass, CGFloat radius, BOOL capsule) {}
 BOOL SGRReduceTransparency(void) { return NO; }
 BOOL SGRReduceMotion(void) { return NO; }
-BOOL SGRedesignedUI(void) { return redesignRunning; }
+BOOL SGRedesignedUI(void) { return YES; }
 UIColor *SGRSolidGlassFill(void) { return UIColor.clearColor; }
 void SGSetInt(NSString *key, NSInteger value) { values[key] = @(value); }
 void SGSetEnabled(NSString *key, BOOL on) { values[key] = @(on); }
@@ -41,7 +35,7 @@ SGModRow *SGMenuRow(NSString *title, NSArray *choices, NSString *(^value)(void),
     SGModRow *row = [SGModRow new]; row.title = title; row.menu = choices; row.value = value; row.chosen = chosen; return row;
 }
 SGModRow *SGStatActionRow(NSString *title, NSString *subtitle, NSString *(^value)(void), void (^action)(void)) {
-    SGModRow *row = [SGModRow new]; row.title = title; row.subtitle = subtitle; row.value = value; row.action = action; return row;
+    SGModRow *row = [SGModRow new]; row.title = title; row.value = value; row.action = action; return row;
 }
 SGModRow *SGSwitchRow(NSString *title, NSString *subtitle, NSString *key) {
     SGModRow *row = [SGModRow new]; row.title = title; row.subtitle = subtitle; row.key = key; row.defaultOn = YES; return row;
@@ -88,18 +82,8 @@ static void checkRecents(NSArray<NSNumber *> *(*from)(id),
 // as Regular and None, on the rows and in what SGRGlass.m builds the launch's glass from.
 static void checkGlassRows(void) {
     values = [NSMutableDictionary dictionary];
-    values[@"spotifyglass.redesign.legacyglass"] = @YES;
-    expect(!named(SGRAppearanceSections()[1].rows, @"Legacy Liquid Glass") && !legacyBackdrops, @"system glass never probes Legacy");
     glassAvailable = NO;
-    redesignRunning = NO;
-    SGModRow *pending = named(SGRAppearanceSections()[1].rows, @"Legacy Liquid Glass");
-    expect([pending.key isEqual:@"spotifyglass.redesign.legacyglass"] && !legacyBackdrops && !pending.defaultOn, @"pre-restart opt-in without probing in Native");
-    pending.changed(YES);
-    expect(offeredRestart, @"changing Legacy glass offers a restart");
-    redesignRunning = YES;
-    [NSUserDefaults.standardUserDefaults registerDefaults:@{@"harness.failMesh":@YES}];
-    SGModRow *unavailable = named(SGRAppearanceSections()[1].rows, @"Legacy Liquid Glass");
-    expect(unavailable && !unavailable.key && unavailable.subtitle.length && legacyBackdrops == 1, @"unsupported device explains the blur instead of offering a switch");
+    expect(![[SGRAppearanceSections() valueForKey:@"title"] containsObject:@"Glass"], @"older systems omit Glass");
     glassAvailable = YES;
     NSArray *rows = SGRAppearanceSections()[1].rows;
     SGModRow *material = named(rows, @"Glass material"), *tint = named(rows, @"Glass tint"), *touch = named(rows, @"Glass touch response");
@@ -133,23 +117,21 @@ static void checkSavedMark(void) {
     // The decoder first: the row indexes its names by it.
     expect(SGRSavedMarkFrom(-1, NO) == SGRSavedMarkSpotify && SGRSavedMarkFrom(-1, YES) == SGRSavedMarkPlainCheck
            && SGRSavedMarkFrom(2, NO) == SGRSavedMarkDot && SGRSavedMarkFrom(1, NO) == SGRSavedMarkPlainCheck
-           && SGRSavedMarkFrom(0, YES) == SGRSavedMarkSpotify && SGRSavedMarkFrom(3, YES) == SGRSavedMarkHeart
-           && SGRSavedMarkFrom(4, YES) == SGRSavedMarkPlainCheck && SGRSavedMarkFrom(4, NO) == SGRSavedMarkSpotify,
+           && SGRSavedMarkFrom(0, YES) == SGRSavedMarkSpotify && SGRSavedMarkFrom(3, YES) == SGRSavedMarkPlainCheck
+           && SGRSavedMarkFrom(9, YES) == SGRSavedMarkPlainCheck && SGRSavedMarkFrom(9, NO) == SGRSavedMarkSpotify,
            @"what the launch reads (SGRSavedMarkFrom)");
     values = [NSMutableDictionary dictionary];
     NSArray *rows = SGRAppearanceSections().lastObject.rows;
     expect(named(rows, @"Plain checkmark") == nil, @"no Plain checkmark switch beside Saved mark");
     SGModRow *mark = named(rows, @"Saved mark");
-    expect([mark.menu isEqual:@[@"Spotify's", @"Plain checkmark", @"Dot", @"Heart"]], @"exact saved mark choices");
+    expect([mark.menu isEqual:@[@"Spotify's", @"Plain checkmark", @"Dot"]], @"exact saved mark choices");
     expect([mark.value() isEqualToString:@"Spotify's"], @"nothing stored is Spotify's");
     values[oldKey] = @YES;
     expect([mark.value() isEqualToString:@"Plain checkmark"], @"Plain checkmark switched on carries over");
-    values[newKey] = @4;
+    values[newKey] = @9;
     expect([mark.value() isEqualToString:@"Plain checkmark"], @"an unknown mark keeps the old switch's choice");
     mark.chosen(2);
     expect([values[newKey] isEqual:@2] && [mark.value() isEqualToString:@"Dot"], @"Dot stored and shown");
-    mark.chosen(3);
-    expect([values[newKey] isEqual:@3] && [mark.value() isEqualToString:@"Heart"], @"Heart stored and shown");
     expect([values[oldKey] isEqual:@YES], @"the old switch is left as it was");
     mark.chosen(0);
     expect([mark.value() isEqualToString:@"Spotify's"], @"Spotify's chosen wins over the old switch");
@@ -168,7 +150,7 @@ int main(void) {
         expect([SGAccentRecentAdding(@[], 0x37F200, 0x1ED760) isEqual:@[@0x37F200]], @"native history owns its colors");
         values = [@{SGRKeyAccent: @0x123456} mutableCopy];
         NSArray *nativeSections = SGNativeAppearanceSections(), *redesignSections = SGRAppearanceSections();
-        expect([[redesignSections valueForKey:@"title"] isEqual:@[@"Accent", @"Glass", @"Menus", @"Pages & badges"]], @"redesigned look groups");
+        expect([[redesignSections valueForKey:@"title"] isEqual:@[@"Accent", @"Glass", @"Pages & badges"]], @"redesigned look groups");
         NSArray *native = [nativeSections valueForKeyPath:@"@unionOfArrays.rows"], *redesign = [redesignSections valueForKeyPath:@"@unionOfArrays.rows"];
         SGModRow *mode = named(redesign, @"Accent source");
         SGModRow *bars = named([redesignSections.lastObject rows], @"Playing bars in lists");

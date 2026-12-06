@@ -16,6 +16,9 @@ mkdir -p "$APP" "$OUT/gen" "$OUT/png"
 python3 "$HERE/../album-counts/cover-source.py" "$SRC" "$OUT/gen/cover-prefs.m"
 
 SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
+SWIFT_LIB="$(dirname "$(xcrun --find swiftc)")/../lib/swift/iphonesimulator"
+xcrun swiftc -target "$(uname -m)-apple-ios17.0-simulator" -sdk "$SDK" -parse-as-library -emit-object \
+    "$SRC/Redesigned/Album/AlbumCountFormat.swift" -o "$OUT/AlbumCountFormat.o"
 xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fobjc-arc -g -O0 -isysroot "$SDK" \
     -I"$SRC" -iquote "$SRC/Redesigned/Kit" -Wall -Werror -Wno-deprecated-declarations \
     "$HERE/main.m" "$HERE/stubs.m" "$OUT/gen/SGRAccent.m" "$OUT/gen/cover-prefs.m" \
@@ -32,7 +35,7 @@ xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fo
     "$SRC/Settings/SGPage.m" "$SRC/Settings/SGPageStyle.m" "$SRC/Settings/SGModPage.m" "$SRC/Settings/SGSettingsSearch.m" "$SRC/Settings/SGSettingsIndex.m" "$SRC/Settings/SGGlowSwitch.m" \
     "$SRC/Settings/SGSourcesPage.m" \
     "$SRC/Core/SGLog.m" "$SRC/Core/SGPrefs.m" "$SRC/Core/SGLocalize.m" "$SRC/Core/SGGlass.m" "$SRC/Core/SGViewTree.m" "$SRC/Core/SGFlagForce.m" "$SRC/Core/SGUIMode.m" \
-    "$SRC/Core/SGLegacyGlass.m" "$SRC/Core/SGGlassTouch.m" \
+    "$OUT/AlbumCountFormat.o" -L"$SWIFT_LIB" -L"$SDK/usr/lib/swift" \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework CoreImage -framework Foundation \
     -o "$APP/PagePreviewsHarness"
 cat > "$APP/Info.plist" <<'PLIST'

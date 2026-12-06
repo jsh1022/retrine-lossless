@@ -2,7 +2,6 @@
 #import "Lyrics.h"
 #import "LyricsLanguage.h"
 #import <NaturalLanguage/NaturalLanguage.h>
-#import <objc/runtime.h>
 
 NSNotificationName const SGLyricsLanguageDidChangeNotification = @"spotifyglass.lyrics.languageDidChange";
 NSNotificationName const SGSimplifyTitlesDidChangeNotification = @"spotifyglass.simplifyTitlesDidChange";
@@ -47,7 +46,8 @@ static NSCache *languageCache(void) {
     return kept;
 }
 
-static NSString *detect(NSArray<SGKaraokeLine *> *lines) {
+NSString *SGLyricsDetectedLanguage(NSArray<SGKaraokeLine *> *lines) {
+    if (!lines.count) return nil;
     NSArray *key = languageKey(lines);
     NSCache *kept = languageCache();
     NSString *cached = [kept objectForKey:key];
@@ -84,17 +84,6 @@ static NSString *detect(NSArray<SGKaraokeLine *> *lines) {
     NSString *answer = total >= 8 && highest / total >= 0.6 ? best : nil;
     [kept setObject:answer ?: @"" forKey:key];
     return answer;
-}
-
-NSString *SGLyricsDetectedLanguage(NSArray<SGKaraokeLine *> *lines) {
-    if (!lines.count) return nil;
-    static char key;
-    NSString *answer = objc_getAssociatedObject(lines, &key);
-    if (!answer) {
-        answer = detect(lines) ?: @"";
-        objc_setAssociatedObject(lines, &key, answer, OBJC_ASSOCIATION_COPY);
-    }
-    return answer.length ? answer : nil;
 }
 
 NSString *SGLyricsTrackLanguage(NSString *trackID) {

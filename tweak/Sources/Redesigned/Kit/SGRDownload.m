@@ -113,6 +113,13 @@ BOOL SGRReadDownload(UIView *source, SGRDownloadState *state, CGFloat *progress)
     return YES;
 }
 
+UIView *SGRAddToMarkView(UIView *button) {
+    id owner = ownerOf(button, @"AddToButton");
+    Ivar mark = owner ? class_getInstanceVariable(object_getClass(owner), "microInteractionView") : NULL;
+    id view = mark ? object_getIvar(owner, mark) : nil;
+    return [view isKindOfClass:UIView.class] ? view : nil;
+}
+
 BOOL SGRReadAddTo(UIView *source, BOOL *added) {
     UIView *button = SGRFindByIdentifier(source, @"Components.UI.AddToButton*", NULL);
     if (!button) return NO;

@@ -1,7 +1,6 @@
 #import "Native/Declutter/Declutter.h"
 #import "Core/SGPrefs.h"
 #import "Core/SGViewTree.h"
-#import "../harness-fail.h"
 
 @implementation UICollectionView
 - (void)layoutIfNeeded { if (self.layout) self.layout(); }
@@ -33,18 +32,16 @@ void SGForEachView(UIView *view, void (^visit)(UIView *)) {
 
 static NSUInteger checks;
 static void check(BOOL ok, NSString *name) {
-    if (!ok) HARNESS_FAIL(@"%@", name);
+    if (!ok) {
+        NSLog(@"FAIL native declutter: %@", name);
+        exit(1);
+    }
     checks++;
 }
 
 static NSIndexPath *path(NSInteger item, NSInteger section) {
     return [NSIndexPath indexPathForItem:item inSection:section];
 }
-
-#define sectionHidden(title, rules) SGNativeSectionHidden(title, rules, sizeof(rules)/sizeof(*rules), \
-    SGNativeSectionMask(rules, sizeof(rules)/sizeof(*rules)))
-#define hiddenMarker(cell, rules) SGNativeHiddenMarkerIn(cell, rules, sizeof(rules)/sizeof(*rules), \
-    SGNativeMarkerMask(rules, sizeof(rules)/sizeof(*rules)))
 
 static void checkAlbumHeadings(void) {
     for (NSArray *row in @[
@@ -63,7 +60,7 @@ static void checkAlbumHeadings(void) {
         for (NSString *key in @[SGHideAlbumMoreBy, SGHideAlbumMerch, SGHideAlbumYouMightLike,
                                 SGHideAlbumVideos, SGHideAlbumConcerts]) {
             switches = @{key: @YES};
-            check(sectionHidden(title, sections) == [key isEqual:row[1]], title);
+            check(SGNativeSectionHidden(title, sections, sizeof(sections)/sizeof(*sections)) == [key isEqual:row[1]], title);
         }
     }
 }
@@ -77,28 +74,31 @@ int main(void) {
             {@"Popular", @"duplicate", NO},
         };
         switches = @{@"popular": @NO, @"featuring": @YES, @"duplicate": @YES};
-        check(!sectionHidden(@"POPULAR", sections), @"first matching rule owns the switch even when off");
-        check(sectionHidden(@"FEATURING Artist", sections), @"prefix matching ignores case");
-        check(!sectionHidden(@"Popular releases", sections), @"exact headings do not match a longer title");
-        check(!sectionHidden(@"Merch", sections), @"unlisted heading stays visible");
-        check(SGNativeSectionMask(sections, 3), @"a later section switch can enable classification");
+        check(!SGNativeSectionHidden(@"POPULAR", sections, 3), @"first matching rule owns the switch even when off");
+        check(SGNativeSectionHidden(@"FEATURING Artist", sections, 3), @"prefix matching ignores case");
+        check(!SGNativeSectionHidden(@"Popular releases", sections, 3), @"exact headings do not match a longer title");
+        check(!SGNativeSectionHidden(@"Merch", sections, 3), @"unlisted heading stays visible");
+        check(SGNativeAnySectionHidden(sections, 3), @"a later section switch can enable classification");
         switches = @{};
-        check(!SGNativeSectionMask(sections, 3), @"unset section switches are off");
+        check(!SGNativeAnySectionHidden(sections, 3), @"unset section switches are off");
         switches = @{@"popular": @YES};
-        check(sectionHidden(@"POPULAR", sections), @"exact heading matching ignores case");
+        check(SGNativeSectionHidden(@"POPULAR", sections, 3), @"exact heading matching ignores case");
 
         UICollectionView *list = [UICollectionView new];
-        SGNativeRecordHeading(list, SGNativeAlbum, path(0, 0), @"Popular");
-        check([SGNativeRecordHeading(list, SGNativeAlbum, path(1, 0), @"") isEqual:@"Popular"], @"sized nonheading inherits the preceding heading");
-        check(SGNativeRecordHeading(list, SGNativeAlbum, path(3, 0), @"") == nil, @"an unsized gap stops heading inheritance");
-        check(SGNativeRecordHeading(list, SGNativeAlbum, path(0, 1), @"") == nil, @"headings never cross collection sections");
-        SGNativeRecordHeading(list, SGNativeAlbum, path(2, 0), @"Merch");
-        check([SGNativeRecordHeading(list, SGNativeAlbum, path(3, 0), @"") isEqual:@"Merch"], @"a new heading supersedes the earlier heading");
-        check([SGNativeRecordHeading(list, SGNativeAlbum, path(1, 0), @"") isEqual:@"Popular"], @"history persists on the same list");
-        check(SGNativeRecordHeading(list, SGNativeArtist, path(1, 0), @"") == nil, @"page histories stay separate");
-        check(SGNativeRecordHeading([UICollectionView new], SGNativeAlbum, path(1, 0), @"") == nil, @"different lists have separate history");
-        SGNativeRecordHeading(list, SGNativeAlbum, path(2, 0), @"");
-        check([SGNativeRecordHeading(list, SGNativeAlbum, path(3, 0), @"") isEqual:@"Popular"], @"a removed heading no longer owns later cells");
+        static char albumKey, artistKey;
+        NSMutableDictionary *headings = SGNativeHeadings(list, &albumKey);
+        headings[path(0, 0)] = @"Popular";
+        headings[path(1, 0)] = @"";
+        check([SGNativeSectionAt(path(1, 0), headings) isEqual:@"Popular"], @"sized nonheading inherits the preceding heading");
+        headings[path(3, 0)] = @"";
+        check(SGNativeSectionAt(path(3, 0), headings) == nil, @"an unsized gap stops heading inheritance");
+        headings[path(0, 1)] = @"";
+        check(SGNativeSectionAt(path(0, 1), headings) == nil, @"headings never cross collection sections");
+        headings[path(2, 0)] = @"Merch";
+        check([SGNativeSectionAt(path(3, 0), headings) isEqual:@"Merch"], @"a new heading supersedes the earlier heading");
+        check([SGNativeSectionAt(path(1, 0), SGNativeHeadings(list, &albumKey)) isEqual:@"Popular"], @"history persists on the same list and key");
+        check(SGNativeSectionAt(path(1, 0), SGNativeHeadings(list, &artistKey)) == nil, @"caller cache namespaces stay separate");
+        check(SGNativeSectionAt(path(1, 0), SGNativeHeadings([UICollectionView new], &albumKey)) == nil, @"different lists have separate history");
 
         const SGNativeMarkerRule markers[] = {
             {@"FirstMarker", @"first"}, {@"SecondMarker", @"second"},
@@ -106,35 +106,35 @@ int main(void) {
         UIView *cell = [UIView new];
         cell.subviews = @[[SecondMarker new], [FirstMarker new]];
         switches = @{@"first": @YES, @"second": @YES};
-        check([hiddenMarker(cell, markers) isEqual:@"first"], @"rule priority wins over view traversal order");
+        check([SGNativeHiddenMarkerIn(cell, markers, 2) isEqual:@"first"], @"rule priority wins over view traversal order");
         switches = @{@"second": @YES};
-        check([hiddenMarker(cell, markers) isEqual:@"second"], @"disabled higher-priority rule is ignored");
-        check(SGNativeMarkerMask(markers, 2), @"later marker switch enables scanning");
+        check([SGNativeHiddenMarkerIn(cell, markers, 2) isEqual:@"second"], @"disabled higher-priority rule is ignored");
+        check(SGNativeAnyMarkerHidden(markers, 2), @"later marker switch enables scanning");
         switches = @{};
-        check(!SGNativeMarkerMask(markers, 2), @"unset marker switches are off");
-        check(hiddenMarker(cell, markers) == nil, @"no enabled matching marker returns nil");
+        check(!SGNativeAnyMarkerHidden(markers, 2), @"unset marker switches are off");
+        check(SGNativeHiddenMarkerIn(cell, markers, 2) == nil, @"no enabled matching marker returns nil");
         switches = @{@"first": @YES};
-        check([hiddenMarker([FirstMarker new], markers) isEqual:@"first"], @"the root itself can name a marker");
+        check([SGNativeHiddenMarkerIn([FirstMarker new], markers, 2) isEqual:@"first"], @"the root itself can name a marker");
 
         UICollectionView *nested = [UICollectionView new];
         __weak UICollectionView *weakNested = nested;
         nested.layout = ^{ weakNested.subviews = @[[FirstMarker new]]; };
         cell.subviews = @[nested];
-        check([hiddenMarker(cell, markers) isEqual:@"first"], @"nested layout publishes children before they are classified");
+        check([SGNativeHiddenMarkerIn(cell, markers, 2) isEqual:@"first"], @"nested layout publishes children before they are classified");
         nested.layout = ^{
             switches = @{@"first": @NO, @"second": @YES};
             weakNested.subviews = @[[FirstMarker new], [SecondMarker new]];
         };
-        check([hiddenMarker(cell, markers) isEqual:@"first"], @"switch snapshot survives changes during nested layout");
+        check([SGNativeHiddenMarkerIn(cell, markers, 2) isEqual:@"first"], @"switch snapshot survives changes during nested layout");
 
         __block BOOL laidOut = NO;
         nested.layout = ^{ laidOut = YES; };
         cell.subviews = @[[FirstMarker new], nested];
         switches = @{@"first": @YES};
-        hiddenMarker(cell, markers);
+        SGNativeHiddenMarkerIn(cell, markers, 2);
         check(laidOut, @"nested layout still runs after the highest-priority match");
         laidOut = NO;
-        hiddenMarker(nested, markers);
+        SGNativeHiddenMarkerIn(nested, markers, 2);
         check(!laidOut, @"the root collection is not laid out by classification");
         NSLog(@"PASS native declutter: %lu checks", (unsigned long)checks);
     }

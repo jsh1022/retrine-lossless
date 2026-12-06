@@ -56,7 +56,7 @@ static CGFloat height(float rms) {
 - (instancetype)initWithFrame:(CGRect)frame {
     if (!(self = [super initWithFrame:frame])) return nil;
     // Glass over the card's flat gray shows little of itself, so a light wash gives the track its shape.
-    UIView *glass = SGGlassFor(self, @selector(initWithFrame:));
+    UIVisualEffectView *glass = SGGlassFor(self, @selector(initWithFrame:));
     glass.userInteractionEnabled = NO;
     self.backgroundColor = [UIColor colorWithWhite:1 alpha:0.1];
     _fill = [UIView new];
@@ -80,9 +80,7 @@ static CGFloat height(float rms) {
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGSize size = self.bounds.size;
-    UIView *glass = SGGlassFor(self, @selector(initWithFrame:));
-    if ([glass conformsToProtocol:@protocol(SGAdaptiveGlass)]) glass.frame = self.bounds;
-    SGShapeGlass(glass, size.width / 2, YES);
+    SGShapeGlass(SGGlassFor(self, @selector(initWithFrame:)), size.width / 2, YES);
     self.layer.cornerRadius = size.width / 2;
     self.layer.cornerCurve = kCACornerCurveContinuous;
     CGFloat filled = size.height * self.level / 2;
@@ -284,10 +282,7 @@ static CGFloat height(float rms) {
         y += lineHeight + (label == _artist ? 6 : 1);
     }
     _play.frame = across(CGRectMake(kInset, cardHeight - kInset - 48, 48, 48));
-    UIView *playGlass = SGGlassFor(_play, @selector(addSubview:));
-    if ([playGlass conformsToProtocol:@protocol(SGAdaptiveGlass)]) playGlass.frame = _play.bounds;
-    SGShapeGlass(playGlass, 24, YES);
-    SGGlassInteractive(_play, playGlass);
+    SGShapeGlass(SGGlassFor(_play, @selector(addSubview:)), 24, YES);
     // The graph turned over as a whole, its lines, their glide and the fade at its ends with it.
     _graph.transform = CGAffineTransformIdentity;
     _graph.frame = across(CGRectMake(0, y + 8, inner - kInset - kColumn - 6, CGRectGetMinY(_play.frame) - y - 16));

@@ -543,14 +543,13 @@ static UIButton *storyButton(NSString *symbol, NSString *label) {
 
 // The card's time runs only while it can be watched: not held, dragged, shared over, in the background or under VoiceOver.
 - (BOOL)running {
-    return _visible && !_inactive && !_holding && !_dragging && !_sharing && !UIAccessibilityIsVoiceOverRunning()
-        && _elapsed < kRecapCardSeconds
+    return !_holding && !_dragging && !_sharing && !self.presentedViewController && !UIAccessibilityIsVoiceOverRunning()
         && UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
 }
 
 - (void)resetClock {
     _last = 0;
-    _link.paused = ![self running];
+    _link.paused = !_visible || _inactive || UIApplication.sharedApplication.applicationState != UIApplicationStateActive;
 }
 
 - (void)resignActive {
@@ -564,13 +563,11 @@ static UIButton *storyButton(NSString *symbol, NSString *label) {
 }
 
 - (void)tick:(CADisplayLink *)link {
-    if (![self running]) { [self resetClock]; return; }
-    if (self.presentedViewController) { _last = 0; return; }
+    if (![self running]) { _last = 0; return; }
     if (_last) _elapsed += link.timestamp - _last;
     _last = link.timestamp;
     if (_elapsed >= kRecapCardSeconds && _index + 1 < _cards.count) { [self step:1]; return; }
     _segments[_index].progress = (CGFloat)MIN(1, _elapsed / kRecapCardSeconds);
-    if (_elapsed >= kRecapCardSeconds) [self resetClock];
 }
 
 #pragma mark cards
@@ -578,7 +575,7 @@ static UIButton *storyButton(NSString *symbol, NSString *label) {
 - (void)showCard:(NSUInteger)index direction:(NSInteger)direction {
     _index = index;
     _elapsed = 0;
-    [self resetClock];
+    _last = 0;
     for (NSUInteger i = 0; i < _segments.count; i++) _segments[i].progress = i < index ? 1 : 0;
     SGRecapCardView *old = _card;
     SGRecapCardView *card = [[SGRecapCardView alloc] initWithRecap:_recap card:(SGRecapCard)_cards[index].integerValue index:index forImage:NO];
@@ -616,13 +613,10 @@ static UIButton *storyButton(NSString *symbol, NSString *label) {
         // Back from the first card starts it again.
         _elapsed = 0;
         _segments[0].progress = 0;
-        [self resetClock];
         return;
     }
     if (next >= (NSInteger)_cards.count) {
         _segments[_index].progress = 1;
-        _elapsed = kRecapCardSeconds;
-        [self resetClock];
         return;
     }
     [self showCard:(NSUInteger)next direction:delta];
@@ -664,7 +658,6 @@ static UIButton *storyButton(NSString *symbol, NSString *label) {
 
 - (void)held:(UILongPressGestureRecognizer *)hold {
     _holding = hold.state == UIGestureRecognizerStateBegan || hold.state == UIGestureRecognizerStateChanged;
-    [self resetClock];
     [UIView animateWithDuration:0.2 animations:^{
         CGFloat alpha = self->_holding ? 0 : 1;
         for (UIView *chrome in @[self->_strip, self->_title, self->_share, self->_close]) chrome.alpha = alpha;
@@ -677,7 +670,6 @@ static UIButton *storyButton(NSString *symbol, NSString *label) {
     switch (pan.state) {
         case UIGestureRecognizerStateBegan:
             _dragging = YES;
-            [self resetClock];
             break;
         case UIGestureRecognizerStateChanged: {
             CGFloat scale = 1 - MIN(0.12, down / view.bounds.size.height * 0.3);
@@ -689,7 +681,6 @@ static UIButton *storyButton(NSString *symbol, NSString *label) {
         }
         default: {
             _dragging = NO;
-            [self resetClock];
             if (pan.state == UIGestureRecognizerStateEnded && (down > kDismissDistance || [pan velocityInView:view].y > kDismissVelocity)) {
                 [self close];
                 return;
@@ -714,7 +705,6 @@ static UIButton *storyButton(NSString *symbol, NSString *label) {
 - (void)shareCard {
     if (_sharing) return;
     _sharing = YES;
-    [self resetClock];
     CGFloat width = self.view.bounds.size.width;
     CGSize size = CGSizeMake(width, round(width * kShareAspect));
     NSUInteger index = _index;
@@ -754,7 +744,6 @@ static UIButton *storyButton(NSString *symbol, NSString *label) {
             removeShareDirectory(directory);
             if (!story) return;
             story->_sharing = NO;
-            [story resetClock];
             if (present) SGPresentInformation(story, SGL(@"settings.stats.recap.share.failed", @"Could not share the card"), error.localizedDescription);
         });
     });
@@ -771,7 +760,6 @@ static UIButton *storyButton(NSString *symbol, NSString *label) {
         SGRecapStoryController *story = weakSelf;
         if (!story) return;
         story->_sharing = NO;
-        [story resetClock];
         story->_shareDirectory = nil;
     };
     SGPresentDark(sheet);

@@ -12,6 +12,9 @@ mkdir -p "$APP/Contents/MacOS"
 "$LOGOS" -c generator=internal "$SRC/Redesigned/Album/AlbumPlaysMenu.x" > "$OUT/AlbumPlaysMenu.m"
 "$LOGOS" -c generator=internal "$SRC/Redesigned/Album/AlbumRows.x" > "$OUT/AlbumRows.m"
 SDK=$(xcrun --sdk macosx --show-sdk-path)
+SWIFT_LIB="$(dirname "$(xcrun --find swiftc)")/../lib/swift/maccatalyst"
+xcrun swiftc -target "$(uname -m)-apple-ios17.0-macabi" -sdk "$SDK" -parse-as-library -emit-object \
+    "$SRC/Redesigned/Album/AlbumCountFormat.swift" -o "$OUT/AlbumCountFormat.o"
 xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -g -O0 -isysroot "$SDK" \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" \
     -I"$SRC" -I"$SRC/Redesigned/Album" -Wall -Wno-unused-parameter -Wno-deprecated-declarations \
@@ -19,6 +22,7 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -g -O0 -isysroot
     "$SRC/Redesigned/Album/AlbumSpotifyCounts.m" "$SRC/Shared/AdBlock/Protobuf.m" \
     "$SRC/Redesigned/Kit/SGRPlayingBarsView.m" "$HERE/../shared/bars-player.m" \
     "$SRC/Redesigned/Album/AlbumPlaysPlace.m" "$SRC/Redesigned/Album/AlbumPlaysText.m" "$SRC/Core/SGLocalize.m" \
+    "$OUT/AlbumCountFormat.o" -L"$SWIFT_LIB" -L"$SDK/usr/lib/swift" \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework Foundation "$SRC/Core/SGDataRoot.m" -o "$APP/Contents/MacOS/ui-refinements-menu-check"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>

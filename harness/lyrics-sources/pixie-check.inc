@@ -6,9 +6,6 @@ extern void fixtureAnswerLibrary(NSArray *,NSString *);
 extern void fixtureStorage(NSURL *);
 extern NSUInteger fixtureMetadataReads(void);
 extern void fixturePins(dispatch_block_t);
-extern void fixtureBlockPolicy(void), fixtureAllowPolicy(void);
-extern NSUInteger fixtureAdvanceBlocked(void);
-extern NSUInteger fixturePlaybackChecks(void);
 extern void fixtureLedgerValidation(void (^)(NSString *));
 static void knownFile(NSString *track,BOOL expected) {
     __block BOOL finished=NO;
@@ -116,47 +113,17 @@ static void checkPixieQueue(void) {
     SGLyricsSetOrder(@[@"musixmatch"]);
     SGSetEnabled(SGKeyLyricsOffline,YES);SGSetEnabled(SGKeyPixieLyrics,YES);SGPrefsChanged();
     __block void (^held)(SGLyricsResult *);
-    NSString *playing = @"dddddddddddddddddddddd";
-    __block void (^playbackMiss)(SGLyricsResult *);
     SGLyricsProvider *provider=SGLyricsProviderFor(@"musixmatch");
     __block NSInteger misses=0,temporary=0;
     provider.ask=^(SGLyricsQuery *q,void (^reply)(SGLyricsResult *)) {
-        if ([q.trackID isEqual:playing]) {
-            q.requestContext.definiteMiss = YES;
-            playbackMiss = reply;
-            return;
-        }
         CHECK([q.title isEqual:@"Named song"] && [q.artist isEqual:@"Artist"]);
         if ([q.trackID isEqual:b]) { misses++; q.requestContext.definiteMiss=YES;reply(nil); }
         else if ([q.trackID isEqual:c]) { temporary++; [q.requestContext noteFailure:YES];reply(nil); }
         else held=reply;
     };
     SGPixieLyricsSettingsChanged();pumpUntil(^BOOL{return fixtureLibrary()!=nil;});
-    fixtureBlockPolicy();
     [NSNotificationCenter.defaultCenter postNotificationName:@"SAPOfflineTrackDownloaded" object:uri(a)];
-    pumpUntil(^BOOL{return [SGPixieLyricsCounts()[@"missing"] integerValue]==1;});
-    NSUInteger checks = fixtureAdvanceBlocked();
-    CHECK(checks && fixtureAdvanceBlocked()==checks && !held);
-    __block BOOL playbackEnded = NO;
-    SGLyricsFetch(playing, ^(SGLyricsResult *answer) { CHECK(!answer); playbackEnded = YES; });
-    pumpUntil(^BOOL { return playbackMiss != nil; });
-    NSUInteger beforePlayback = fixturePlaybackChecks();
-    fixtureAllowPolicy();
-    pumpUntil(^BOOL { return fixturePlaybackChecks() > beforePlayback; });
-    NSUInteger yielding = fixturePlaybackChecks();
-    for (unsigned i=0; i<8; i++) {
-        __block BOOL serviced = NO;
-        [NSRunLoop.mainRunLoop performBlock:^{ serviced = YES; }];
-        pumpUntil(^BOOL { return serviced; });
-    }
-    CHECK(fixturePlaybackChecks() == yielding && !held);
-    __block NSUInteger idleNotes = 0;
-    id idle = [NSNotificationCenter.defaultCenter addObserverForName:SGLyricsPlaybackRequestsDidIdleNotification object:nil queue:nil
-        usingBlock:^(NSNotification *n) { CHECK(NSThread.isMainThread && !SGLyricsPlaybackRequestsActive()); idleNotes++; }];
-    playbackMiss(nil);
     pumpUntil(^BOOL{return held!=nil;});
-    CHECK(playbackEnded && idleNotes == 1);
-    [NSNotificationCenter.defaultCenter removeObserver:idle];
     fixtureAnswerLibrary(@[uri(b),uri(c)],nil); // older scan didn't include the completed song
     held(madeUpLyrics(@"Saved by Pixie",SGKaraokeTimingWords));held=nil;
     pumpUntil(^BOOL{return [SGPixieLyricsCounts()[@"saved"] integerValue]==1 && [SGPixieLyricsCounts()[@"deferred"] integerValue]==2;});
@@ -201,19 +168,14 @@ static void checkPixieQueue(void) {
     SGLyricsStoreSave(b,saved.karaokeLines,saved.provider);
     pumpUntil(^BOOL{return [SGPixieLyricsCounts()[@"saved"] integerValue]==1;});
     __block NSUInteger attempts=0;
-    __block NSTimeInterval earliestSecondAsk=0;
     provider.ask=^(SGLyricsQuery *q,void (^reply)(SGLyricsResult *)){
         CHECK([q.trackID isEqual:a]);attempts++;
         if (attempts==1) {
-            earliestSecondAsk=NSDate.date.timeIntervalSince1970+1;
             [NSNotificationCenter.defaultCenter postNotificationName:@"SAPOfflineTrackDownloaded" object:uri(b)];
             [q.requestContext noteResponse:[[NSHTTPURLResponse alloc]initWithURL:[NSURL URLWithString:@"https://fixture.invalid"] statusCode:429 HTTPVersion:nil headerFields:@{@"Retry-After":@"1"}] error:nil]; reply(nil);
-        } else { CHECK(NSDate.date.timeIntervalSince1970 >= earliestSecondAsk); reply(saved); }
+        } else reply(saved);
     };
     SGSetEnabled(SGKeyPixieLyricsPaused,NO);SGPrefsChanged();SGPixieLyricsSettingsChanged();
     pumpUntil(^BOOL{return [SGPixieLyricsCounts()[@"saved"] integerValue]==2;});CHECK(attempts==2);
-    NSString *payload = [[SGDataSHA256([a dataUsingEncoding:NSUTF8StringEncoding]) stringByAppendingPathExtension:@"plist"] copy];
-    CHECK([NSFileManager.defaultManager removeItemAtURL:[[base URLByAppendingPathComponent:@"Lyrics"] URLByAppendingPathComponent:payload] error:nil]);
-    pumpUntil(^BOOL{return attempts==3 && [SGPixieLyricsCounts()[@"saved"] integerValue]==2;});
     puts("PASS: absent/late companion, cold metadata, verified scan vs. completion, misses/backoff, stale delivery, bulk removal, explicit delete and re-download");
 }

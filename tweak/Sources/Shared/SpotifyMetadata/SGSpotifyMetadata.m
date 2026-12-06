@@ -1,5 +1,6 @@
 #import "SGSpotifyMetadata.h"
 #import "Shared/Lyrics/Lyrics.h"
+#import <math.h>
 
 static NSString *const kMetadataHost = @"spclient.wg.spotify.com";
 
@@ -22,24 +23,45 @@ static NSURL *metadataURL(NSString *path, BOOL post) {
     return url.URL;
 }
 
+static NSTimeInterval retryAfterSeconds(NSHTTPURLResponse *response) {
+    NSString *value = [[response valueForHTTPHeaderField:@"Retry-After"]
+        stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+    if (!value.length) return -1;
+    if ([value rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"0123456789"].invertedSet].location == NSNotFound) {
+        NSTimeInterval seconds = value.doubleValue;
+        return isfinite(seconds) ? seconds : -1;
+    }
+    NSDateFormatter *formatter = [NSDateFormatter new];
+    formatter.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+    formatter.timeZone = [NSTimeZone timeZoneForSecondsFromGMT:0];
+    for (NSString *format in @[@"EEE, dd MMM yyyy HH:mm:ss zzz", @"EEEE, dd-MMM-yy HH:mm:ss zzz", @"EEE MMM d HH:mm:ss yyyy"]) {
+        formatter.dateFormat = format;
+        NSDate *date = [formatter dateFromString:value];
+        if (date) return MAX(0, date.timeIntervalSinceNow);
+    }
+    return -1;
+}
+
 @interface SGSpotifyMetadataTransfer : NSObject <NSURLSessionDataDelegate>
 @property (nonatomic, strong) NSURLSession *session;
 @property (nonatomic, strong) NSMutableData *bytes;
-@property (nonatomic, copy) SGSpotifyMetadataReply done;
+@property (nonatomic, copy) SGSpotifyMetadataRateReply done;
+@property (nonatomic) BOOL finishOnRateLimit;
+@property (nonatomic) NSTimeInterval retryAfter;
 @property (nonatomic) NSInteger status;
 - (void)finish:(NSError *)error;
 @end
 
 @implementation SGSpotifyMetadataTransfer
 - (void)finish:(NSError *)error {
-    SGSpotifyMetadataReply done = self.done;
+    SGSpotifyMetadataRateReply done = self.done;
     if (!done) return;
     self.done = nil;
     NSData *bytes = error ? nil : [self.bytes copy];
     self.bytes = nil;
     [self.session invalidateAndCancel];
     self.session = nil;
-    done(bytes, self.status, error);
+    done(bytes, self.status, error, self.retryAfter);
 }
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task
  willPerformHTTPRedirection:(NSHTTPURLResponse *)response newRequest:(NSURLRequest *)request
@@ -57,6 +79,12 @@ static NSURL *metadataURL(NSString *path, BOOL post) {
         return;
     }
     self.status = ((NSHTTPURLResponse *)response).statusCode;
+    if (self.finishOnRateLimit && self.status == 429) {
+        self.retryAfter = retryAfterSeconds((NSHTTPURLResponse *)response);
+        completionHandler(NSURLSessionResponseCancel);
+        [self finish:nil];
+        return;
+    }
     if (response.expectedContentLength > (int64_t)SGSpotifyMetadataMaxResponseBytes) {
         completionHandler(NSURLSessionResponseCancel);
         [self finish:metadataError(4, @"Spotify metadata response exceeds 2 MiB.")];
@@ -82,8 +110,8 @@ dispatch_block_t SGSpotifyMetadataRequest(NSString *path, NSData *body, SGSpotif
     return SGSpotifyMetadataRequestAllowConstrained(path, body, YES, done);
 }
 
-dispatch_block_t SGSpotifyMetadataRequestAllowConstrained(NSString *path, NSData *body, BOOL allowConstrained,
-                                                          SGSpotifyMetadataReply done) {
+static dispatch_block_t requestMetadata(NSString *path, NSData *body, BOOL allowConstrained, BOOL finishOnRateLimit,
+                                        SGSpotifyMetadataRateReply done) {
     __block BOOL cancelled = NO;
     __block NSURLSessionDataTask *task;
     void (^start)(void) = ^{
@@ -91,7 +119,7 @@ dispatch_block_t SGSpotifyMetadataRequestAllowConstrained(NSString *path, NSData
     NSURL *url = metadataURL(path, body != nil);
     if (!url) {
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-            done(nil, 0, metadataError(1, @"Unsupported Spotify metadata endpoint."));
+            done(nil, 0, metadataError(1, @"Unsupported Spotify metadata endpoint."), -1);
         });
         return;
     }
@@ -112,6 +140,8 @@ dispatch_block_t SGSpotifyMetadataRequestAllowConstrained(NSString *path, NSData
         configuration.URLCredentialStorage = nil;
         SGSpotifyMetadataTransfer *transfer = [SGSpotifyMetadataTransfer new];
         transfer.done = done;
+        transfer.finishOnRateLimit = finishOnRateLimit;
+        transfer.retryAfter = -1;
         transfer.session = [NSURLSession sessionWithConfiguration:configuration delegate:transfer delegateQueue:nil];
         task = [transfer.session dataTaskWithRequest:request];
         [task resume];
@@ -128,4 +158,15 @@ dispatch_block_t SGSpotifyMetadataRequestAllowConstrained(NSString *path, NSData
         if (NSThread.isMainThread) cancel();
         else dispatch_async(dispatch_get_main_queue(), cancel);
     };
+}
+
+dispatch_block_t SGSpotifyMetadataRequestAllowConstrained(NSString *path, NSData *body, BOOL allowConstrained,
+                                                          SGSpotifyMetadataReply done) {
+    return requestMetadata(path, body, allowConstrained, NO, ^(NSData *data, NSInteger status, NSError *error, NSTimeInterval retryAfter) {
+        done(data, status, error);
+    });
+}
+
+dispatch_block_t SGSpotifyMetadataRequestWithRetryAfter(NSString *path, NSData *body, SGSpotifyMetadataRateReply done) {
+    return requestMetadata(path, body, YES, YES, done);
 }

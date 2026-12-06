@@ -2,7 +2,6 @@
 // font, the edge effect, Top picks' Show all and the digits Kit/SGRRestyle.m rolls.
 #import <UIKit/UIKit.h>
 #import "Core/SGUIMode.h"
-#import "Core/SGGlass.h"
 #import "Settings/SGPageStyle.h"
 #import "Redesigned/Kit/SGRGlass.h"
 #import "Redesigned/Kit/SGRRestyle.h"
@@ -12,9 +11,7 @@
 // The hooks install: this is the redesign.
 BOOL SGRedesignedUI(void) { return YES; }
 BOOL SGRedesignAvailable(void) { return YES; }
-SGPaneKind SGGlassPaneKind(void) { return SGPaneSystem; }
 BOOL SGRHomeLook(void) { return NO; }
-id SGRHomeArtworkSlots(UICollectionView *list, NSIndexPath **banner, NSIndexPath **shelf, NSIndexPath **playlist) { return nil; }
 UIFont *SGCategoryCappedFont(UIFontTextStyle style, UIFontWeight weight, UIContentSizeCategory largest) { return [UIFont systemFontOfSize:17 weight:weight]; }
 UIView *SGRGlassCapsuleInside(UIView *control, const void *key, CGSize size, BOOL prominent) { return nil; }
 void SGRShowGlass(UIView *shape, BOOL shown) {}

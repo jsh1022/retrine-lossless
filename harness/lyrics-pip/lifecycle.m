@@ -2,38 +2,11 @@
 #import "tests.h"
 #import <objc/runtime.h>
 #import "../dispatch-clock.h"
-#import "Shared/LyricsPiP/LyricsPiPText.h"
-static NSUInteger selections;
-static NSInteger countedLead(NSArray *lines, NSInteger ms) { selections++; return SGKaraokeLeadLine(lines, ms); }
-#define SGKaraokeLeadLine countedLead
-#import "Shared/LyricsPiP/LyricsPiPText.m"
-#undef SGKaraokeLeadLine
 #define dispatch_time HarnessTime
 #define dispatch_after HarnessAfter
 #import "../../tweak/Sources/Shared/LyricsPiP/LyricsPiP.m"
 #undef dispatch_after
 #undef dispatch_time
-
-static NSTimer *boundaryTimer;
-static double wallSeconds, nextFire, repeatSeconds;
-static NSUInteger boundaryFires;
-static IMP makeTimer;
-static NSTimer *drivenTimer(id cls, SEL cmd, double interval, BOOL repeats, void (^block)(NSTimer *)) {
-    NSTimer *timer = ((id (*)(id,SEL,double,BOOL,id))makeTimer)(cls,cmd,interval,repeats,block);
-    timer.fireDate = NSDate.distantFuture;
-    boundaryTimer = timer;
-    nextFire = wallSeconds + interval;
-    repeatSeconds = repeats ? interval : 0;
-    return timer;
-}
-static void advanceBoundary(double seconds) {
-    wallSeconds += seconds;
-    while (boundaryTimer.valid && nextFire <= wallSeconds) {
-        boundaryFires++;
-        nextFire = repeatSeconds ? nextFire + repeatSeconds : INFINITY;
-        [boundaryTimer fire];
-    }
-}
 
 static BOOL paused = YES, loading;
 static BOOL loadFailed;
@@ -42,12 +15,6 @@ BOOL SGLyricsLoadFailed(NSString *track) { return loadFailed; }
 void SGLyricsRetry(NSString *track) { retriedTrack = track; }
 static NSInteger requestedSeek;
 static NSArray<SGKaraokeLine *> *testLines;
-@interface CountedSourceWord : SGKaraokeWord
-@property NSUInteger textReads;
-@end
-@implementation CountedSourceWord
-- (NSString *)text { self.textReads++; return super.text; }
-@end
 static NSUInteger translationReads, pronunciationReads;
 static NSMutableArray<void (^)(void)> *heldTranslationLoads;
 static BOOL rulePresent, ruleTranslation, rulePronunciation;
@@ -186,12 +153,9 @@ NSUInteger SGTestDisabledAlerts(void) { return alerts; }
 @property (nonatomic) CGSize raster;
 @property (nonatomic, copy) NSData *pixels;
 @property (nonatomic) BOOL blocked;
-@property (nonatomic, copy) dispatch_block_t ready;
 @end
 @implementation TestLayer
 - (BOOL)isReadyForMoreMediaData { return !_blocked; }
-- (void)requestMediaDataWhenReadyOnQueue:(dispatch_queue_t)queue usingBlock:(dispatch_block_t)block { self.ready = block; }
-- (void)stopRequestingMediaData { self.ready = nil; }
 - (AVQueuedSampleBufferRenderingStatus)status { return AVQueuedSampleBufferRenderingStatusRendering; }
 - (void)enqueueSampleBuffer:(CMSampleBufferRef)sample {
     SGTestAssert(CMSampleBufferGetImageBuffer(sample) != NULL, @"real engine enqueues a rendered pixel buffer");
@@ -211,12 +175,6 @@ NSUInteger SGTestDisabledAlerts(void) { return alerts; }
 @end
 @implementation TestEngine
 - (CMTimebaseRef)clock { return _timebase; }
-- (void)occupyPool:(CVPixelBufferRef *)pixels {
-    for (int i = 0; i < 3; i++) {
-        CVReturn result = CVPixelBufferPoolCreatePixelBuffer(NULL, _pool, &pixels[i]);
-        SGTestAssert(result == kCVReturnSuccess, @"hold display buffers");
-    }
-}
 - (AVSampleBufferDisplayLayer *)displayLayer { return self.testLayer; }
 - (BOOL)prepareIn:(UIWindow *)source {
     self.testLayer = [TestLayer new];
@@ -353,7 +311,7 @@ void SGTestLifecycle(void) {
     SGTestRegisteredFamily = nil;
     SGTestSetting(SGKeyPiPFont, nil);
 
-    CountedSourceWord *word = [CountedSourceWord new]; word.text = @"Original";
+    SGKaraokeWord *word = [SGKaraokeWord new]; word.text = @"Original";
     SGKaraokeLine *line = [SGKaraokeLine new]; line.words = @[word]; line.start = 1000; line.end = 4000;
     line.timing = SGKaraokeTimingLine; testLines = @[line];
     SGTestSetting(@"spotifyglass.redesign.lyricsTranslation", @YES);
@@ -362,81 +320,11 @@ void SGTestLifecycle(void) {
     SGTestAssert(SGTestPump(^BOOL { return [engine.shown[4] isEqual:@"Saved translation"]; }) &&
         [engine.shown[3] isEqual:@"Saved pronunciation"] &&
         !line.translation && !line.pronunciation, @"saved supplements appear without modifying shared source lines");
-    word.textReads = 0;
-    [engine refresh];
-    SGTestAssert(word.textReads == 1 && [engine.shown[4] isEqual:@"Saved translation"],
-        @"displaying a distinct translation reads the original text only once");
-    line.translation = @"ORIGINAL!";
-    [engine lyricsChanged:[NSNotification notificationWithName:SGLyricsTranslationSavedNotification object:nil]];
-    SGTestAssert(SGTestPump(^BOOL { return ![engine.shown[4] length]; }), @"equivalent translation is omitted from the frame");
-    line.translation = nil;
-    [engine lyricsChanged:[NSNotification notificationWithName:SGLyricsTranslationSavedNotification object:nil]];
-    SGTestAssert(SGTestPump(^BOOL { return [engine.shown[4] isEqual:@"Saved translation"]; }), @"distinct translation returns after an edit");
     NSUInteger reads = translationReads + pronunciationReads;
     clockReads = 0;
     for (NSUInteger i = 0; i < 10; i++) [engine refresh];
     SGTestAssert(clockReads == 10, @"text and annotation share the frame's single clock sample");
     SGTestAssert(translationReads + pronunciationReads == reads, @"saved supplements are not reread from storage on each tick");
-    Method timerFactory = class_getClassMethod(NSTimer.class,@selector(timerWithTimeInterval:repeats:block:));
-    makeTimer = method_setImplementation(timerFactory,(IMP)drivenTimer);
-    paused = NO;
-    selections = 0;
-    [engine playerStateDidChange:SGPlayerState()];
-    [engine playerStateDidReport:SGPlayerState()];
-    __block BOOL reportsDrained = NO;
-    dispatch_async(dispatch_get_main_queue(), ^{ reportsDrained = YES; });
-    SGTestAssert(SGTestPump(^BOOL { return reportsDrained; }) && selections == 1,
-                 @"a report/change pair selects the sung line once");
-    advanceBoundary(60);
-    SGTestAssert(!boundaryFires, @"final line-timed lyric stays visible without render callbacks");
-    SGKaraokeLine *later = [line copy]; later.start = 9000; later.end = 19000;
-    SGKaraokeWord *laterWord = [SGKaraokeWord new]; laterWord.text = @"Later"; later.words = @[laterWord];
-    testLines = @[line,later];
-    [engine refresh];
-    SGTestAssert(SGTestPump(^BOOL { return [engine.shown[1] isEqual:@"Later"]; }), @"next line arrives");
-    advanceBoundary(7.25);
-    SGTestAssert(!boundaryFires, @"long line has no 250 ms callbacks before its successor");
-    position = 9000;
-    advanceBoundary(.25);
-    SGTestAssert(boundaryFires == 1 && SGTestPump(^BOOL { return [engine.shown[0] isEqual:@"Later"]; }),
-        @"successor boundary alone renders the next lyric");
-    __block BOOL landed = NO;
-    [engine pictureInPictureController:(id)pip skipByInterval:CMTimeMake(-5,1) completionHandler:^{ landed = YES; }];
-    position = 4000; loading = NO;
-    [engine playerStateDidReport:SGPlayerState()];
-    SGTestAssert(SGTestPump(^BOOL { return landed && [engine.shown[0] isEqual:@"Original"]; }),
-        @"playing seek lands back inside the long lyric");
-    position = 9000;
-    advanceBoundary(5);
-    SGTestAssert(boundaryFires == 2 && SGTestPump(^BOOL { return [engine.shown[0] isEqual:@"Later"]; }),
-        @"playing seek landing arms the next lyric without a further report");
-    method_setImplementation(timerFactory,makeTimer);
-    boundaryTimer = nil;
-    paused = YES; position = 1500; testLines = @[line];
-    [engine refresh];
-    SGTestAssert(SGTestPump(^BOOL { return [engine.shown[0] isEqual:@"Original"] && ![engine.shown[1] length]; }),
-                 @"paused seek restores first line");
-    engine.testLayer.blocked = YES;
-    NSString *oldCredit = credit;
-    credit = @"Updated credit";
-    HarnessStartClock();
-    [engine refresh];
-    clockReads = 0;
-    HarnessAdvanceClock(NSEC_PER_SEC);
-    SGTestAssert(clockReads == 0 && engine.testLayer.ready != nil, @"paused blocked layer requests readiness without clock refreshes");
-    engine.testLayer.blocked = NO;
-    if (engine.testLayer.ready) engine.testLayer.ready();
-    SGTestAssert([engine.shown[2] isEqual:credit] && !clockReads, @"layer readiness delivers the pending paused frame directly");
-    HarnessStopClock();
-    CVPixelBufferRef heldPixels[3];
-    [engine occupyPool:heldPixels];
-    credit = oldCredit;
-    [engine refresh];
-    clockReads = 0;
-    SGTestAssert(![engine.shown[2] isEqual:credit], @"allocation threshold defers the frame");
-    for (unsigned i = 0; i < 3; i++) CVPixelBufferRelease(heldPixels[i]);
-    SGTestAssert(SGTestPump(^BOOL { return [engine.shown[2] isEqual:credit]; }) && !clockReads,
-        @"releasing a pool buffer delivers the pending paused frame directly");
     heldTranslationLoads = [NSMutableArray array];
     frames = engine.testLayer.frames;
     NSData *translatedPixels = engine.testLayer.pixels;

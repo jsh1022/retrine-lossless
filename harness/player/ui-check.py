@@ -13,7 +13,7 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--udid", help="use this booted simulator instead of creating one")
-parser.add_argument("scenarios", nargs="+", choices=["lyrics-wake", "lyrics-wake-title", "lyrics-wake-plain", "settings", "automix", "artwork", "artwork-unowned", "still", "cd", "share", "share-system", "timerow", "rail-tail", "sponsorblock", "seek", "volumebar", "preview", "preview-tap", "preview-pending", "lyrics-open", "autoviz", "shuffle", "heat", "landscape-owner", "landscape-motion", "motion", "renderer", "cold-still", "cold-colors", "background-sheet", "sheet-photo", "sheet-photo-sound"])
+parser.add_argument("scenarios", nargs="+", choices=["settings", "automix", "artwork", "artwork-unowned", "still", "cd", "share", "share-system", "timerow", "rail-tail", "sponsorblock", "seek", "volumebar", "preview", "preview-tap", "preview-pending", "autoviz", "shuffle", "heat", "landscape-owner", "cold-still", "cold-colors", "background-sheet", "sheet-photo", "sheet-photo-sound"])
 args = parser.parse_args()
 
 def terminate(signum, frame):
@@ -24,7 +24,7 @@ with tempfile.TemporaryDirectory(prefix="player-ui-") as work:
     work = Path(work)
     subprocess.run(["sh", str(HERE / "build.sh")],
                    env=dict(os.environ, OUT=str(work / "build")), check=True)
-    if set(args.scenarios) & {"landscape-motion", "motion", "settings", "still", "autoviz", "preview", "cold-still", "cold-colors", "background-sheet", "sheet-photo-sound"}:
+    if set(args.scenarios) & {"settings", "still", "autoviz", "preview", "cold-still", "cold-colors", "background-sheet", "sheet-photo-sound"}:
         subprocess.run(["xcrun", "--sdk", "macosx", "clang", "-fobjc-arc",
                         str(HERE / "settings-clip.m"), "-framework", "Foundation",
                         "-framework", "AVFoundation", "-framework", "CoreMedia",

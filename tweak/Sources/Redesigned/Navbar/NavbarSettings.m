@@ -3,7 +3,6 @@
 #import "Settings/SGPageStyle.h"
 #import "Navbar.h"
 #import "BarGeometry.h"
-#import "TabBarLegacy.h"
 #import "Shared/Navigation/AddTabSheet.h"
 #import "Redesigned/Kit/SGRTokens.h"
 #import "Redesigned/Kit/SGRPagePreview.h"
@@ -129,20 +128,8 @@ static UIImage *glyphFor(NSDictionary *entry, BOOL active) {
     return [UIImage systemImageNamed:kUnknownTabSymbol];
 }
 
-@interface SGRLegacyPreviewBar : UITabBar
-@end
-@implementation SGRLegacyPreviewBar {
-    SGRLegacyPlatterView *_platter;
-}
-- (void)layoutSubviews {
-    [super layoutSubviews];
-    if (!_platter) { _platter = [SGRLegacyPlatterView new]; [self addSubview:_platter]; }
-    [_platter layoutForBar:self];
-}
-@end
-
 static UITabBar *previewBar(void) {
-    UITabBar *bar = SGBelowiOS26() ? [SGRLegacyPreviewBar new] : [UITabBar new];
+    UITabBar *bar = [UITabBar new];
     // Dark whatever the system is, as TabBar.x's bars are.
     bar.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     bar.userInteractionEnabled = NO;
@@ -245,12 +232,6 @@ static NSArray<UITabBarItem *> *itemsFor(NSArray<NSDictionary *> *entries, BOOL 
 - (void)showGroups:(NSArray<NSArray<NSDictionary *> *> *)groups {
     BOOL names = !SGHidden(SGRKeyNavbarHideLabels);
     NSArray *main = groups[0], *apart = groups[1];
-    if (SGBelowiOS26()) {
-        NSMutableArray *row = [main mutableCopy], *split = [apart mutableCopy];
-        SGRLimitDetachedPresentation(row,split);
-        main = row;
-        apart = split;
-    }
     if (!main.count) {
         main = apart;
         apart = @[];
@@ -272,7 +253,6 @@ static NSArray<UITabBarItem *> *itemsFor(NSArray<NSDictionary *> *entries, BOOL 
 }
 
 - (CGFloat)barHeight:(CGFloat)width {
-    if (SGBelowiOS26()) return SGRBarApartItemWidthPt;
     return [_main sizeThatFits:CGSizeMake(width, 49)].height;
 }
 
@@ -555,7 +535,6 @@ static BOOL tabSection(NSInteger section) {
 
 - (NSInteger)tableView:(UITableView *)table numberOfRowsInSection:(NSInteger)section {
     if (tabSection(section)) return [self group:section].count + 1;
-    if (section == SGRNavbarSectionSymbols && SGBelowiOS26()) return 2;
     return section == SGRNavbarSectionLinks ? 2 : 1;
 }
 
@@ -569,8 +548,6 @@ static BOOL tabSection(NSInteger section) {
         return SGL(@"settings.tabbar.custom_off.footer", @"Off, the bar shows Spotify's own tabs in Spotify's order. Your list is kept for when it is on again.");
     if (section == SGRNavbarSectionApart && _fallback)
         return SGL(@"settings.tabbar.fallback", @"No tabs are visible. The bar shows the available stock tabs until you show a tab.");
-    if (section == SGRNavbarSectionApart && SGBelowiOS26())
-        return SGL(@"settings.tabbar.legacy.apart", @"Only the last visible tab is shown apart. The others stay on the main bar; your saved order is kept.");
     if (section == SGRNavbarSectionApart)
         return SGL(@"settings.tabbar.organize", @"Drag to move a tab. Tap its name to edit, or its check button to show or hide it.");
     return nil;
@@ -687,16 +664,6 @@ static BOOL tabSection(NSInteger section) {
             break;
         }
         case SGRNavbarSectionSymbols: {
-            if (path.row == 1) {
-                SGFillCell(cell, SGL(@"settings.tabbar.lens_accent.title", @"Tabs in the accent"),
-                           SGL(@"settings.tabbar.lens_accent.subtitle", @"Icons and names glow only inside the tab lens; white outside"), nil, nil);
-                UISwitch *toggle = [UISwitch new];
-                toggle.onTintColor = SGGreen();
-                toggle.on = SGHidden(SGRKeyNavbarLensAccent);
-                [toggle addTarget:self action:@selector(lensToggled:) forControlEvents:UIControlEventValueChanged];
-                cell.accessoryView = toggle;
-                break;
-            }
             SGFillCell(cell, SGL(@"settings.tabbar.symbols.title", @"Apple symbols"),
                        SGL(@"settings.tabbar.symbols.subtitle", @"Spotify's tabs drawn with SF Symbols; tabs you added keep their icons"), nil, nil);
             UISwitch *toggle = [UISwitch new];
@@ -900,12 +867,6 @@ static BOOL tabSection(NSInteger section) {
     [UIView performWithoutAnimation:^{
         [self.tableView reloadSections:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(SGRNavbarSectionTabs, 2)] withRowAnimation:UITableViewRowAnimationNone];
     }];
-}
-
-- (void)lensToggled:(UISwitch *)toggle {
-    SGSetEnabled(SGRKeyNavbarLensAccent, toggle.on);
-    SGRRefreshTabBar();
-    [self showChoices];
 }
 
 - (void)fadeToggled:(UISwitch *)toggle {

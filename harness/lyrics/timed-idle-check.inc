@@ -1,7 +1,5 @@
 // Drive the real display link, timer and renderer. Only Spotify's reports/position are scripted.
 #import "Shared/Player/SpeedPitch.h"
-#import "Redesigned/Lyrics/LyricsTools.h"
-#import "Settings/SGModPage.h"
 @interface SGRKaraokeView (TimedIdleCheck)
 - (void)tick;
 - (void)playerStateDidReport:(id)state;
@@ -93,64 +91,11 @@ static void timedIdleChecks(UIWindow *window) {
     ticks = view.ticks;
     check(extrasWait(^BOOL { return view.ticks >= ticks + 4; }) && !link.paused && link.preferredFrameRateRange.maximum == 120,
           @"word sweep receives successive frames at the full-rate preference");
-    BOOL keepAwake = SGRLyricsKeepAwakeOn();
-    SGModRow *awake = SGRLyricsKeepAwakeRow();
-    awake.changed(YES);
-    extern BOOL SGHarnessAwake;
-    check(SGHarnessAwake, @"timed sheet holds the screen before pause");
     SGHarnessPause(YES);
     check(extrasWait(^BOOL { return link.paused; }), @"stationary word sweep calms down on pause");
-    NSUInteger pausedTicks = view.ticks;
-    check(extrasWait(^BOOL { return !SGHarnessAwake; }) && pausedTicks == view.ticks,
-          @"paused timed sheet releases its screen hold without ticking");
-    SGKaraokeLine *lead = sungLine(0, @"lead");
-    lead.end = 1000;
-    lead.backing = sungLine(500, @"harmony");
-    lead.backing.end = 5000;
-    SGKaraokeLine *response = sungLine(2000, @"response");
-    response.end = 6000;
-    SGKaraokeKeepLines(SGHarnessPlayingTrack, @[lead, response]);
-    [NSNotificationCenter.defaultCenter postNotificationName:SGKaraokeLinesKeptNotification object:SGHarnessPlayingTrack];
-    for (NSNumber *position in @[@3000, @5500, @3000]) {
-        SGHarnessStartClock(position.doubleValue, 0, -1, 0);
-        [SGPlayerState() setValue:@(position.doubleValue / 1000) forKey:@"positionAsOfTimestamp"];
-        [view playerStateDidReport:SGPlayerState()];
-        BOOL overlap = position.integerValue == 3000;
-        check(extrasWait(^BOOL {
-            NSDictionary *shown = [view valueForKey:@"shown"];
-            return [view valueForKey:@"lines"] == SGKaraokeLinesForTrack(SGHarnessPlayingTrack) &&
-                (([shown[@0] accessibilityTraits] & UIAccessibilityTraitSelected) != 0) == overlap &&
-                ([shown[@1] accessibilityTraits] & UIAccessibilityTraitSelected) && link.paused;
-        }), @"paused seek preserves overlapping backing and lead selection on the replacement sheet");
-    }
     UIScrollView *scroll = [view valueForKey:@"scroll"];
     [scroll.delegate scrollViewWillBeginDragging:scroll];
     check(!link.paused, @"dragging wakes the lyrics link");
-    SGHarnessPause(NO);
-    [view tick];
-    SGHarnessPause(YES);
-    check(extrasWait(^BOOL { return link.paused && SGHarnessAwake && [[view valueForKey:@"plainRelease"] isValid]; }),
-          @"outgoing timed sheet is paused within its awake grace period");
-    NSDate *deadline = [[view valueForKey:@"plainRelease"] fireDate];
-    extern BOOL SGHarnessLoadFailed;
-    SGHarnessLoadFailed = YES;
-    SGHarnessPlayingTrack = @"failed-during-grace";
-    SGKaraokeKeepLines(SGHarnessPlayingTrack, nil);
-    SGHarnessPause(YES);
-    check(extrasWait(^BOOL { return ![[view valueForKey:@"loadFailure"] isHidden] && !SGHarnessAwake; }),
-          @"replacement track shows Retry without holding the screen");
-    if (deadline) {
-        __block BOOL elapsed = NO;
-        NSTimer *witness = [[NSTimer alloc] initWithFireDate:deadline interval:0 repeats:NO block:^(NSTimer *timer) {
-            extern void LyricsAfterDisplayFrames(dispatch_block_t);
-            LyricsAfterDisplayFrames(^{ elapsed = YES; });
-        }];
-        [NSRunLoop.mainRunLoop addTimer:witness forMode:NSRunLoopCommonModes];
-        check(extrasWait(^BOOL { return elapsed; }) && !SGHarnessAwake,
-              @"the outgoing timed pause deadline cannot reacquire the failed page's screen hold");
-    }
-    SGHarnessLoadFailed = NO;
     [view removeFromSuperview];
-    awake.changed(keepAwake);
     SGHarnessPause(NO);
 }

@@ -59,11 +59,10 @@ static NSString *sentTranslation, *sentLine;
 static NSArray *sentTitles, *upcoming;
 static NSInteger sentTab;
 static BOOL sentExplicitBadge;
-static NSUInteger probes;
 @interface SGLiveActivityBridge : NSObject
 @end
 @implementation SGLiveActivityBridge
-+ (BOOL)isShowing { probes++; return showing; }
++ (BOOL)isShowing { return showing; }
 + (NSDate *)startedAt { return started ?: NSDate.activityDate; }
 + (BOOL)canStart { return YES; }
 + (void)end { if (virtualClock) { ends++; showing = NO; } }
@@ -168,13 +167,6 @@ static void lyricDeadlines(void) {
     refresh();
     check([sentLine isEqual:@"First"] && harnessActivityDelay > NSEC_PER_SEC,
           @"an unchanged playing lyric card sleeps until a lyric deadline");
-    NSUInteger timingReads = harnessTimingReads;
-    for (NSInteger ms=1; ms<=10; ms++) {
-        harnessPosition(ms);
-        harnessReport(@"activity-deadlines", @"Deadline song");
-        drainMain();
-    }
-    check(timingReads == harnessTimingReads, @"advancing activity reports do not reread sheet timing");
     harnessPosition(9000);
     bridgeCost = .12;
     harnessLines(@[lineOf(@"Landing", 0, 9000), lineOf(@"Second", 10000, 19000)]);
@@ -272,13 +264,14 @@ static void cardDeadlines(void) {
     at = fires;
     advance(19);
     check(fires == at, @"paused panel waits for refresh");
+    // No card is left to feed. Only recheck at the background hold deadline.
     app.applicationState = UIApplicationStateBackground; showing = NO;
-    NSUInteger beforeProbe = probes;
     [center postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
-    check(probes == beforeProbe + 1, @"background entry probes once for a surviving card");
     at = fires; sent = sends;
-    advance(65);
-    check(fires == at && sends == sent && probes == beforeProbe + 1, @"confirmed-absent background card neither wakes nor probes");
+    advance(19);
+    check(fires == at && sends == sent, @"closed background card has no idle fires or sends");
+    advance(1);
+    check(fires == at + 1 && sends == sent, @"closed background card rechecks only at its hold deadline");
     app.applicationState = UIApplicationStateActive; allowStart = NO;
     [center postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
     sent = sends; allowStart = YES;

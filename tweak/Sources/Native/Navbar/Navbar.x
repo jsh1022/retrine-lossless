@@ -15,7 +15,6 @@
 //   at y 12.5 over an SPTEncoreLabel at y 35.
 #import "Core/SGCore.h"
 #import "Navbar.h"
-#import "Native/Appearance/NativePreferences.h"
 #import "Shared/Navigation/Links.h"
 #import "Shared/Navigation/TabIcons.h"
 #import "Shared/WireGuard/SGWGABI.h"
@@ -38,15 +37,9 @@ static __weak UIView *sg_navbarRoot;
 // The bar's row of items, given its frames by placeRow after each of its own passes.
 static __weak UIStackView *sg_row;
 static UIFont *sg_tabFont;
-@interface SGTabPass : NSObject
-@property (nonatomic, copy) NSArray *members, *labels;
-@property (nonatomic, copy) NSSet *hiddenItems;
-@property (nonatomic) CGRect barBounds;
-@end
-@implementation SGTabPass @end
-static char kPassKey;
-static BOOL sg_enabled;
-static NSArray *sg_layout, *sg_split;
+// Spotify's own tabs in Spotify's order, from the first layout pass of this launch, before
+// anything below has moved them.
+static NSMutableArray<NSString *> *sg_stockOrder;
 // How many tabs at the end of the row are split off from the rest, 0 for one group.
 static NSUInteger sg_apartCount;
 
@@ -131,71 +124,24 @@ static UIView *iconView(NSDictionary *entry) {
 
 // Spotify's items are told apart by the label under the icon: it survives the element views being
 // rebuilt, and it is the name the Navbar page lists them under.
-@interface SGTabParts : NSObject
-@property (nonatomic, weak) UIView *slot;
-@property (nonatomic, weak) UILabel *label;
-@property (nonatomic, weak) UIView *icon;
-@property (nonatomic, strong) NSHashTable<UIView *> *centered;
-@end
-@implementation SGTabParts @end
-
-static char kPartsKey;
-
-static void registerPart(UIView *view, SGTabParts *parts) {
-    if (objc_getAssociatedObject(view, &kPartsKey) == parts) return;
-    objc_setAssociatedObject(view, &kPartsKey, parts, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if ([view isKindOfClass:%c(SPTEncoreIconView)] || [view isKindOfClass:%c(SPTEncoreLabel)]) {
-        [parts.centered addObject:view];
-        view.center = view.center;
-    }
+static NSString *stockID(UIView *item) {
+    __block NSString *text = nil;
+    SGForEachView(item, ^(UIView *v) {
+        if (!text && [v isKindOfClass:UILabel.class] && ((UILabel *)v).text.length) text = ((UILabel *)v).text;
+    });
+    return text ?: NSStringFromClass(item.class);
 }
 
-// Tag the containers too: moving a wrapper transfers its whole subtree without a search in a frame setter.
-%hook UIView
-- (void)willRemoveSubview:(UIView *)child {
-    SGTabParts *parts = objc_getAssociatedObject(self, &kPartsKey);
-    if (parts && objc_getAssociatedObject(child, &kPartsKey) == parts) {
-        SGForEachView(child, ^(UIView *v) {
-            [parts.centered removeObject:v];
-            objc_setAssociatedObject(v, &kPartsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        });
-    }
-    %orig;
-}
-- (void)didAddSubview:(UIView *)child {
-    %orig;
-    SGTabParts *parts = objc_getAssociatedObject(self, &kPartsKey);
-    if (parts) SGForEachView(child, ^(UIView *v) { registerPart(v, parts); });
-}
-%end
-
-static NSString *measureItem(UIView *item) {
-    SGTabParts *parts = objc_getAssociatedObject(item, &kPartsKey);
-    if (parts.label.text.length && objc_getAssociatedObject(parts.label, &kPartsKey) == parts &&
-        parts.icon.bounds.size.width > 1 && objc_getAssociatedObject(parts.icon, &kPartsKey) == parts) {
-        sg_iconBox = SGFrameIn(parts.icon, item);
-        sg_labelBox = SGFrameIn(parts.label, item);
-        return parts.label.text;
-    }
-    if (!parts) {
-        parts = [SGTabParts new];
-        parts.slot = item;
-        parts.centered = [NSHashTable weakObjectsHashTable];
-        objc_setAssociatedObject(item, &kPartsKey, parts, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
+static void measureItem(UIView *item) {
     __block UIView *icon = nil, *label = nil;
     SGForEachView(item, ^(UIView *v) {
-        registerPart(v, parts);
         if (!icon && SGClassNamed(v.class, @"IconView") && v.bounds.size.width > 1) icon = v;
         if (!label && [v isKindOfClass:UILabel.class] && ((UILabel *)v).text.length) label = v;
     });
-    parts.icon = icon;
-    parts.label = (UILabel *)label;
     if (icon) sg_iconBox = SGFrameIn(icon, item);
-    if (!label) return @"";
+    if (!label) return;
     sg_labelBox = SGFrameIn(label, item);
     if (!sg_tabFont) sg_tabFont = ((UILabel *)label).font;
-    return ((UILabel *)label).text;
 }
 
 static NSMutableDictionary<NSString *, SGTabItemView *> *customItems(UIStackView *stack) {
@@ -210,43 +156,29 @@ static NSMutableDictionary<NSString *, SGTabItemView *> *customItems(UIStackView
 void SGComposeTabBar(UIView *tabBar) {
     UIStackView *stack = SGRowIn(tabBar);
     if (!stack) return;
-    SGTabPass *pass = objc_getAssociatedObject(stack, &kPassKey);
-    BOOL sameRow = tabBar == sg_navbarRoot && stack == sg_row;
     sg_navbarRoot = tabBar;
-    sg_row = stack;
-    NSArray *members = stack.arrangedSubviews;
-    NSMutableArray<NSString *> *labels = [NSMutableArray array];
-    BOOL sameVisibility = YES;
-    for (UIView *item in members) {
-        if (item.hidden != [pass.hiddenItems containsObject:item]) sameVisibility = NO;
-        if ([item isKindOfClass:SGTabItemView.class]) continue;
-        [labels addObject:measureItem(item)];
-    }
-    if (sameRow && sameVisibility && [members isEqual:pass.members] && [labels isEqual:pass.labels] &&
-        CGRectEqualToRect(pass.barBounds, tabBar.bounds)) return;
-    pass = [SGTabPass new];
-    objc_setAssociatedObject(stack, &kPassKey, pass, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    pass.barBounds = tabBar.bounds;
-    pass.labels = labels;
-    SGSetNavbarStock(labels);
-    NSCountedSet *counts = [[NSCountedSet alloc] initWithArray:labels];
+
     NSMutableDictionary<NSString *, UIView *> *stockViews = [NSMutableDictionary dictionary];
-    NSUInteger index = 0;
-    for (UIView *item in members) {
+    for (UIView *item in stack.arrangedSubviews) {
         if ([item isKindOfClass:SGTabItemView.class]) continue;
-        NSString *ident = labels[index++];
-        if (ident.length && [counts countForObject:ident] == 1) stockViews[ident] = item;
+        NSString *ident = stockID(item);
+        if (stockViews[ident]) continue;
+        stockViews[ident] = item;
+        measureItem(item);
+        if (!sg_stockOrder) sg_stockOrder = [NSMutableArray array];
+        if (![sg_stockOrder containsObject:ident]) [sg_stockOrder addObject:ident];
     }
+    if (sg_stockOrder && ![sg_stockOrder isEqualToArray:SGNavbarStock()]) SGSetNavbarStock(sg_stockOrder);
 
     NSMutableDictionary<NSString *, SGTabItemView *> *custom = customItems(stack);
     NSMutableArray<UIView *> *wanted = [NSMutableArray array];
     NSMutableSet<NSString *> *placed = [NSMutableSet set];
     NSMutableSet<NSString *> *keep = [NSMutableSet set];
-    NSSet<NSString *> *split = sg_enabled ? [NSSet setWithArray:sg_split] : nil;
+    NSSet<NSString *> *split = SGEnabled(SGKeyNavbar) ? [NSSet setWithArray:SGNavbarSplit()] : nil;
     NSMutableSet<UIView *> *apart = [NSMutableSet set];
 
-    if (sg_enabled) {
-        for (NSDictionary *entry in sg_layout) {
+    if (SGEnabled(SGKeyNavbar)) {
+        for (NSDictionary *entry in SGNavbarLayout()) {
             NSString *ident = entry[SGNavbarID];
             if (![ident isKindOfClass:NSString.class] || [placed containsObject:ident]) continue;
             [placed addObject:ident];
@@ -268,14 +200,12 @@ void SGComposeTabBar(UIView *tabBar) {
     }
     // Tabs of Spotify's the list does not name — or named before Spotify had built them — keep
     // Spotify's own place, at the end, shown.
-    index = 0;
-    for (UIView *item in members) {
-        if ([item isKindOfClass:SGTabItemView.class]) continue;
-        NSString *ident = labels[index++];
-        if ([wanted containsObject:item]) continue;
-        if (item.hidden) item.hidden = NO;
+    for (NSString *ident in sg_stockOrder) {
+        UIView *item = stockViews[ident];
+        if (!item || [wanted containsObject:item]) continue;
+        item.hidden = NO;
         [wanted addObject:item];
-        if (stockViews[ident] && [split containsObject:ident]) [apart addObject:item];
+        if ([split containsObject:ident]) [apart addObject:item];
     }
     for (NSString *ident in custom.allKeys) {
         if ([keep containsObject:ident]) continue;
@@ -302,10 +232,7 @@ void SGComposeTabBar(UIView *tabBar) {
     }
     NSUInteger apartCount = order.count ? trailing.count : 0;
     [order addObjectsFromArray:trailing];
-    pass.members = stack.arrangedSubviews;
-    NSMutableSet *hiddenItems = [NSMutableSet set];
-    for (UIView *item in pass.members) if (item.hidden) [hiddenItems addObject:item];
-    pass.hiddenItems = hiddenItems;
+    sg_row = stack;
     if (![order isEqualToArray:objc_getAssociatedObject(stack, &kOrderKey)] || apartCount != sg_apartCount) {
         sg_apartCount = apartCount;
         objc_setAssociatedObject(stack, &kOrderKey, order, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -317,11 +244,9 @@ void SGComposeTabBar(UIView *tabBar) {
 // 134pt slot, the center of the 80pt it had with five tabs) and lays the item out no further
 // once the slot changes. Assigning the centers back sends them through the hooks below.
 static void centreContents(UIView *item) {
-    SGTabParts *parts = objc_getAssociatedObject(item, &kPartsKey);
-    for (UIView *v in parts.centered) {
-        CGFloat x = [item convertPoint:CGPointMake(CGRectGetMidX(item.bounds), 0) toView:v.superview].x;
-        if (v.center.x != x) v.center = CGPointMake(x, v.center.y);
-    }
+    SGForEachView(item, ^(UIView *v) {
+        if ([v isKindOfClass:%c(SPTEncoreIconView)] || [v isKindOfClass:%c(SPTEncoreLabel)]) v.center = v.center;
+    });
 }
 
 // Equal slots across the bar, in the order composed above, the split tabs' after a gap. The frames go on
@@ -358,9 +283,9 @@ static void placeRow(UIStackView *stack) {
 static CGFloat slotCentreX(UIView *view) {
     UIStackView *row = sg_row;
     if (!row) return NAN;
-    SGTabParts *parts = objc_getAssociatedObject(view, &kPartsKey);
-    UIView *slot = parts.slot;
-    if (!slot || slot.superview != row) return NAN;
+    UIView *slot = nil;
+    for (UIView *v = view; v.superview; v = v.superview) if (v.superview == row) { slot = v; break; }
+    if (!slot) return NAN;
     return [slot convertPoint:CGPointMake(CGRectGetMidX(slot.bounds), 0) toView:view.superview].x;
 }
 
@@ -391,7 +316,6 @@ static CGFloat slotCentreX(UIView *view) {
 %end
 
 void SGRefreshTabBar(void) {
-    objc_setAssociatedObject(sg_row, &kPassKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [sg_navbarRoot setNeedsLayout];
 }
 
@@ -424,15 +348,6 @@ void SGRefreshTabBar(void) {
 
 %ctor {
     if (!SGNativeUI()) return;
-    SGObserveNativePreferences(^{
-        BOOL enabled = SGEnabled(SGKeyNavbar);
-        NSArray *layout = SGNavbarLayout(), *split = SGNavbarSplit();
-        if (enabled == sg_enabled && [layout isEqual:sg_layout] && [split isEqual:sg_split]) return;
-        sg_enabled = enabled;
-        sg_layout = layout;
-        sg_split = split;
-        SGRefreshTabBar();
-    });
     %init;
     Class list = NSClassFromString(@"_TtC28NavigationUI_TabBarItemsImpl29TabBarItemsNavigationListImpl");
     if (SGWGMethodMatches(class_getInstanceMethod(list, @selector(items)), "@", @[])) {

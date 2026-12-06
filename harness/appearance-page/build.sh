@@ -7,23 +7,16 @@ OUT=${OUT:-$(dirname "$0")/build}
 rm -rf "$OUT"; mkdir -p "$OUT/AppearancePageHarness.app"
 
 SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
-sh "$(dirname "$0")/../prefs/mode-source.sh" "$SRC" > "$OUT/SGUIMode.m"
-for source in Kit/SGRPlainBar Pages/ModPageBar Pages/PageAppearance Pages/BrowseViewport Pages/ChatComposerGlass Kit/SGRSheetPopups Profile/ProfilePlaylists Playlist/PlaylistAddSongs; do
-    "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/Redesigned/$source.x" > "$OUT/${source##*/}.m"
-done
 xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fobjc-arc -g -O0 \
-    -I"$SRC" -I"$SRC/Redesigned/Pages" -I"$SRC/Redesigned/Kit" -I"$OUT" -isysroot "$SDK" -Wall -Werror -Wno-deprecated-declarations \
-    "$OUT/SGRPlainBar.m" "$OUT/ModPageBar.m" "$OUT/PageAppearance.m" "$OUT/BrowseViewport.m" "$OUT/ChatComposerGlass.m" "$SRC/Redesigned/Pages/PageBar.m" "$SRC/Redesigned/Kit/SGRPass.m" "$SRC/Redesigned/Kit/SGRSurface.m" \
-    "$(dirname "$0")/main.m" "$(dirname "$0")/secondary.m" "$(dirname "$0")/../scene.m" "$(dirname "$0")/../fonts/import-io.m" "$(dirname "$0")/stubs.m" \
+    -I"$SRC" -isysroot "$SDK" -Wall -Werror -Wno-deprecated-declarations \
+    "$(dirname "$0")/main.m" "$(dirname "$0")/../scene.m" "$(dirname "$0")/../fonts/import-io.m" "$(dirname "$0")/stubs.m" \
     "$SRC"/Native/Appearance/AppearanceSettings.m "$SRC"/Redesigned/Kit/SGRAppearanceSettings.m "$SRC"/Shared/Fonts/FontImport.m \
     "$SRC"/Native/Appearance/AccentHistory.m "$SRC"/Native/Appearance/AccentSheet.m \
     "$SRC"/Redesigned/Kit/SGRAccentHistory.m "$SRC"/Redesigned/Kit/SGRAccentSheet.m \
-    "$SRC"/Redesigned/ContextMenu/MenuLayout.m "$SRC"/Redesigned/ContextMenu/PlayerMenuSettings.m \
-    "$SRC"/Redesigned/Kit/SGRGlass.m "$SRC"/Redesigned/Kit/SGRChips.m "$OUT/PlaylistAddSongs.m" "$SRC"/Redesigned/Kit/SGRRefinements.m \
+    "$SRC"/Redesigned/Kit/SGRGlass.m "$SRC"/Redesigned/Kit/SGRRefinements.m \
     "$SRC"/Shared/Fonts/FontLibrary.m "$SRC"/Shared/Fonts/FontLibraryPage.m "$SRC"/Shared/Fonts/FontSelection.m "$SRC"/Core/SGFileHash.m \
     "$SRC"/Settings/SGPage.m "$SRC"/Settings/SGPageStyle.m "$SRC"/Settings/SGModPage.m "$SRC"/Settings/SGSettingsSearch.m "$SRC"/Settings/SGSettingsIndex.m "$SRC"/Settings/SGGlowSwitch.m \
-    "$SRC"/Core/SGLog.m "$SRC"/Core/SGPrefs.m "$SRC"/Core/SGLocalize.m "$SRC"/Core/SGGlass.m "$SRC"/Core/SGViewTree.m "$SRC"/Core/SGFlagForce.m -iquote "$SRC/Core" "$OUT/SGUIMode.m" \
-    "$(dirname "$0")/../glass-choices/legacy-renderer.m" "$SRC/Core/SGGlassTouch.m" \
+    "$SRC"/Core/SGLog.m "$SRC"/Core/SGPrefs.m "$SRC"/Core/SGLocalize.m "$SRC"/Core/SGGlass.m "$SRC"/Core/SGViewTree.m "$SRC"/Core/SGFlagForce.m "$SRC"/Core/SGUIMode.m \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework Foundation -framework CoreText -framework UniformTypeIdentifiers \
     "$SRC/Core/SGDataRoot.m" -o "$OUT/AppearancePageHarness.app/AppearancePageHarness"
 

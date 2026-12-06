@@ -24,8 +24,8 @@
 // Posted on the main thread when a reading changed enough to matter.
 extern NSNotificationName const SGRBackdropInkDidChangeNotification;
 
-// A new source gets a reading; only moving displayed content needs periodic readings. Nil cancels both.
-void SGRBackdropInkSetSource(UIView *source, BOOL moving);
+// The view whose pixels are behind the player's text, nil when the player goes. Starts and stops the readings.
+void SGRBackdropInkSetSource(UIView *source);
 // 0 (black) to 1 (white), encoded luma of the backdrop behind `view`; -1 while there is no reading.
 CGFloat SGRBackdropLightnessBehind(UIView *view);
 // The backdrop's encoded sRGB behind `view` (each 0 to 1), read where SGRBackdropLightnessBehind reads; NO while there
@@ -53,7 +53,7 @@ CGFloat SGRInkPlainAlpha(UIView *view, CGFloat floorAlpha, CGFloat add);
 // not redraw an image at every reading): white of `floorAlpha` where there is no reading or under Increase Contrast.
 UIColor *SGRInkPlainColor(UIView *view, CGFloat floorAlpha, CGFloat add);
 // The backdrop starts a change of `duration` seconds (a new cover crossfading in): the readings follow it at the
-// faster transition cadence, including its end. Zero requests a single coalesced reading.
+// display's pace until it ends, rather than every quarter second.
 void SGRBackdropInkFollow(CFTimeInterval duration);
 // Calls `changed` after each change of reading for as long as `view` lives; a second call replaces the block.
 void SGRBackdropInkObserve(UIView *view, void (^changed)(void));

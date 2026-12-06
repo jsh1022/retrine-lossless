@@ -38,8 +38,11 @@
 // Threading: main thread only.
 #import <UIKit/UIKit.h>
 
-// Player items carry their stable layout IDs. An enabled Spotify Like or Hide row stands for the corresponding
-// lead item, at the lead item's configured position in any custom layout.
+// Items of the mod's own for the menu `button` opens, built afresh every time it opens. A lead item that does what
+// a row of Spotify's does has that row's identifier (its accessibility identifier, Spotify's item number) as its
+// UIAction identifier: the menu leaves it out while it shows that row enabled, the stored rows' until the live ones
+// are read, and puts it back if the live rows lack it, have it grayed out or do not come. A pick of the stored row
+// is that of any stored row: the live row of its title, or Spotify's sheet; never this item.
 typedef NSArray<UIMenuElement *> *(^SGRMenuItems)(UIButton *button);
 // What the sheet the ⋯ opens now is for ("track", "episode"...). The menu remembers which quick items the last
 // sheet of each kind had, so the quick row is right before this sheet has its rows.

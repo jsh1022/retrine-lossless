@@ -12,12 +12,6 @@ audio contract. Mock Core ML loads also check that a purge abandons prepare-ahea
 19 successful Neural Engine windows but is freed on the 20th, and a later failure leaves no separator
 until a new CPU copy is ready, even in background playback. `build/sing-thread commands` runs just the command cases.
 
-For the controller and worker power checks, build with `OUT=<absolute build directory> ./build-sim.sh battery`,
-install `SingHarness.app` on a booted iPhone simulator and launch `com.vojta.singharness` with `simctl launch
---console-pty`. This model-free run measures condition-wait returns during PCM stalls and actual 500 ms timer
-deliveries. It checks parking and re-arm, render-only recovery, audible handback, superseded seeks, and background
-CPU fallback both before and after the fast copy's probation.
-
 ## The separator and the engine on the Mac (`main.m`)
 
 Sing's loader, separator and engine (`tweak/Sources/Shared/Sing/SGSingLoader.m`, `SGSingSeparator.m`,

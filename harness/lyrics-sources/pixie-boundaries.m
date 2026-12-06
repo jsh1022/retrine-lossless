@@ -4,7 +4,6 @@
 #import "Core/SGOptionalWork.h"
 #import "Shared/LyricsSources/LyricsSources.h"
 #import <dlfcn.h>
-#import "../dispatch-clock.h"
 static NSURL *root;
 static BOOL installed;
 static NSUInteger metadataReads;
@@ -48,25 +47,6 @@ static void *lookup(void *handle,const char *name) {
 #define SGDataRoot(directory) root
 #define SGLyricsPinnedID pinned
 #define SGLyricsIsSpotifyTrackID validateTrack
-static BOOL policyBlocked;
-static NSUInteger blockedChecks;
-void fixtureBlockPolicy(void) { policyBlocked=YES; HarnessStartClock(); }
-NSUInteger fixtureAdvanceBlocked(void) {
-    HarnessAdvanceClock(15*NSEC_PER_SEC);
-    return blockedChecks;
-}
-void fixtureAllowPolicy(void) {
-    policyBlocked=NO;
-    HarnessStopClock();
-    [NSNotificationCenter.defaultCenter postNotificationName:SGOptionalWorkPathChanged object:nil];
-}
-static BOOL policy(void) { if (policyBlocked) blockedChecks++; return !policyBlocked; }
-static NSUInteger playbackChecks;
-NSUInteger fixturePlaybackChecks(void) { return playbackChecks; }
-static BOOL playbackActive(void) { playbackChecks++; return SGLyricsPlaybackRequestsActive(); }
-#define SGLyricsPlaybackRequestsActive playbackActive
-#define SGOptionalWorkMayRun(expensive) policy()
-#define dispatch_time HarnessTime
-#define dispatch_after HarnessAfter
+#define SGOptionalWorkMayRun(expensive) YES
 #define dlsym lookup
 #import "Shared/Lyrics/PixieLyricsQueue.m"

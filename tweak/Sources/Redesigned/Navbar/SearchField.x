@@ -106,10 +106,10 @@ static void styleSearchField(UIView *button) {
     button.layer.cornerRadius = size.height / 2;
     button.layer.cornerCurve = kCACornerCurveContinuous;
 
-    UIView *glass = SGGlassAt(button, 0);
+    UIVisualEffectView *glass = SGGlassAt(button, 0);
     // The listener's material, tint and touch response (Appearance), once per pane: a pass hands back the same one.
-    if ([glass isKindOfClass:UIVisualEffectView.class] && ((UIVisualEffectView *)glass).effect && !objc_getAssociatedObject(glass, &kListenerGlassKey) && !SGBelowiOS26()) {
-        ((UIVisualEffectView *)glass).effect = SGRGlassEffect();
+    if (glass.effect && !objc_getAssociatedObject(glass, &kListenerGlassKey)) {
+        glass.effect = SGRGlassEffect();
         objc_setAssociatedObject(glass, &kListenerGlassKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     // Dark like every glass of the redesign's, rather than by grace of the navigation stack Spotify hosts
@@ -117,7 +117,6 @@ static void styleSearchField(UIView *button) {
     if (glass.overrideUserInterfaceStyle != UIUserInterfaceStyleDark) glass.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     glass.frame = button.bounds;
     SGShapeGlass(glass, size.height / 2, YES);
-    SGGlassInteractive(button, glass);
 
     SGForEachView(button, ^(UIView *v) { whiten(v); });
     traceField(button, @"styled");

@@ -42,11 +42,16 @@ static BOOL headingLabels(UIView *shelf, UILabel **title, UILabel **over) {
     [shelf layoutIfNeeded];
     UIView *heading = SGRFindByIdentifier(shelf, @"Components.UI.SectionHeadingHome", &kHeadingKey);
     if (!heading) return NO;
-    __block UILabel *largest = nil, *small = nil;
+    __block UIView *button = nil;
     SGForEachView(heading, ^(UIView *v) {
+        if (!button && [NSStringFromClass(v.class) containsString:@"NoIntrinsicContentSizeButton"]) button = v;
+    });
+    if (!button) return NO;
+    __block UILabel *largest = nil, *small = nil;
+    SGForEachView(button, ^(UIView *v) {
         if (![v isKindOfClass:UILabel.class] || ![v.accessibilityIdentifier containsString:@"Encore.Label"]) return;
         UILabel *label = (UILabel *)v;
-        if (!label.text.length || !SGShownUnder(label, heading)) return;
+        if (!label.text.length || !SGShownUnder(label, button)) return;
         if (!largest || label.font.pointSize > largest.font.pointSize) {
             if (largest) small = largest;
             largest = label;

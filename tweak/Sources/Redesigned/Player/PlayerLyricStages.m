@@ -269,20 +269,19 @@ static NSString *trimmed(NSString *text) {
     [self layOutType];
 }
 
-- (BOOL)showLine:(NSInteger)index of:(NSArray<SGKaraokeLine *> *)lines at:(NSInteger)ms {
+- (void)showLine:(NSInteger)index of:(NSArray<SGKaraokeLine *> *)lines at:(NSInteger)ms {
     SGKaraokeLine *line = index >= 0 && index < (NSInteger)lines.count ? lines[(NSUInteger)index] : nil;
     NSInteger word = line ? startedWord(line, ms) : -1;
-    if (line == _line && word == _word) return NO;
+    if (line == _line && word == _word) return;
     BOOL newLine = line != _line;
     _line = line;
     _word = word;
     if (line && newLine) [self takeLine];
     else if (line) [self takeWord];
-    if (_showing == (line != nil)) return line != nil;
+    if (_showing == (line != nil)) return;
     _showing = line != nil;
     CGFloat alpha = _showing ? 1 : 0;
     SGRAnimate(SGRMotionFade, ^{ self.alpha = alpha; }, nil);
-    return YES;
 }
 
 // The style's own: the parameters read again, the cover, the colors, a new line (at its started word) and a new

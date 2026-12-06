@@ -1,22 +1,5 @@
 /* Retrine's Korean. Historical license and Pixie lookup keys remain stable. Follow existing terminology and tone. */
 
-"menu.default" = "기본값";
-"menu.dropdown.back" = "뒤로";
-"menu.dropdown.title" = "메뉴";
-"menu.edit_hint" = "항목을 탭하면 다른 메뉴로 옮길 수 있어요. 순서를 바꾸려면 손잡이를 드래그하세요.";
-"menu.hide" = "곡 숨기기";
-"menu.icons" = "메뉴 아이콘 표시";
-"menu.icons_hint" = "메뉴 항목 옆에 아이콘을 표시해요. 변경 사항은 바로 적용돼요.";
-"menu.keywords" = "순서 변경\n더 보기\nSpotify 옵션";
-"menu.lyrics_pip" = "가사 화면 속 화면";
-"menu.main" = "기본 메뉴";
-"menu.more" = "더 보기";
-"menu.more_count" = "더 보기에 %lu개";
-"menu.player" = "플레이어 메뉴";
-"menu.reset" = "기본값으로 재설정";
-"menu.section" = "메뉴";
-"menu.spotify" = "Spotify 옵션";
-
 "settings.lyrics.load_failed" = "가사를 불러오지 못했어요 · 다시 시도";
 "settings.lyrics.retry" = "다시 시도";
 "settings.lyrics.pip.open_retry" = "Spotify를 열어 다시 시도";
@@ -308,18 +291,19 @@
 "settings.album.notes.off" = "끔";
 "settings.album.notes.open" = "전체 앨범 소개 읽기";
 "settings.album.notes.title" = "앨범 소개";
+"settings.album.simplify_playlist_track_titles" = "플레이리스트 곡 제목 간단히";
 "settings.album.track_numbers" = "트랙 번호";
 "settings.album.notes.under_play" = "재생 버튼 아래";
 "settings.album.notes.under_tracks" = "트랙 아래";
 "settings.album.play_counts.choice.in_menu" = "메뉴에";
 "settings.album.play_counts.choice.in_row" = "목록에";
 "settings.album.play_counts.choice.off" = "끔";
+"settings.album.play_counts.playlist_source" = "플레이리스트 재생 횟수 출처";
+"settings.album.play_counts.playlist_title" = "플레이리스트 재생 횟수";
 "settings.album.play_counts.source" = "재생 횟수 출처";
 "settings.album.play_counts.sources_note" = "내 재생 횟수는 이 iPhone의 감상 통계에서 앨범 및 트랙 이름으로 찾아 표시합니다. Spotify 재생 횟수는 Spotify의 트랙 메타데이터를 사용하며 표시되지 않을 수 있습니다.";
-"settings.album.play_counts.spotify_count" = "Spotify 재생 횟수: %@";
 "settings.album.play_counts.spotify_plays" = "Spotify 재생 횟수";
 "settings.album.play_counts.title" = "재생 횟수";
-"settings.album.play_counts.your_count" = "내 재생 횟수: %@";
 "settings.album.play_counts.your_plays" = "내 재생 횟수";
 "settings.album.preview.a11y" = "앨범 미리보기";
 "settings.album.queue.add" = "대기열에 추가";
@@ -351,25 +335,19 @@
 "settings.appearance.hide_explicit.title" = "E 표시 숨기기";
 "settings.appearance.glass_material.clear" = "투명";
 "settings.appearance.glass_material.regular" = "기본";
-"settings.appearance.glass_material.subtitle" = "투명을 선택하면 버튼 뒤가 더 잘 보입니다. 시스템 및 레거시 Liquid Glass에 적용됩니다.";
-"settings.appearance.legacy_glass.title" = "레거시 Liquid Glass";
-"settings.appearance.legacy_glass.subtitle" = "이 iOS 버전에서 Liquid Glass와 비슷한 효과를 냅니다. 끄면 어두운 흐림 효과를 사용합니다.";
-"settings.appearance.legacy_glass.pending" = "기기 지원 여부를 확인하려면 재설계 UI로 재시작하세요.";
-"settings.appearance.legacy_glass.unavailable" = "이 기기에서는 사용할 수 없습니다. 버튼에 어두운 흐림 효과를 사용합니다.";
-"settings.appearance.legacy_glass.restart" = "유리 설정을 적용하려면 Spotify를 재시작하세요.";
+"settings.appearance.glass_material.subtitle" = "투명은 버튼 뒤가 더 많이 비쳐 보입니다. iOS 26에서 적용됩니다";
 "settings.appearance.glass_material.title" = "유리 재질";
 "settings.appearance.glass_tint.dark" = "어둡게";
 "settings.appearance.glass_tint.light" = "밝게";
 "settings.appearance.glass_tint.none" = "없음";
-"settings.appearance.glass_tint.subtitle" = "시스템 또는 레거시 Liquid Glass에 밝거나 어두운 색조를 더합니다.";
+"settings.appearance.glass_tint.subtitle" = "유리에 밝거나 어두운 색조를 더합니다. iOS 26에서 적용됩니다";
 "settings.appearance.glass_tint.title" = "유리 색조";
 "settings.appearance.glass_touch.subtitle" = "손가락이 닿으면 유리가 반응합니다. 버튼은 어느 쪽이든 그대로 작동합니다";
 "settings.appearance.glass_touch.title" = "유리 터치 반응";
 "settings.appearance.saved_mark.dot" = "점";
-"settings.appearance.saved_mark.heart" = "하트";
 "settings.appearance.saved_mark.plain_checkmark" = "단순 체크표시";
 "settings.appearance.saved_mark.spotify" = "Spotify 기본";
-"settings.appearance.saved_mark.subtitle" = "저장된 노래에 Spotify의 원 안 체크표시 또는 강조 색상의 체크표시, 점, 하트를 표시합니다";
+"settings.appearance.saved_mark.subtitle" = "저장된 노래의 표시: Spotify의 원 안 체크표시, 또는 강조 색상의 체크표시나 점";
 "settings.appearance.saved_mark.title" = "저장 표시";
 "settings.appearance.play_page_color.subtitle" = "재생 버튼의 기호와 글자가 페이지 색상을 따릅니다. 끄면 강조 색상을 따릅니다";
 "settings.appearance.play_page_color.title" = "페이지 색상의 재생 버튼";
@@ -1433,9 +1411,7 @@
 "settings.lockscreen.translations.subtitle" = "가사에 번역이 있거나 자동 번역이 만들면 줄 아래에 표시";
 "settings.lockscreen.translations.title" = "번역";
 
-"settings.lossless.files.subtitle" = "Spotify 스트림 대신 소장 중인 FLAC 재생";
 "settings.lossless.files.title" = "무손실 파일";
-"settings.lossless.footer" = "FLAC 또는 ALAC 파일을 파일 앱 › Spotify › Lossless에 넣으세요. 노래 제목과 길이가 일치하고 사운드가 Spotify에서 재생되는 내용과 일치하면 노래가 시작되거나 탐색한 지 약 4초 후부터 해당 파일이 재생됩니다. 다음 곡에 파일이 있는 동안에도 Spotify는 자체 음원을 최저 음질로 계속 스트리밍합니다. 노래방 및 1x 이외의 속도에서는 Spotify의 사운드가 유지됩니다. Spotify를 다시 시작한 후에 적용됩니다.";
 
 "settings.lyrics.ai.footer" = "가사 메뉴의 발음 쓰기와 맥락 설명은 본인의 키로 Gemini, Claude 또는 설정한 AI 서비스를 씁니다. 쓴 내용은 곡에 저장됩니다.";
 "settings.lyrics.all_tracks.subtitle" = "Spotify에서 제공하지 않는 트랙 포함";
@@ -1598,8 +1574,6 @@
 "settings.lyrics.prefer_words.subtitle" = "순서대로 모드에서도 줄 단위 싱크 가사를 지나 단어 단위 싱크를 계속 찾습니다";
 "settings.lyrics.prefer_words.title" = "단어 단위 싱크 끝까지 찾기";
 "settings.lyrics.pronunciation.alphabet" = "발음 표기 문자";
-"settings.lyrics.progressive_backing.subtitle" = "서브 가사를 부르는 시점에 맞춰 펼쳐 표시합니다";
-"settings.lyrics.progressive_backing.title" = "백킹 보컬 타이밍에 맞춰 표시";
 "settings.lyrics.pronunciation.alphabet.footer" = "한글은 오프라인에서 일본어와 중국어를 읽어 주며, 일본어 읽기 선택을 대체합니다. 다른 언어는 기존 발음 표기를 유지합니다. 즉시 적용됩니다.";
 "settings.lyrics.pronunciation.hangul" = "한글";
 "settings.lyrics.pronunciation.latin" = "로마자";
@@ -2692,12 +2666,6 @@
 "settings.pixie.downloads.keywords" = "다운로드 오프라인 파일 진단 로그 보내기";
 "settings.pixie.downloads.title" = "Pixie 다운로드";
 
-"settings.player.add_button.heart" = "하트";
-"settings.player.add_button.off" = "끔";
-"settings.player.add_button.spotify" = "Spotify 체크";
-"settings.player.add_button.star" = "별";
-"settings.player.add_button.subtitle" = "플레이어의 추가 버튼을 곡 제목 옆, ⋯ 앞에 별, Spotify 체크 표시 또는 하트로 표시합니다. ⋯ 메뉴에는 추가 항목이 나오지 않습니다. Spotify를 다시 시작하면 적용됩니다.";
-"settings.player.add_button.title" = "추가 버튼";
 "settings.player.artwork.header" = "아트워크";
 "settings.player.artwork_background.title" = "아트워크 배경";
 "settings.player.audio_quality.footer" = "바로 적용됩니다. 배지를 탭하면 샘플레이트와 곡을 어디서 가져왔는지 볼 수 있습니다. 무손실 파일이 켜져 있어도 내 파일이 아니라 Spotify가 스트리밍하는 음질을 표시합니다.";
@@ -2783,8 +2751,6 @@
 "settings.player.ipad.repeat.all" = "전체";
 "settings.player.ipad.repeat.one" = "한 곡";
 "settings.player.ipad.shuffle" = "셔플";
-"settings.player.keep_paused.subtitle" = "이 기기에서 다음 곡이나 이전 곡으로 넘겨도 일시정지를 유지합니다";
-"settings.player.keep_paused.title" = "넘겨도 일시정지 유지";
 "settings.player.landscape.subtitle" = "가사를 닫은 상태에서도 플레이어를 연 채 iPhone을 돌립니다.";
 "settings.player.landscape.title" = "가로 모드 플레이어";
 "settings.player.like_dislike.subtitle" = "'별로 전환'이 켜져 있으면 끔으로 고정되며 별이 이 자리를 대신합니다";
@@ -2861,6 +2827,8 @@
 "settings.player.sleep_fade.subtitle" = "실험실의 페이드 아웃을 강제로 켜 두면 Spotify 자체 타이머는 Spotify 방식으로 페이드됩니다.";
 "settings.player.song_card.menu" = "곡 카드 공유";
 "settings.player.sound_menu" = "속도, 음정 및 리버브";
+"settings.player.star_add.subtitle" = "플레이어의 추가 버튼을 곡 제목 옆, ⋯ 앞에 별 모양으로 표시합니다. 저장 전에는 윤곽선만, 저장되면 강조 색상으로 채워지며, ⋯ 메뉴에는 추가 항목이 나오지 않습니다.";
+"settings.player.star_add.title" = "별 모양 추가 버튼";
 "settings.player.title" = "플레이어";
 "settings.player.visualizer_heat.subtitle" = "iPhone이 뜨거울 때도 비주얼라이저를 계속 움직입니다. 배터리를 더 사용합니다.";
 "settings.player.visualizer_heat.title" = "열 경고 무시";
@@ -2977,7 +2945,7 @@
 "settings.redesign.restart_off.alert.message" = "Spotify를 다시 시작하면 기존 모양으로 돌아옵니다. 지금 Spotify를 닫습니다. 앱을 다시 여세요.";
 "settings.redesign.restart_on.alert.message" = "Spotify를 다시 시작하면 재설계가 적용됩니다. 지금 Spotify를 닫습니다. 적용된 모습을 보려면 앱을 다시 여세요.";
 "settings.redesign.title" = "재설계 UI";
-"settings.redesign.untested.alert.message" = "iOS %@에서 재설계 UI는 어두운 흐림 효과를 사용합니다. 지원되는 기기에서는 모양 설정에서 레거시 Liquid Glass를 사용해 볼 수 있습니다. 이 버전에서는 재설계 UI를 테스트하지 않아 화면 배치가 어긋나거나 시작할 때 Spotify가 멈출 수 있습니다. 시작하지 못하면 다음 실행 시 네이티브로 돌아갑니다.";
+"settings.redesign.untested.alert.message" = "재설계는 iOS 26의 Liquid Glass를 기반으로 제작되었습니다. iOS %@에서는 그 자리에 흐림 효과가 대신 표시되며, 해당 버전에서는 재설계가 테스트되지 않았습니다. 페이지 레이아웃이 잘못 배치될 수 있고 시작 시 Spotify가 멈출 수 있습니다. 재설계 상태에서 Spotify가 시작되지 않으면 다음 실행 시 네이티브로 돌아갑니다.";
 "settings.redesign.untested.subtitle" = "iOS %@에서 테스트되지 않음";
 
 "settings.report.action.ok" = "확인";
@@ -3315,11 +3283,6 @@
 "settings.tabbar.status.stock_tab" = "Spotify 기본 탭";
 "settings.tabbar.symbols.subtitle" = "Spotify 탭을 SF Symbols로 표시하며, 직접 추가한 탭은 지정한 아이콘을 유지합니다";
 "settings.tabbar.symbols.title" = "Apple 기호 아이콘";
-"settings.tabbar.lens_accent.title" = "탭에 강조색 사용";
-"settings.tabbar.lens_accent.subtitle" = "아이콘과 이름은 탭 렌즈 안에서만 강조색으로 빛나고 밖에서는 흰색으로 표시됩니다";
-"settings.tabbar.legacy.apart" = "표시되는 마지막 탭만 따로 배치됩니다. 나머지 탭은 기본 막대에 표시되며 저장한 순서는 유지됩니다.";
-"settings.nowplayingbar.expand.title" = "위로 스크롤하면 펼치기";
-"settings.nowplayingbar.expand.subtitle" = "끄면 페이지 맨 위에 도달하거나 탭을 누를 때만 펼쳐집니다";
 "settings.tabbar.tab.albums" = "앨범";
 "settings.tabbar.tab.artists" = "아티스트";
 "settings.tabbar.tab.audiobooks" = "오디오북";
@@ -3772,3 +3735,82 @@
 "settings.dj.keywords" = "AI DJ 인공지능 선곡 대기열 순서 변경 삭제 다음 곡";
 "settings.dj.section" = "DJ";
 "settings.dj.footer" = "Spotify의 DJ 대기열에서 곡 순서를 바꾸거나 곡을 삭제할 수 있습니다. DJ 대기열 설정은 앱을 다시 시작하면 적용됩니다. 버튼 표시와 동작은 즉시 바뀝니다.";
+"player.audio_sources.client_pcm.title" = "클라이언트 PCM";
+"player.audio_sources.spotify_quality.title" = "Spotify 코덱 / 비트레이트";
+"player.audio_sources.spotify_quality.unavailable" = "검증된 플레이어 API에서 제공하지 않음";
+"player.audio_sources.spotify_uri.title" = "Spotify URI";
+"settings.audio_sources.add_source.message" = "사용 권한이 있는 HTTPS 루트 URL 또는 manifest 링크를 입력하세요. 최대 8개까지 저장할 수 있습니다.";
+"settings.audio_sources.add_source.title" = "음원 서비스 연결";
+"settings.audio_sources.addon_connection.footer" = "iOS 17 이상이 필요합니다. 앱 전체 프록시를 켜면 애드온도 프록시를 사용합니다.";
+"settings.audio_sources.addon_connection.title" = "애드온 연결";
+"settings.audio_sources.addon_priority.footer" = "전환 전에 Spotify 오디오와 음원을 비교해 재생 위치를 맞춥니다.";
+"settings.audio_sources.addon_priority.title" = "애드온 우선 재생";
+"settings.audio_sources.addon_wireguard.subtitle" = "애드온 조회와 다운로드에만 적용";
+"settings.audio_sources.addon_wireguard.title" = "애드온용 WireGuard";
+"settings.audio_sources.auth.connecting" = "인증 서버에 연결 중입니다. 인증 정보는 이 기기의 Keychain에 저장됩니다.";
+"settings.audio_sources.auth.wireguard_unavailable" = "웹 인증 화면은 앱 내부 WireGuard를 지원하지 않습니다. 인증하려면 WireGuard를 끄고 이 페이지를 다시 여세요. 음원 요청은 현재 네트워크 정책을 따릅니다.";
+"settings.audio_sources.continuous.footer" = "Wi-Fi에서는 다음 곡 전체와 그다음 두 곡의 앞부분을 최대 2 MiB씩 준비합니다. 자동 전환을 꺼도 사전 준비는 계속됩니다.";
+"settings.audio_sources.continuous.title" = "연속 재생";
+"settings.audio_sources.credentials_backup.footer" = "음원 URL과 WireGuard 키는 설정 백업에서 제외됩니다.";
+"settings.audio_sources.current_output.title" = "현재 출력";
+"settings.audio_sources.downloads.title" = "다운로드 및 데이터";
+"settings.audio_sources.local_files.footer" = "로컬 파일: 파일 앱 › Spotify › Lossless. 음원 준비에 실패하면 Spotify로 계속 재생합니다.";
+"settings.audio_sources.lossless.subtitle" = "FLAC·ALAC 파일 및 애드온 음원 사용";
+"settings.audio_sources.lossless.title" = "무손실 재생";
+"settings.audio_sources.mobile_data.footer" = "끄면 비과금 연결에서만 다운로드합니다. 음원 파일은 최대 128 MiB입니다.";
+"settings.audio_sources.mobile_data.title" = "모바일 데이터";
+"settings.audio_sources.network.title" = "네트워크 및 프록시";
+"settings.audio_sources.now_playing.title" = "현재 재생";
+"settings.audio_sources.output_connection.title" = "출력 및 연결";
+"settings.audio_sources.output_mode.title" = "출력 방식";
+"settings.audio_sources.playback.title" = "재생";
+"settings.audio_sources.playback_downloads.title" = "재생 및 다운로드";
+"settings.audio_sources.prefetch.footer" = "모바일 데이터 사용도 켜야 적용됩니다. 끄면 앞부분만 준비합니다. Wi-Fi에서는 다음 곡 전체를 준비합니다.";
+"settings.audio_sources.prefetch.title" = "사전 준비";
+"settings.audio_sources.preparation.title" = "전환 및 사전 준비";
+"settings.audio_sources.profile_proxy.title" = "프로필 및 앱 프록시";
+"settings.audio_sources.restart_footer" = "변경 후 Spotify를 재시작하세요.";
+"settings.audio_sources.source_url.placeholder" = "HTTPS 음원 링크";
+"settings.audio_sources.sources.title" = "음원 소스";
+"settings.audio_sources.title" = "음원 소스";
+"settings.audio_sources.wait.subtitle" = "대기 시간이 지나면 Spotify로 재생합니다";
+"settings.audio_sources.wait.title" = "애드온 대기 시간";
+"settings.audio_sources.wired_output.footer" = "실험 기능입니다. 전환 중 잠시 끊기거나 음량이 커질 수 있으며 bit-perfect 출력은 보장하지 않습니다.";
+"settings.audio_sources.wired_output.title" = "유선 출력";
+"settings.audio_sources.wireguard_proxy.title" = "WireGuard 프록시";
+"settings.audio_sources.lossless.enabled_message" = "무손실 재생이 켜졌습니다. 재생 훅을 설치하려면 Spotify를 완전히 종료한 뒤 다시 여세요.";
+"settings.audio_sources.restart.title" = "Spotify 재시작";
+"settings.audio_sources.wireguard.unavailable" = "이 빌드에는 WireGuard가 포함되어 있지 않습니다.";
+"settings.main.title" = "Retrine Lossless";
+"settings.player.fill_artwork.subtitle" = "움직이는 아트워크를 컨트롤 뒤까지 채웁니다.";
+"settings.player.fill_artwork.title" = "하단까지 아트워크 채우기";
+"settings.player.static_cover.subtitle" = "움직이는 아트워크가 없으면 앨범 커버를 전체 화면으로 표시합니다.";
+"settings.player.static_cover.title" = "정지 커버 대체";
+
+"player.audio_quality.preparation" = "음원 상세 정보 보기";
+"player.audio_quality.no_current_track" = "현재 곡 없음";
+"player.audio_quality.no_preparation" = "준비 대기 중";
+"player.audio_quality.current_preparation" = "현재 곡";
+
+"player.audio_quality.no_sources" = "등록된 애드온 없음";
+"player.audio_quality.source_status.waiting" = "대기 중";
+"player.audio_quality.source_status.timeout" = "시간 초과";
+"player.audio_quality.source_status.rate_limited" = "요청 제한";
+"player.audio_quality.source_status.auth" = "접근 거부";
+"player.audio_quality.source_status.cancelled" = "취소됨";
+"player.audio_quality.source_status.no_match" = "일치하는 음원 없음";
+"player.audio_quality.source_status.failed" = "사용 불가";
+"player.audio_quality.source_status.aligned" = "정렬됨";
+"player.audio_quality.source_status.aligning" = "정렬 중";
+"player.audio_quality.source_status.ready" = "준비 완료";
+"player.audio_quality.source_status.verifying" = "검증 중";
+"player.audio_quality.source_status.downloading" = "다운로드 중";
+"player.audio_quality.source_status.searching" = "조회 중";
+"player.audio_quality.source_status.playing" = "재생 중";
+
+"player.audio_quality.source_status.not_selected" = "선택 안 됨";
+
+"settings.player.spotify_title_font.title" = "Spotify 기본 글자 스타일";
+"settings.player.spotify_title_font.subtitle" = "곡 제목과 아티스트 이름에 Spotify의 글꼴, 크기, 굵기를 사용합니다.";
+
+"player.audio_quality.retry_current" = "현재 곡 다시 시도";

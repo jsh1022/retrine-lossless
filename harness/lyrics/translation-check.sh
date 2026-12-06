@@ -20,7 +20,7 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -g -O0 -isysroot
     "$SRC"/Shared/Lyrics/KaraokeTiming.m "$SRC"/Shared/Lyrics/Romanise.m "$SRC"/Shared/Lyrics/LyricsLanguage.m \
     "$SRC"/Shared/LyricsMeanings/Meanings.m "$SRC"/Shared/LyricsSources/SongMatch.m "$SRC"/Shared/AdBlock/Protobuf.m "$SRC"/Shared/LyricsSources/SGTTML.m \
     "$SRC"/Redesigned/Kit/SGRTokens.m "$SRC"/Redesigned/Kit/SGRGlass.m "$HERE"/download-source.m "$SRC"/Redesigned/Kit/SGRRestyle.m "$SRC"/Redesigned/Kit/SGRRollingDigits.m "$SRC"/Redesigned/Kit/SGRRefinements.m "$HERE/../page-style-with-presenter-stubs.m" "$SRC"/Core/SGViewTree.m \
-    "$SRC"/Core/SGLog.m "$SRC"/Core/SGPrefs.m "$SRC"/Core/SGLocalize.m "$SRC"/Core/SG*Glass*.m \
+    "$SRC"/Core/SGLog.m "$SRC"/Core/SGPrefs.m "$SRC"/Core/SGLocalize.m "$SRC"/Core/SGGlass.m \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework CoreText -framework Foundation \
     -framework Symbols -framework NaturalLanguage -o "$APP/Contents/MacOS/Check"
 cat > "$APP/Contents/Info.plist" <<PLIST
@@ -49,8 +49,6 @@ codesign -f -s - "$APP" >/dev/null 2>&1
 if [ "${SG_LYRICS_CLOCK_ONLY:-0}" = 1 ]; then
     "$APP/Contents/MacOS/Check" -song plain -frameRateCheck 1
     "$APP/Contents/MacOS/Check" -song static -plainIdle 1
-elif [ "${SG_LYRICS_PROGRESSIVE_BACKING_ONLY:-0}" = 1 ]; then
-    "$APP/Contents/MacOS/Check" -translationCheck 1 -progressiveBackingOnly 1
 else
     "$APP/Contents/MacOS/Check" -translationCheck 1
 fi

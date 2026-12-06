@@ -48,7 +48,6 @@ static SGLyricsRequestContext *request;
 static dispatch_block_t cancelMetadata, cancelScan, wake;
 static NSUInteger scanEpoch, jobEpoch;
 static NSTimeInterval wakeAt;
-static BOOL waitingForPlayback;
 static unsigned long long writableBytes = ULLONG_MAX;
 static NSMutableArray<dispatch_block_t> *afterLoad;
 
@@ -188,26 +187,25 @@ static void budget(unsigned long long room) {
     }
     writableBytes = room;
 }
-static void refreshStore(NSString *track) {
+static void refreshStore(void) {
     if (!active) return;
     static BOOL reading, again;
     if (reading) { again = YES; return; }
     reading = YES;
-    NSSet *checked = track ? ([verified containsObject:track] ? [NSSet setWithObject:track] : NSSet.set) : verified.copy;
+    NSSet *checked = verified.copy;
     NSUInteger epoch = scanEpoch;
     SGLyricsStoreInventory(checked.allObjects, ^(NSSet *files,unsigned long long room) {
         reading = NO;
         if (files && active && scanEpoch == epoch) {
             budget(room);
-            NSMutableSet *lost = checked.mutableCopy;
-            [lost intersectSet:present]; [lost minusSet:files];
+            NSMutableSet *lost = present.mutableCopy;
+            [lost intersectSet:checked]; [lost minusSet:files];
             [pending addObjectsFromArray:lost.allObjects];
-            [present minusSet:checked];
-            for (NSString *found in files) if ([verified containsObject:found]) [present addObject:found];
+            [present minusSet:checked]; [present unionSet:files]; [present intersectSet:verified];
             if (!room && working) retireJob();
             persist(); schedule(0);
         }
-        if (again) { again = NO; refreshStore(nil); }
+        if (again) { again = NO; refreshStore(); }
     });
 }
 static void reconcile(BOOL deletionSnapshot) {
@@ -259,20 +257,13 @@ static void finishJob(void) {
     if (working) [pending addObject:working];
     working = nil; request = nil; cancelMetadata = nil; lease = nil; persist(); schedule(0.25);
 }
-static BOOL canWork(void) {
-    if (!enabled() || SGFlag(SGKeyPixieLyricsPaused,NO) ||
-        UIApplication.sharedApplication.applicationState != UIApplicationStateActive || !SGOptionalWorkMayRun(NO)) {
-        waitingForPlayback = NO;
-        return NO;
-    }
-    waitingForPlayback = SGLyricsPlaybackRequestsActive();
-    return !waitingForPlayback;
-}
+static BOOL canWork(void) { return enabled() && !SGFlag(SGKeyPixieLyricsPaused,NO) && SGOptionalWorkMayRun(NO)
+    && UIApplication.sharedApplication.applicationState == UIApplicationStateActive && !SGLyricsPlaybackRequestsActive(); }
 
 static void askNext(NSString *t, NSUInteger epoch, SGLyricsQuery *query, BOOL namedResponse, NSArray *order,
                     NSUInteger index, SGLyricsResult *best) {
     if (epoch != jobEpoch) return;
-    if (!canWork()) { retireJob(); return; }
+    if (!canWork()) { retireJob(); schedule(3); return; }
     NSTimeInterval now = NSDate.date.timeIntervalSince1970;
     for (; index < order.count; index++) {
         NSString *key = order[index];
@@ -334,7 +325,7 @@ static NSTimeInterval dueFor(NSString *t, NSArray *order) {
 }
 static void pump(void) {
     if (!active || takingDeletionSnapshot || working || storageFailed || !enabled()) return;
-    if ((!pending.count && !sleeping.count) || !canWork()) return;
+    if (!canWork()) { if (!SGFlag(SGKeyPixieLyricsPaused,NO) && verified.count > present.count) schedule(5); return; }
     NSTimeInterval now = NSDate.date.timeIntervalSince1970;
     NSArray *keys = SGLyricsOrder();
     // Restore deferred jobs when their persisted deadlines expire, without a per-track timer.
@@ -385,7 +376,6 @@ static void update(void) {
         options = selected; persist();
     }
     BOOL want = enabled() && !storageFailed;
-    if (!want || SGFlag(SGKeyPixieLyricsPaused,NO)) waitingForPlayback = NO;
     if (active != want) {
         active = want; observe(active); retireJob(); [verified removeAllObjects]; [pending removeAllObjects]; [present removeAllObjects];
         if (active) reconcile(NO); else if (!takingDeletionSnapshot) stopScan();
@@ -429,20 +419,7 @@ static void downloaded(NSString *uri) {
 __attribute__((constructor)) static void install(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
         NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
-        [nc addObserverForName:SGLyricsPlaybackRequestsDidIdleNotification object:nil queue:nil usingBlock:^(NSNotification *n) {
-            if (waitingForPlayback) { waitingForPlayback = NO; schedule(0); }
-        }];
-        [nc addObserverForName:SGLyricsStoreChanged object:nil queue:nil usingBlock:^(NSNotification *n) { refreshStore(n.object); }];
-        for (NSString *name in @[SGOptionalWorkPathChanged, NSProcessInfoPowerStateDidChangeNotification,
-            NSProcessInfoThermalStateDidChangeNotification, UIApplicationDidBecomeActiveNotification, UIApplicationDidEnterBackgroundNotification]) {
-            [nc addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *n) {
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    if (!active) return;
-                    if (working && !canWork()) retireJob();
-                    schedule(0);
-                });
-            }];
-        }
+        [nc addObserverForName:SGLyricsStoreChanged object:nil queue:nil usingBlock:^(NSNotification *n) { refreshStore(); }];
         [nc addObserverForName:@"SAPOfflineTrackDownloaded" object:nil queue:nil usingBlock:^(NSNotification *n) {
             dispatch_async(dispatch_get_main_queue(),^{ downloaded(n.object); });
         }];

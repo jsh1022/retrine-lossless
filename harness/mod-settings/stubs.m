@@ -25,7 +25,6 @@ SPTPlayerState *SGPlayerState(void) { return nil; }
 NSString *SGURIString(id uri) { return nil; }
 UIImage *SGPlaceholderArtwork(UIColor *tint) { return nil; }
 NSNotificationName const SGRFieldColorDidChangeNotification = @"harness.sgr.fieldcolor";
-NSNotificationName const SGRLyricsTextDidChangeNotification = @"harness.sgr.lyricsText";
 NSNotificationName const SGRNowPlayingArtworkDidChangeNotification = @"harness.sgr.artwork";
 UIImage *SGRNowPlayingArtwork(NSString **trackURI, NSString **identity) { return nil; }
 BOOL SGRPageFullCover(NSString *key) { return NO; }

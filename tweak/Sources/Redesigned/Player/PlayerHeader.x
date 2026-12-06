@@ -100,7 +100,6 @@ static UIView *buttonIn(UIView *host, NSArray<NSString *> *identifiers, const vo
 @implementation SGRHeaderPress
 - (void)down:(UIControl *)control {
     UIView *circle = objc_getAssociatedObject(control, &kGlassKey);
-    if ([circle isKindOfClass:SGLegacyGlassView.class]) return;
     SGRAnimate(SGRMotionPress, ^{ circle.transform = CGAffineTransformMakeScale(kPressScale, kPressScale); }, nil);
 }
 - (void)up:(UIControl *)control {

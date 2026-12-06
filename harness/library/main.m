@@ -21,7 +21,6 @@
 #import "../harness-fail.h"
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRGlass.h"
-#import "Redesigned/Kit/SGRRestyle.h"
 #import "Library.h"
 
 void SGRRunKitChecks(void);
@@ -199,10 +198,6 @@ static CGFloat spotifyHeaderHeight(UIView *view) {
 - (void)layoutSubviews {
     [super layoutSubviews];
     self.content.frame = self.bounds;
-    if ([NSUserDefaults.standardUserDefaults boolForKey:@"harness.below26"]) {
-        CGFloat header = spotifyHeaderHeight(self);
-        self.content.frame = CGRectMake(0, header, self.bounds.size.width, self.bounds.size.height - header - 52);
-    }
     self.list.frame = self.content.bounds;
     if (!self.wrapper) self.header.frame = CGRectMake(0, 0, self.bounds.size.width, spotifyHeaderHeight(self));
     if (self.bottomFirst) {
@@ -972,25 +967,6 @@ void SGRRunSettingsChecks(UIWindow *window);
     NSArray<NSString *> *args = NSProcessInfo.processInfo.arguments;
     spin(0.3);
     _TtC28YourLibrary_YourLibraryXImpl15YourLibraryView *page = self.page;
-    if ([NSUserDefaults.standardUserDefaults boolForKey:@"harness.below26"]) {
-        [self pass];
-        HARNESS_CHECK(CGRectEqualToRect(page.content.frame, page.bounds) && CGRectEqualToRect(page.list.frame, page.content.bounds));
-        HARNESS_CHECK(near(page.list.adjustedContentInset.top, CGRectGetMaxY(page.header.frame)));
-        page.list.contentOffset = CGPointMake(0, 80);
-        [self pass];
-        HARNESS_CHECK(near(page.list.contentOffset.y, 80) && near(page.list.contentInset.top, CGRectGetMaxY(page.header.frame)));
-        UIView *plus = self.controls[@"plus"], *search = self.controls[@"search"];
-        CGRect plusSlot = SGFrameIn(plus, page.header), searchSlot = SGFrameIn(search, page.header);
-        SGRGlassGroupDropdownOpened(plus, SGRHideDropdownPeer);
-        [self pass];
-        HARNESS_CHECK(search.alpha == 0 && CGRectEqualToRect(searchSlot, SGFrameIn(search, page.header)) &&
-                      CGRectEqualToRect(plusSlot, SGFrameIn(plus, page.header)));
-        SGRGlassGroupMenuClosed(plus);
-        HARNESS_CHECK(search.alpha == 1);
-        [self expectRedesignedHeader:@"legacy"];
-        printf("PASS floating library\n");
-        exit(0);
-    }
     if (![args containsObject:@"compact"]) {
         if (menuButtonIn(page.header)) HARNESS_FAIL(@"Compact library off, the header has a menu button");
         [self expectRedesignedHeader:page.wrapper ? @"off, the header in 9.2.0's stack" : @"off"];

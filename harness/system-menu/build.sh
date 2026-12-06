@@ -7,19 +7,12 @@ OUT=${HARNESS_BUILD_DIR:-$(dirname "$0")/build}
 rm -rf "$OUT"; mkdir -p "$OUT/gen" "$OUT/SystemMenuHarness.app"
 # A source copy can mutate request ownership or sheet recognition for delayed-presentation checks.
 "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "${CONTEXT_MENU_SOURCE:-$SRC/Redesigned/ContextMenu/ContextMenu.x}" > "$OUT/gen/ContextMenu.m"
-"${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/Redesigned/ContextMenu/SGRDropdownButtons.x" > "$OUT/gen/DropdownButtons.m"
-sh "$(dirname "$0")/../prefs/mode-source.sh" "$SRC" > "$OUT/gen/SGUIMode.m"
 
 SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
 xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.4-simulator -fobjc-arc -g -O0 \
     -I"$SRC" -I"$SRC/Redesigned/ContextMenu" -isysroot "$SDK" -Wno-deprecated-declarations \
     "$(dirname "$0")/main.m" "$(dirname "$0")/../scene.m" "$(dirname "$0")/../tabbar/touch.m" "$OUT"/gen/*.m "$SRC"/Redesigned/Player/PlayerMenu.m "$SRC"/Redesigned/ContextMenu/FireControl.m "$SRC"/Redesigned/ContextMenu/SGRContextMenuRows.m \
-    -iquote "$SRC/Core" "$SRC"/Core/SGLog.m "$SRC"/Core/SGPrefs.m "$SRC"/Core/SGViewTree.m "$SRC"/Core/SGLocalize.m \
-    -include "$(dirname "$0")/focus.h" "$(dirname "$0")/focus.m" \
-    "$SRC"/Redesigned/Album/AlbumCoverMenu.m "$(dirname "$0")/cover-fixture.m" -framework PhotosUI -framework UniformTypeIdentifiers \
-    "$SRC"/Redesigned/ContextMenu/MenuLayout.m \
-    "$SRC"/Redesigned/ContextMenu/SGRDropdownController.m "$SRC"/Redesigned/Kit/SGRSurface.m \
-    "$SRC"/Core/SGGlass.m "$SRC"/Core/SGLegacyGlass.m "$SRC"/Core/SGGlassTouch.m \
+    "$SRC"/Core/SGLog.m "$SRC"/Core/SGPrefs.m "$SRC"/Core/SGViewTree.m "$SRC"/Core/SGUIMode.m "$SRC"/Core/SGLocalize.m \
     -framework UIKit -framework IOKit -framework QuartzCore -framework CoreGraphics -framework Foundation \
     -o "$OUT/SystemMenuHarness.app/SystemMenuHarness"
 

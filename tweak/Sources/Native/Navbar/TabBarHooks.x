@@ -5,7 +5,6 @@
 //   ElementContentView<TabBarItemElement>, each with an SPTEncoreIconView and an SPTEncoreLabel.
 #import "Core/SGCore.h"
 #import "Navbar.h"
-#import "Shared/Navigation/TabItems.h"
 #import "Settings/SGPage.h"
 
 @interface SGHomeHold : UILongPressGestureRecognizer
@@ -19,7 +18,7 @@
 
 // On Spotify's own bar a hold that begins fails the item's tap recognizer, so Home is not tapped too.
 static void holdHome(UIView *stockBar) {
-    UIView *home = SGStockHomeTab(stockBar);
+    UIView *home = SGRowIn(stockBar).arrangedSubviews.firstObject;
     if (!home) return;
     for (UIGestureRecognizer *recognizer in home.gestureRecognizers) {
         if ([recognizer isKindOfClass:SGHomeHold.class]) return;
@@ -27,29 +26,26 @@ static void holdHome(UIView *stockBar) {
     [home addGestureRecognizer:[[SGHomeHold alloc] initWithTarget:SGHomeHold.class action:@selector(held:)]];
 }
 
-static void SGRequestTabBarLayout(UIView *bar) {
-    static char pendingKey;
-    if (objc_getAssociatedObject(bar, &pendingKey)) return;
-    objc_setAssociatedObject(bar, &pendingKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    dispatch_async(dispatch_get_main_queue(), ^{
-        objc_setAssociatedObject(bar, &pendingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        SGComposeTabBar(bar);
-        holdHome(bar);
-    });
+static UIView *tabBarOf(UIView *item) {
+    Class barClass = NSClassFromString(@"_TtC23NavigationUI_TabBarImpl10TabBarView");
+    for (UIView *v = item.superview; v; v = v.superview) if ([v isKindOfClass:barClass]) return v;
+    return nil;
 }
 
 %hook _TtC23NavigationUI_TabBarImpl10TabBarView
 - (void)layoutSubviews {
     %orig;
-    SGRequestTabBarLayout((UIView *)self);
+    SGComposeTabBar((UIView *)self);
+    holdHome((UIView *)self);
 }
 %end
 
 // The bar's own pass runs before Spotify has filled the row; the items lay out as they arrive.
 static void itemDidLayOut(UIView *item) {
-    UIView *bar = SGStockBarOfTab(item);
+    UIView *bar = tabBarOf(item);
     if (!bar) return;
-    SGRequestTabBarLayout(bar);
+    SGComposeTabBar(bar);
+    holdHome(bar);
 }
 
 %hook _TtC23NavigationUI_TabBarImpl21TabBarItemElementView

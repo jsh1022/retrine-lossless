@@ -30,6 +30,7 @@
 
 static const NSUInteger kMaxRows = 50;
 static const NSUInteger kHistoryRows = 10;
+static const NSUInteger kSpotifyHistoryRows = 25;
 @interface SGRQueueArtwork : NSObject
 @property(nonatomic, strong) SPTPlayerTrack *occurrence;
 @property(nonatomic, copy) NSIndexPath *path;
@@ -1242,7 +1243,9 @@ static NSUInteger lastIndexOf(NSArray<SPTPlayerTrack *> *tracks, SPTPlayerTrack 
     // played (nothing before), each song once, at its latest place, never the song playing.
     BOOL carried = _musicStyle && _carry;
     if (carried) history = _carryPhase < 2 ? @[] : [self carriedOn:history];
-    _history = history.count > kHistoryRows ? [history subarrayWithRange:NSMakeRange(history.count - kHistoryRows, kHistoryRows)] : history;
+    NSUInteger historyLimit = !_musicStyle && SGRPlayerQueueStyle() == SGRPlayerQueueStyleSpotify
+        ? kSpotifyHistoryRows : kHistoryRows;
+    _history = history.count > historyLimit ? [history subarrayWithRange:NSMakeRange(history.count - historyLimit, historyLimit)] : history;
     if (_musicStyle && _hiddenHistory.count) {
         _history = [_history filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(SPTPlayerTrack *track, NSDictionary *bindings) {
             return ![self->_hiddenHistory containsObject:historyKey(track)];
@@ -2593,7 +2596,7 @@ static const CGFloat kMusicHistoryGap = 25;
 }
 
 - (BOOL)canReplay:(SGRQueueGroup *)group {
-    return _musicStyle && group.history &&
+    return group.history && (_musicStyle || SGRPlayerQueueStyle() == SGRPlayerQueueStyleSpotify) &&
         [SGPlayerInstance() respondsToSelector:NSSelectorFromString(@"skipToPreviousTrackWithOptions:track:")] &&
         [NSClassFromString(@"SPTSkipPrevOptions") instancesRespondToSelector:NSSelectorFromString(@"setOverrideRestrictions:")];
 }
@@ -2640,8 +2643,10 @@ static const CGFloat kMusicHistoryGap = 25;
         BOOL back = NO;
         SPTPlayerTrack *spotify = [self replayable:track back:&back];
         if (!spotify) return;
-        [self carryHistoryTo:spotify replaying:track];
-        [self returnToRest];
+        if (_musicStyle) {
+            [self carryHistoryTo:spotify replaying:track];
+            [self returnToRest];
+        }
         if (back) {
             [self replay:spotify];
         } else {

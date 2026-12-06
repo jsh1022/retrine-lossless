@@ -787,6 +787,7 @@ static void checkFailureUI(SGRKaraokeView *view) {
         }, ^{
             CADisplayLink *link = [karaoke valueForKey:@"link"];
             HARNESS_CHECK(shownLines(karaoke).count && SGHarnessAwake && link.paused);
+            HARNESS_CHECK(![[karaoke valueForKey:@"poll"] isValid]);
             NSUInteger idle = sg_idleTicks;
             LyricsAfterDisplayFrames(^{
                 HARNESS_CHECK(sg_idleTicks == idle);
@@ -811,7 +812,7 @@ static void checkFailureUI(SGRKaraokeView *view) {
                         HARNESS_CHECK([pauseRelease.fireDate timeIntervalSinceDate:pauseStart] >= 1 &&
                                       pauseRelease.fireDate.timeIntervalSinceNow <= 6.1);
                         HarnessWhen(@"paused page released its awake hold", ^BOOL { return !SGHarnessAwake; }, ^{
-                            HARNESS_CHECK(!SGHarnessAwake && link.paused);
+                            HARNESS_CHECK(!SGHarnessAwake && link.paused && ![[karaoke valueForKey:@"poll"] isValid]);
                             SGHarnessPause(NO);
                             HarnessWhen(@"resume restored awake hold", ^BOOL { return SGHarnessAwake && link.paused; }, ^{
                                 HARNESS_CHECK(SGHarnessAwake && link.paused);

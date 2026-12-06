@@ -79,19 +79,8 @@ static char kReplica, kFrame;
     AVPlayerItemVideoOutput *_output;
     AVPlayerLayer *_video;
     CMTime _savedTime;
-    CGSize _videoSize;
     NSUInteger _generation;
     BOOL _mayPlay;
-}
-
-static CGSize videoDisplaySize(AVPlayerItem *item) {
-    if (!item) return CGSizeZero;
-    CGSize size = item.presentationSize;
-    if (size.width > 0 && size.height > 0) return size;
-    AVAssetTrack *track = [item.asset tracksWithMediaType:AVMediaTypeVideo].firstObject;
-    if (!track) return CGSizeZero;
-    CGSize transformed = CGSizeApplyAffineTransform(track.naturalSize, track.preferredTransform);
-    return CGSizeMake(fabs(transformed.width), fabs(transformed.height));
 }
 
 - (instancetype)initWithFile:(NSURL *)file appearance:(void (^)(BOOL, BOOL))appearance {
@@ -106,40 +95,9 @@ static CGSize videoDisplaySize(AVPlayerItem *item) {
     return self;
 }
 
-- (void)refreshVideoSize {
-    CGSize size = videoDisplaySize(_replica);
-    if (size.width > 0 && size.height > 0) _videoSize = size;
-}
-
-- (void)layoutMedia {
-    CGRect bounds = _layer.bounds;
-    CGRect videoFrame = bounds;
-    CGRect contentsRect = CGRectMake(0, 0, 1, 1);
-    if (_alignTop && bounds.size.width > 0 && bounds.size.height > 0 &&
-        _videoSize.width > 0 && _videoSize.height > 0) {
-        CGFloat filledHeight = bounds.size.width * (_videoSize.height / _videoSize.width);
-        if (filledHeight > bounds.size.height) {
-            videoFrame = CGRectMake(0, 0, bounds.size.width, filledHeight);
-            contentsRect = CGRectMake(0, 0, 1, bounds.size.height / filledHeight);
-        }
-    }
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    if (_video && !CGRectEqualToRect(_video.frame, videoFrame)) _video.frame = videoFrame;
-    if (!CGRectEqualToRect(_layer.contentsRect, contentsRect)) _layer.contentsRect = contentsRect;
-    [CATransaction commit];
-}
-
-- (void)setAlignTop:(BOOL)alignTop {
-    if (_alignTop == alignTop) return;
-    _alignTop = alignTop;
-    if (_alignTop) [self refreshVideoSize];
-    [self layoutMedia];
-}
-
 - (void)setFrame:(CGRect)frame {
     _layer.frame = frame;
-    [self layoutMedia];
+    _video.frame = _layer.bounds;
 }
 
 - (void)discardGraph {
@@ -210,11 +168,7 @@ static CGImageRef displayImage(CGImageRef raw, AVPlayerItem *item) CF_RETURNS_RE
         if (raw) { still = displayImage(raw, _replica); CGImageRelease(raw); }
     }
     if (pixel) CVPixelBufferRelease(pixel);
-    if (still && _alignTop && (_videoSize.width <= 0 || _videoSize.height <= 0)) {
-        _videoSize = CGSizeMake(CGImageGetWidth(still), CGImageGetHeight(still));
-    }
     _layer.contents = (__bridge id)still;
-    if (_alignTop) [self layoutMedia];
     _savedTime = still ? pts : kCMTimeInvalid;
     if (still) CGImageRelease(still);
     else {
@@ -235,10 +189,6 @@ static CGImageRef displayImage(CGImageRef raw, AVPlayerItem *item) CF_RETURNS_RE
     BOOL entrance = !_layer.contents;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    if (_alignTop) {
-        [self refreshVideoSize];
-        [self layoutMedia];
-    }
     _video.opacity = _layer.opacity = 1;
     // Leave the saved image *under* the video. The compositor can take
     // another transaction to install the AV surface after readiness; never
@@ -254,8 +204,7 @@ static CGImageRef displayImage(CGImageRef raw, AVPlayerItem *item) CF_RETURNS_RE
 - (void)attachVideo {
     _video = [AVPlayerLayer playerLayerWithPlayer:_player];
     _video.videoGravity = AVLayerVideoGravityResizeAspectFill;
-    if (_alignTop) [self refreshVideoSize];
-    [self layoutMedia];
+    _video.frame = _layer.bounds;
     _video.opacity = 0;
     [_layer addSublayer:_video];
     [_video addObserver:self forKeyPath:@"readyForDisplay" options:NSKeyValueObservingOptionInitial context:&kFrame];

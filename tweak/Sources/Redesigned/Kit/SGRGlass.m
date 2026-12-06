@@ -1,6 +1,5 @@
 #import "Core/SGCore.h"
 #import "SGRGlass.h"
-#import "SGRHeldAlpha.h"
 #import "SGRTokens.h"
 #import <objc/message.h>
 
@@ -8,15 +7,11 @@ typedef NS_ENUM(NSInteger, SGRGlassMode) {
     SGRGlassModeGlass,
     SGRGlassModeBlur,
     SGRGlassModeSolid,
-    SGRGlassModeLegacy,
-    SGRGlassModeLegacyBlur,
 };
 
 static SGRGlassMode glassMode(void) {
-    SGPaneKind kind = SGGlassPaneKind();
-    if (kind != SGPaneSystem) return kind == SGPaneLegacy ? SGRGlassModeLegacy : SGRGlassModeLegacyBlur;
     if (SGRReduceTransparency()) return SGRGlassModeSolid;
-    if (!SGBelowiOS26()) return SGRGlassModeGlass;
+    if (@available(iOS 26.0, *)) return SGRGlassModeGlass;
     return SGRGlassModeBlur;
 }
 
@@ -45,12 +40,6 @@ __attribute__((constructor)) static void readGlassChoices(void) {
     sg_material = SGRStoredGlassMaterial();
     sg_tint = SGRStoredGlassTint();
     sg_interactive = SGEnabled(SGRKeyGlassInteractive);
-    SGInstallGlassChoices((SGGlassChoices){
-        .legacy = SGBelowiOS26() && SGFlag(SGKeyLegacyGlass, NO),
-        .clear = sg_material == SGRGlassMaterialClear, .interactive = sg_interactive,
-        .reduceTransparency = SGRReduceTransparency(), .tintWhite = sg_tint == SGRGlassTintLight,
-        .tintAlpha = sg_tint == SGRGlassTintDark ? kDarkTintAlpha : sg_tint == SGRGlassTintLight ? kLightTintAlpha : 0,
-    });
 }
 
 UIVisualEffect *SGRGlassEffect(void) {
@@ -104,7 +93,6 @@ void SGRGlassRestyle(UIView *view) {
 
 void SGRGlassBacks(UIView *shape, UIControl *control) {
     if ([shape isKindOfClass:SGRGlassShape.class]) ((SGRGlassShape *)shape).backedControl = control;
-    else if ([shape isKindOfClass:SGLegacyGlassView.class]) SGGlassInteractiveVia(control, shape.superview, shape);
 }
 
 static UIVisualEffect *shapeEffect(SGRGlassMode mode) {
@@ -114,10 +102,6 @@ static UIVisualEffect *shapeEffect(SGRGlassMode mode) {
 static UIView *newShape(SGRGlassMode mode) {
     UIView *shape;
     switch (mode) {
-        case SGRGlassModeLegacy:
-        case SGRGlassModeLegacyBlur:
-            shape = SGNewLegacyPane();
-            break;
         case SGRGlassModeGlass:
             shape = [[SGRGlassShape alloc] initWithEffect:shapeEffect(mode)];
             break;
@@ -138,27 +122,21 @@ static UIView *newShape(SGRGlassMode mode) {
 
 static char kInsideModeKey, kFilmKey;
 
-BOOL SGRIsGlassShape(UIView *view) {
-    return SGIsGlassSurface(view) || objc_getAssociatedObject(view, &kInsideModeKey) != nil;
-}
-
 // The film that makes a shape prominent, inside the effect's own content view so the corners clip it.
 static void keepFilm(UIView *shape, BOOL prominent, SGRGlassMode mode) {
     if (mode == SGRGlassModeSolid) {
         shape.backgroundColor = prominent ? [SGRSolidGlassFill() colorWithAlphaComponent:0.26] : SGRSolidGlassFill();
         return;
     }
-    if (mode == SGRGlassModeLegacy || mode == SGRGlassModeLegacyBlur) SGSetLegacyGlassProminent(shape, prominent);
     UIView *film = objc_getAssociatedObject(shape, &kFilmKey);
     if (!prominent) {
         film.hidden = YES;
         return;
     }
     UIView *content = [shape isKindOfClass:UIVisualEffectView.class] ? ((UIVisualEffectView *)shape).contentView : shape;
-    if ([shape isKindOfClass:SGLegacyGlassView.class]) content = ((SGLegacyGlassView *)shape).contentView;
     if (!film) {
         film = [UIView new];
-        film.backgroundColor = mode == SGRGlassModeLegacy ? SGRSolidGlassFill() : [UIColor colorWithWhite:1 alpha:0.14];
+        film.backgroundColor = [UIColor colorWithWhite:1 alpha:0.14];
         film.userInteractionEnabled = NO;
         film.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         objc_setAssociatedObject(shape, &kFilmKey, film, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -206,7 +184,6 @@ UIView *SGRGlassCapsuleInside(UIView *control, const void *key, CGSize size, BOO
         SGShapeGlass(shape, MIN(size.width, size.height) / 2, YES);
     }
     keepFilm(shape, prominent, mode);
-    if (mode == SGRGlassModeLegacy) SGGlassInteractive(control, shape);
     CGPoint middle = CGPointMake(CGRectGetMidX(control.bounds), CGRectGetMidY(control.bounds));
     if (!CGPointEqualToPoint(shape.center, middle)) shape.center = middle;
     return shape;
@@ -222,7 +199,7 @@ UIView *SGRGlassInside(UIView *control, const void *key, CGFloat side) {
 static const CGFloat kGroupGap = 16;
 // The fade and the capsule's return out of the control whose menu ended.
 static const NSTimeInterval kGroupReturn = 0.25;
-static char kGroupKey, kOpenGroupKey;
+static char kGroupKey;
 
 // The controls one capsule backs. While a menu opened from one of them is up: its source, and the alphas the others
 // come back at. The source is held until its menu ends, so the group is never left waiting on a source that is gone.
@@ -231,7 +208,6 @@ static char kGroupKey, kOpenGroupKey;
 @property (nonatomic, strong) UIView *source;
 @property (nonatomic, strong) NSHashTable<UIView *> *controls;
 @property (nonatomic, strong) NSMapTable<UIView *, NSNumber *> *peerAlphas;
-@property (nonatomic) void (*holdPeer)(UIView *, BOOL);
 @end
 
 @implementation SGRGlassGroup
@@ -261,10 +237,7 @@ UIView *SGRGlassGroupPillInside(UIView *holder, NSArray<UIView *> *controls, con
     }
     [group.controls removeAllObjects];
     holder.hidden = !controls.count;
-    if (!controls.count) {
-        SGGlassDetachTouch(group.pane);
-        return nil;
-    }
+    if (!controls.count) return nil;
     UIView *pane = SGRGlassCapsuleInside(holder, key, size, NO);
     group.pane = pane;
     for (UIView *control in controls) {
@@ -289,7 +262,7 @@ UIView *SGRGlassGroupPill(UIView *host, NSArray<UIView *> *controls, const void 
     // apart (a button Spotify shows later stands at the row's leading edge until it is placed) does not stretch it.
     NSMutableArray<UIView *> *visible = [NSMutableArray array];
     for (UIView *control in controls) {
-        if (SGRGlassGroupPeerHasSlot(control)) [visible addObject:control];
+        if (control.bounds.size.width >= 1 && !control.hidden && control.alpha >= 0.01) [visible addObject:control];
     }
     [visible sortUsingComparator:^NSComparisonResult(UIView *a, UIView *b) {
         CGFloat ax = CGRectGetMaxX(SGFrameIn(a, host)), bx = CGRectGetMaxX(SGFrameIn(b, host));
@@ -311,28 +284,18 @@ UIView *SGRGlassGroupPill(UIView *host, NSArray<UIView *> *controls, const void 
     else if (host.subviews.firstObject != holder) [host sendSubviewToBack:holder];
     CGRect frame = CGRectMake(round(minX - pad), round(midY - height / 2), round(maxX - minX + 2 * pad), height);
     if (!CGRectEqualToRect(holder.frame, frame)) holder.frame = frame;
-    UIView *pane = SGRGlassGroupPillInside(holder, grouped, key, frame.size);
-    if ([pane isKindOfClass:SGLegacyGlassView.class]) {
-        SGRGlassGroup *owner = objc_getAssociatedObject(holder, &kGroupKey);
-        SGGlassInteractiveGroup(host, holder, pane, owner.controls);
-    }
-    return pane;
+    return SGRGlassGroupPillInside(holder, grouped, key, frame.size);
 }
 
-static void openGroup(UIView *source, id<UIContextMenuInteractionAnimating> animator, void (*holdPeer)(UIView *, BOOL)) {
+void SGRGlassGroupMenuOpened(UIView *source, id<UIContextMenuInteractionAnimating> animator) {
     SGRGlassGroup *group = groupHolding(source);
     UIView *holder = group.holder;
     if (!group.pane || group.source || group.controls.count < 2 || source.window != holder.window) return;
     group.source = source;
-    group.holdPeer = holdPeer;
-    if (holdPeer) objc_setAssociatedObject(source, &kOpenGroupKey, group, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     group.peerAlphas = [NSMapTable weakToStrongObjectsMapTable];
     // The control the menu comes out of stays: the source itself, or the control a menu's anchor sits in.
     for (UIView *control in group.controls) {
-        if (![source isDescendantOfView:control]) {
-            [group.peerAlphas setObject:@(control.alpha) forKey:control];
-            if (holdPeer) holdPeer(control, YES);
-        }
+        if (![source isDescendantOfView:control]) [group.peerAlphas setObject:@(control.alpha) forKey:control];
     }
     NSMapTable<UIView *, NSNumber *> *peers = group.peerAlphas;
     // The material stays installed, hidden with its holder, so it samples its backdrop as soon as it is back.
@@ -342,21 +305,6 @@ static void openGroup(UIView *source, id<UIContextMenuInteractionAnimating> anim
     };
     if (animator) [animator addAnimations:fade];
     else fade();
-}
-
-void SGRGlassGroupDropdownOpened(UIView *source, void (*holdPeer)(UIView *, BOOL)) {
-    openGroup(source, nil, holdPeer);
-}
-
-void SGRGlassGroupMenuOpened(UIView *source, id<UIContextMenuInteractionAnimating> animator) {
-    openGroup(source, animator, NULL);
-}
-
-BOOL SGRGlassGroupPeerHasSlot(UIView *control) {
-    if (CGRectIsEmpty(control.bounds) || control.hidden) return NO;
-    if (SGRGlassGroupAlpha(control) > 0.01 || objc_getAssociatedObject(control, SGRHeldAlphaKey())) return YES;
-    SGRGlassGroup *group = groupHolding(control);
-    return group.holdPeer && [group.peerAlphas objectForKey:control];
 }
 
 static void slideBack(CALayer *layer, NSString *keyPath, CGFloat from, CGFloat to, BOOL additive) {
@@ -372,12 +320,9 @@ static void slideBack(CALayer *layer, NSString *keyPath, CGFloat from, CGFloat t
 // Restored through a UIView animation rather than the menu's animator: that sets the alphas at once, so they are back
 // even when the animator's animations never run (its completion did not come on the phone, ContextMenu.x).
 void SGRGlassGroupMenuClosed(UIView *source) {
-    SGRGlassGroup *group = objc_getAssociatedObject(source, &kOpenGroupKey) ?: groupHolding(source);
+    SGRGlassGroup *group = groupHolding(source);
     if (!group.source || group.source != source) return;
     NSMapTable<UIView *, NSNumber *> *peers = group.peerAlphas;
-    for (UIView *peer in peers) if (group.holdPeer) group.holdPeer(peer, NO);
-    group.holdPeer = NULL;
-    objc_setAssociatedObject(source, &kOpenGroupKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     group.source = nil;
     group.peerAlphas = nil;
     UIView *holder = group.holder, *pane = group.pane;
@@ -415,7 +360,7 @@ CGFloat SGRGlassGroupAlpha(UIView *control) {
 }
 
 void SGRShowGlass(UIView *shape, BOOL shown) {
-    if ([shape isKindOfClass:UIVisualEffectView.class] && ![shape conformsToProtocol:@protocol(SGAdaptiveGlass)]) {
+    if ([shape isKindOfClass:UIVisualEffectView.class]) {
         UIVisualEffectView *glass = (UIVisualEffectView *)shape;
         if ((glass.effect != nil) != shown)
             glass.effect = shown ? shapeEffect([objc_getAssociatedObject(shape, &kInsideModeKey) integerValue]) : nil;
@@ -425,7 +370,7 @@ void SGRShowGlass(UIView *shape, BOOL shown) {
 }
 
 void SGRRefreshGlass(UIView *shape) {
-    if (![shape isKindOfClass:UIVisualEffectView.class] || [shape conformsToProtocol:@protocol(SGAdaptiveGlass)]) return;
+    if (![shape isKindOfClass:UIVisualEffectView.class]) return;
     UIVisualEffectView *glass = (UIVisualEffectView *)shape;
     if (!glass.effect || glass.hidden || !glass.window) return;
     [UIView performWithoutAnimation:^{

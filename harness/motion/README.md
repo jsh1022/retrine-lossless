@@ -17,8 +17,6 @@ reply for `196589805232` and `5054197493980`, and the album included for ISRC `G
 in Spotify 9.2.0; the harness does not call Spotify. The issue #82 case replays, trimmed, the six Apple editions that hold
 the 2016 Moana soundtrack's recordings (the player's "An Innocent Warrior" and the album page's first track) and Apple's two
 Bruno Mars "Doo-Wops & Hooligans" by Spotify's track count, with the album artists and track counts Spotify's metadata gave;
-it clears the catalog, so it runs after the stored-answer checks. The issue #133 case checks the explicit and clean
-editions of “Drink More Water 6” and “OCTANE” after identifier misses, a shared recording, and pairs that disagree
-on the release or video. `OUT=<unique directory>` isolates binaries and clips.
+it clears the catalog, so it runs after the stored-answer checks. `OUT=<unique directory>` isolates binaries and clips.
 The clips land beside the executable in `clips/`. It prints how long the cut took,
 on the Mac this was written on (about 10 s for a 10 s clip); it was not timed on a phone.

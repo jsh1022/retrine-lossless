@@ -22,5 +22,5 @@
 - (void)setColours:(NSArray<UIColor *> *)colours;
 // Shows line `index` of `lines` at `ms`, -1 for none. A line is told apart by the line itself, not its index, so
 // lines replaced under the same index are set again.
-- (BOOL)showLine:(NSInteger)index of:(NSArray<SGKaraokeLine *> *)lines at:(NSInteger)ms;
+- (void)showLine:(NSInteger)index of:(NSArray<SGKaraokeLine *> *)lines at:(NSInteger)ms;
 @end

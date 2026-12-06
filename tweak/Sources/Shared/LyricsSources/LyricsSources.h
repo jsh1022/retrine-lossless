@@ -159,7 +159,6 @@ typedef NS_ENUM(NSInteger, SGBulkReply) {
 SGLyricsRequestContext *SGLyricsAskDownloaded(NSString *key, SGLyricsQuery *query,
     void (^done)(SGBulkReply, SGLyricsResult *, NSTimeInterval retryAt));
 BOOL SGLyricsPlaybackRequestsActive(void);
-extern NSNotificationName const SGLyricsPlaybackRequestsDidIdleNotification;
 
 // Shared backoff for empty-source retries and provisional-answer recovery.
 static const NSTimeInterval SGLyricsHedgeDelaySeconds = 2;
@@ -455,7 +454,7 @@ NSArray<SGKaraokeLine *> *SGLyricsfileLines(NSString *yaml);
 SGLyricsResult *SGLyricsPlainResult(NSArray<NSString *> *rows);
 // NetEase.m. Word timed lines from NetEase's yrc, or with krc from KuGou's KRC text; nil for none.
 NSArray<SGKaraokeLine *> *SGLyricsPieceLines(NSString *body, BOOL krc);
-// SongMatch.m, for QQ Music and KuGou. A title as the two are matched by: lowercased, without spaces,
+// QQMusic.m, for it and KuGou. A title as the two are matched by: lowercased, without spaces,
 // punctuation or symbols, ideographic and full width ones included. The artist without whoever is
 // featured ("A feat. B" is A). Whether a credited name and the track's artist name the same one: the
 // key of either holds the other's, the featured artists left out.

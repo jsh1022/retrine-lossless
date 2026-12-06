@@ -76,12 +76,6 @@ static NSUInteger answerReads;
 #import "../harness-wait.h"
 #define waitFor(...) HARNESS_CHECK(HarnessRunUntil(__VA_ARGS__))
 
-static BOOL savedClip(NSString *address) {
-    for (NSDictionary *entry in [NSDictionary dictionaryWithContentsOfURL:answers].allValues)
-        if ([entry[@"url"] isEqual:address]) return YES;
-    return NO;
-}
-
 static void put(NSURL *file, NSString *text) {
     CHECK([files() createDirectoryAtURL:file.URLByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil]);
     CHECK([text writeToURL:file atomically:YES encoding:NSUTF8StringEncoding error:nil]);
@@ -428,7 +422,7 @@ int main(void) {
         CHECK(firstComplete && ![files() fileExistsAtPath:answers.path] && answerReads == 0);   // and no read of what it removes
         NSString *remote;
         CHECK(album(@"Saved", &remote) && [remote isEqual:@"https://fixture.invalid/first/Saved/clip.mp4"] && albumSearches == 1);
-        waitFor(^BOOL { return savedClip(@"https://fixture.invalid/first/Saved/clip.mp4"); });
+        waitFor(^BOOL { return [NSDictionary dictionaryWithContentsOfURL:answers][@"album\n6\nartist\nsaved"] != nil; });
 
         // Owned files: three more clips (one held by a consumer), the Saved clip and the saved answers.
         NSURL *leased = nil;
@@ -442,7 +436,7 @@ int main(void) {
         CHECK(album(@"Fresh", &remote) && !remote && albumSearches == 2);
         CHECK(!isBlue(logo(@"Singer")) && artistSearches == 1 && logoFetches == 1);
         CHECK(!isBlue(logo(@"Singer")) && artistSearches == 1 && logoFetches == 1);
-        waitFor(^BOOL { return savedClip(@"https://fixture.invalid/first/Fresh/clip.mp4"); });
+        waitFor(^BOOL { return [NSDictionary dictionaryWithContentsOfURL:answers][@"album\n6\nartist\nfresh"] != nil; });
 
         // The row names the size on disk.
         SGModRow *row = SGArtworkCacheRow();
@@ -526,7 +520,7 @@ int main(void) {
         waitFor(^BOOL { return slowDone; });
         CHECK(!slowFile && sessions.count == count + 2);
         cacheBytes();   // the answers file has written everything queued
-        CHECK(savedClip(@"https://fixture.invalid/second/Slow/clip.mp4") && !savedClip(@"https://fixture.invalid/first/Slow/clip.mp4"));
+        CHECK([[NSDictionary dictionaryWithContentsOfURL:answers][@"album\n6\nartist\nslow"][@"url"] isEqual:@"https://fixture.invalid/second/Slow/clip.mp4"]);
 
         // The other answers and the artist image are fetched again too.
         blue = YES;

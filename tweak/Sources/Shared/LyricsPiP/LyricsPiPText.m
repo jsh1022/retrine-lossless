@@ -1,24 +1,18 @@
 #import "LyricsPiPText.h"
-#import "Shared/Lyrics/KaraokeTiming.h"
 
 SGLyricsPiPTextKind SGLyricsPiPTextFor(NSArray<SGKaraokeLine *> *lines, NSInteger positionMs,
-                                       NSString **current, NSString **next, SGKaraokeLine **selected,
-                                       NSInteger *nextBoundaryMs) {
+                                       NSString **current, NSString **next) {
     SGLyricsPiPTextKind kind = SGLyricsPiPTextNoLyrics;
-    SGKaraokeLine *source = nil;
-    NSInteger boundary = NSIntegerMax;
     NSString *shown = @"", *following = @"";
     if (lines && !lines.count) {
         kind = SGLyricsPiPTextInstrumental;
     } else if (lines.count) {
-        BOOL timed = SGKaraokePublishedTiming(lines) != SGKaraokeTimingNone;
-        if (timed && !lines.lastObject.start) {
-            timed = NO;
-            for (SGKaraokeLine *line in lines) if (line.end > 0 || line.start > 0) { timed = YES; break; }
+        BOOL timed = NO;
+        for (SGKaraokeLine *line in lines) {
+            if (line.start > 0 || line.end > 0) { timed = YES; break; }
         }
-        if (!timed) {
+        if (!timed || SGKaraokeLinesTiming(lines) == SGKaraokeTimingNone) {
             kind = SGLyricsPiPTextUntimed;
-            source = lines.firstObject;
             shown = SGKaraokeLineText(lines.firstObject);
         } else {
             NSInteger index = SGKaraokeLeadLine(lines, positionMs);
@@ -29,24 +23,24 @@ SGLyricsPiPTextKind SGLyricsPiPTextFor(NSArray<SGKaraokeLine *> *lines, NSIntege
             NSInteger end = MAX(line.end, line.words.lastObject.end);
             BOOL over = line.timing == SGKaraokeTimingWords && positionMs > end;
             NSString *text = line && !over ? SGKaraokeLineText(line) : @"♪";
-            if (index + 1 < (NSInteger)lines.count) {
-                SGKaraokeLine *nextLine = lines[index + 1];
-                following = SGKaraokeLineText(nextLine);
-                boundary = line ? MAX(nextLine.start, SGKaraokeSungEnd(line)) : nextLine.start;
-            }
+            if (index + 1 < (NSInteger)lines.count) following = SGKaraokeLineText(lines[index + 1]);
             if (!text.length || [text isEqualToString:@"♪"]) {
                 kind = SGLyricsPiPTextInstrumental;
             } else {
                 kind = SGLyricsPiPTextLine;
                 shown = text;
-                source = line;
-                if (line.timing == SGKaraokeTimingWords && end < NSIntegerMax) boundary = MIN(boundary, end + 1);
             }
         }
     }
     if (current) *current = shown ?: @"";
     if (next) *next = following ?: @"";
-    if (selected) *selected = source;
-    if (nextBoundaryMs) *nextBoundaryMs = boundary;
     return kind;
+}
+
+SGKaraokeLine *SGLyricsPiPSelectedLine(NSArray<SGKaraokeLine *> *lines, NSInteger positionMs) {
+    SGLyricsPiPTextKind kind = SGLyricsPiPTextFor(lines, positionMs, NULL, NULL);
+    if (kind == SGLyricsPiPTextUntimed) return lines.firstObject;
+    if (kind != SGLyricsPiPTextLine) return nil;
+    NSInteger index = SGKaraokeLeadLine(lines, positionMs);
+    return index >= 0 ? lines[index] : nil;
 }

@@ -150,15 +150,6 @@ Spotify's Create actions. Album rows and entity headers follow their page layout
 ring around Home's header pill takes its color from New Music Friday artwork (the banner, then
 the card cover, else pink and purple).
 
-Below iOS 26, the redesign places the Library list behind its header without moving a
-scrolled row. Home’s filter keeps Spotify’s localized chip names. Page bars, playlist
-tools, the Codes scanner, chat and account controls use the selected glass or its blur
-fallback; the original controls still handle taps. Mod pages presented outside
-Spotify’s navigation stack keep their own navigation.
-On the Music feed, Friday artwork is read from the committed banner section, not from the
-language of its label. The Releases list scrolls under the header; Live Events and its
-galleries give the space under the bottom bars back to their lists.
-
 ## Layers
 
 The mod has two looks, picked by Redesigned UI at the top of Mod Settings: Spotify's own screens with the mod's
@@ -1635,14 +1626,12 @@ Redesigned:
                   curve, so the cover keeps Spotify's 40 pt (the jadetheda fork shrank it for its fully round 56 pt
                   capsule). The views this file rounded are marked, so a change of shape rounds them again, and
                   SGRNowPlayingArtworkFrameIn hands the morph the radius shown (harness/now-playing-bar/). Above the
-                  tab bar the card spans the full compact glass row even when fewer or split tabs narrow the platters, like the Music app's mini
+                  tab bar the card is exactly as wide as the glass tab row, split tabs included, like the Music app's mini
                   player (SGRTabBarGlassRow in Navbar.h, posted at most once a run loop turn when the row's edges change);
                   outside the iPad capsule, a regular width or right-to-left layout keeps Spotify's edges, and a Jam never puts it inline. The card's text is the Music
                   app's, the title over the artists with no device line, drawn inside Spotify's own text on each swipe page
                   so it slides and fades with it; Spotify lays a page out as "title • artists" over the device line or as
-                  title over artists, and both are read. With Spotify's font selected, each line takes its marquee's family
-                  (both take the title's for a combined line); sizes and weights stay Subheadline Semibold and Footnote Regular,
-                  capped at Large. Other choices keep the app font, San Francisco by default. In the minimized row
+                  title over artists, and both are read. In the minimized row
                   the card drops its device and add buttons, faded out as it heads there and back in as it leaves. Only the title stays in the row. In a Jam the
                   glass stays on the track and Spotify's Jam strip gets a pane of its own above it (harness/tabbar/, jam)
     ContextMenu/  the ⋯ of the player and the ⋯ pinned over the playlist, album and artist pages open the system menu,
@@ -1651,7 +1640,7 @@ Redesigned:
                   11), the title row's add button, named for what its tap does (Save to Your Library, or Change Where
                   It's Saved for a saved song, which opens Spotify's sheet of where it is saved; never read as Liked
                   Songs, Spotify's own Like row staying in the menu), drawn as Spotify's plus or circled tick, and left
-                  out with Add button on any style but Off, which keeps the add button on the row, and Spotify's X where the
+                  out with Star add button on, which keeps the add button on the row as a star, and Spotify's X where the
                   row has one, each left out while Spotify's rows in the menu offer its action, matched by the row's
                   identifier (Spotify's item number, the same on 9.1.90 and 9.2.0), never by its words: Add to Liked
                   Songs (18; Add to Your Episodes for an episode), which a song not saved yet has, for the add button, and Hide in this playlist or album
@@ -1663,11 +1652,7 @@ Redesigned:
                   missing. A stored row picked that stands for an item is any stored row: Spotify's live row of its
                   title if enabled, else Spotify's own sheet; never the item, which could act on another song or do
                   another thing. Then the rest of
-                  Spotify's rows laid out in the menu, then the player's own items by default. Appearance → Menus
-                  can reorder them and put any in More. In a custom layout the enabled Spotify Like and Hide
-                  actions move to their configured slots, even within the same section. Show menu icons applies at the next opening
-                  to the player, pinned page and Library Create menus, but leaves the quick buttons' symbols intact.
-                  The menu opens waiting on
+                  Spotify's rows laid out in the menu, then the player's own items, waiting on
                   nothing of Spotify's (the button holds a stand-in menu from the start, since UIKit opens
                   a button's menu on touch down only while it holds one, and the session's replaces it as the touch
                   asks); Spotify's ⋯ action is then run from code and its sheet presented
@@ -1813,7 +1798,7 @@ Redesigned:
                   regular in the secondary color (Title 3, capped at XXXL), 17 over 17 beside the lyrics' thumbnail
                   (PlayerTitle.x), in the app's chosen font (Spotify's own family when Spotify Mix is chosen), Spotify's
                   labels and marquees keeping their text, simplification and translation. The title and artist reach
-                  the ⋯ (the add button with Add button on any style but Off, below), the add button's and X's slots (put away by PlayerMenu.m) given to them by a custom spacing after
+                  the ⋯ (the star with Star add button on, below), the add button's and X's slots (put away by PlayerMenu.m) given to them by a custom spacing after
                   the track info's arranged view, so the marquee scrolls or ends there; slid beside the lyrics' thumbnail
                   (toward the ⋯, mirrored right to left, PlayerLyrics.x) the same spacing narrows it by the slide and
                   12 pt -- the row's trailing layout margin where nothing is arranged after the title (no add button,
@@ -1867,20 +1852,16 @@ Redesigned:
                   the system font, semibold, 12 pt (Caption 1) at the default text size, 0.265 white added to the backdrop
                   (plain white at 0.7 alpha with Increase Contrast; see Backdrop ink), a minus sign before the time left) and, with Rolling time digits on (the
                   Player page, on until switched off), their changed characters roll into place (SGRRefinements.h,
-                  described under Redesigned/Kit/), checked on the Mac by harness/player-refinements/. Add button
-                  (`spotifyglass.redesign.player.addStyle`; Off, Star, Spotify or Heart, also the Player page, read at
-                  launch; with nothing stored, or a value that is none of the four, it follows Star add button's old
-                  switch, `spotifyglass.redesign.player.starAdd`: Star when on, Off when not; SGRPlayerAddStyleFrom,
-                  read and never written) keeps the player's add button on the title row, which the ⋯ otherwise stands
-                  in for, unless it is Off, and draws it as a star or a heart — outlined in the primary color until the
-                  song is saved, filled in the accent once it is — or leaves Spotify's own plus and circled tick
-                  (Spotify), its tap, selected state and accessibility Spotify's; the ⋯ then stands in the row's end after
+                  described under Redesigned/Kit/), checked on the Mac by harness/player-refinements/. Star add button (off until switched on, also the
+                  Player page) keeps the player's add button on the title row, which the ⋯ otherwise stands in for, and
+                  draws it as a star — outlined in the primary color until the song is saved, filled in the accent once
+                  it is — its tap, selected state and accessibility Spotify's; the ⋯ then stands in the row's end after
                   it, the row's arranged views held in before it as for a row without the add button, the title and
-                  its mark ending at the add button (12 pt short of it beside the lyrics' thumbnail), and the ⋯ menu leaves
-                  out its add item (issue #44, issue #130; harness/player/title-style-check.sh, harness/system-menu `star`). In
-                  the player any style but Off wins over Saved mark (Spotify keeping Spotify's tick whatever Saved mark is), which
+                  its mark ending at the star (12 pt short of it beside the lyrics' thumbnail), and the ⋯ menu leaves
+                  out its add item (issue #44; harness/player/title-style-check.sh, harness/system-menu `star`). In
+                  the player it wins over Saved mark, which
                   keeps every other add button; a disabled player button goes back to Spotify's own glyph, which shows
-                  it disabled, and gets the star or the heart again once enabled (SGRPlainCheck.x, which owns the add button's glyph
+                  it disabled, and gets the star again once enabled (SGRPlainCheck.x, which owns the add button's glyph
                   and finds the player's by the InformationElementsUnit its button answers to). A Free account gets it too: Spotify's Reinvented Free player mode, whose units none of
                   the hooks reach, declines while the redesign runs. Where only its service is hookable, the
                   redesign suppresses its loads and matching unloads instead. The track falls to Spotify's other Free mode,
@@ -2083,7 +2064,7 @@ Redesigned:
                   finger lifts, a flick on toward the lines to come sending the controls away at once (playing or not) and a
                   flick back bringing them back, a scroll that stops dead changing nothing, and after a flick on a tap brings
                   nothing back until timed lines follow the song again. On untimed text a tap brings the controls back
-                  without moving the text. A tap on a timed line that isn't waking the controls seeks there, flashing the Music app's
+                  without moving the text. A tap on a timed line seeks there, flashing the Music app's
                   plate behind it, white at 8 % with 16 pt corners, the line's own box grown 16 pt, and changes nothing
                   else (in a song for two voices every line is set in 85 % of the width against its voice's side,
                   so the plate stops short of the far edge as the Music app's does; the Lyrics settings preview alternates voices
@@ -2099,9 +2080,6 @@ Redesigned:
                   landscape window is opaque; landscape retires its link, fallback poll and boundary wake after fading out.
                   A held interactive dismissal keeps
                   the hidden page and its browse position, not its clocks; cancel paints from song time before reveal.
-                  In Lyrics → Display, “Show backing vocals on cue” lets timed backing vocals unfold just before
-                  they are sung and fold away afterwards. It applies immediately and is off by default.
-                  Untimed backing vocals stay visible; browsing holds the layout still until playback is followed again.
                   An instrumental break of 7 s or more is held by three dots
                   that breathe and fill over its length on a Core Animation timeline laid against the song's clock; and
                   a line's pronunciation (under the words it spells) and translation, switched on from a glass button in
@@ -2363,10 +2341,9 @@ Redesigned:
                   the header or the tracks and a tap opens the full one in a page sheet on black (SGRPresentDark).
                   Checked on the Mac by harness/album-notes/, against replayed catalog-shaped fixtures. Play counts have a place
                   and a source of their own on the Albums page (Off, In the row — the default and what the
-                  switch it replaced meant when on — or In menu), read at launch: In the row draws "Your plays: 12" or
-                  "Spotify plays: 12" after the title in the locale's grouping, never 1.2K, and nothing for a track with
+                  switch it replaced meant when on — or In menu), read at launch: In the row draws "⏵︎ 12" after the title, with large counts in the locale's compact notation (such as "⏵︎ 1.2K"), and nothing for a track with
                   none or an unknown count; In menu leaves
-                  the row alone and puts the count, as a line of information with no glyph, in the header (or, where
+                  the row alone and puts the same count format in the header (or, where
                   Spotify uses the header, the footer) of the sheet that track's ⋯ opens, matched to the track by the
                   row's ⋯ as it sends its action, so a finger, VoiceOver, Full Keyboard Access and Switch Control are
                   all read; a slot Spotify fills with a view of its own takes the line off that sheet for good
@@ -2389,10 +2366,8 @@ Redesigned:
                   depth of 5. It needs Spotify's own spclient headers, so nothing is asked before Spotify has made a request
                   of its own, and an unknown count shows nothing, never 0. In menu serves either source, the track found by the
                   URI in the ⋯'s identifier for Spotify plays. A loaded 9.1.90 row has no Granular.Title or Granular.Subtitle:
-                  the count and the ⋯'s mark read its RetrievalRowKit TitleView and SubtitleView. A repeated artist credit
-                  is hidden at RetrievalRowElementUI.Subtitle.Label. If a download icon or other subtitle content (including
-                  a metadata strip) remains visible, the title and badges stay in place; otherwise the title is centered
-                  and the explicit or 19+ badge moves beside it. A podcast's episode page is the same template, so it is given the same field, and what it
+                  the count and the ⋯'s mark read its RetrievalRowKit TitleView and SubtitleView, and the artist line's change,
+                  which needs the Granular wrapper the explicit badge sits beside, leaves such a row alone. A podcast's episode page is the same template, so it is given the same field, and what it
                   paints over it is taken off. Laid out on the Mac against harness/album/
     Artist/       Hold Play on the redesigned artist header, or use its Shuffle accessibility action, to play
                   the displayed artist shuffled. A hold released outside the button does not act. The header's
@@ -2497,25 +2472,23 @@ A look's own setting names its look in it (`spotifyglass.redesign.accent`) and o
 
 ## Lossless
 
-Off unless `spotifyglass.lossless` is set; there is no settings row yet. A FLAC or ALAC file in Spotify's
-Documents/Lossless folder (Files app › Spotify › Lossless) plays in place of Spotify's sound for the same recording.
+Retrine Lossless extends the base's source-selector path; Spotify still owns playback, queue and controls.
+See [the migration and verification notes](retrine-lossless-migration.ko.md) for scope and device checks.
 
-- **Which file:** the folder's index (`.index.plist`, track URI to file name), else a file whose title tag (or
-  name) is the track's title and whose length is within 2 s. Artists are not compared. A file goes in the index
-  once its sound matched (`SGLosslessStore.m`).
-- **Where in the file:** at each track start, seek and resume, 4 s of Spotify's output are matched against the
-  file near Spotify's position: first on a mono copy at 1/16 of the rate, then exactly on a full-rate window. A
-  normalized correlation under 0.8 is another recording or master, and Spotify's sound stays. The file plays
-  from that frame at the gain that matches Spotify's loudness (`SGLosslessEngine.m`).
-- **Playback:** a static 2^19-frame ring that a worker thread fills ahead of where Spotify plays. A block the
-  ring does not hold yet keeps Spotify's sound. The swap is in Shared/Player's source selector, before Sing.
-- **Data:** Spotify still downloads and decodes its own copy, and it downloads a song as it starts. So while
-  the next song in its queue has a file, Spotify's quality is set to low, and the user's value comes back
-  afterwards, also at the next launch (`LosslessQuality.x`).
-- **Not yet:** Karaoke and speeds other than 1 keep Spotify's sound; the first 4 s after each start, seek or
-  resume are Spotify's; a silent block drops the anchor until the next try. Sources that download files are a
-  design only: [Lossless sources](lossless-sources.md), [addons](lossless-addons.md),
-  [playback investigation](lossless-playback.md), [prototype history](lossless-prototype.md).
+- **Sources:** local lossless files plus HTTPS addons and built-in Qobuz/Tidal/Deezer, including bounded
+  progressive FLAC, supported static HLS/DASH and authenticated source sessions. Credentials stay in Keychain.
+- **Alignment:** 3 s of original sound, captured while downloading where possible. A narrow position-hinted
+  search expands on failure; correlation thresholds and recording/format checks remain enforced. Spotify's
+  reported position alone never authorizes replacement. Same-track alignment reuse revalidates its source epoch.
+- **Playback:** a worker fills bounded PCM ahead of render; missing or invalid data retains Spotify audio.
+  The source selector stays before Sing. Karaoke and non-1x speed keep Spotify's sound.
+- **Preparation:** next three tracks, with the existing cellular/Low Data Mode policy and cancellation.
+  Foreground requests take priority. The optional parallel comparison is limited to ten seconds and uses
+  decoder measurements, never provider quality labels, before selecting a candidate.
+- **Output:** wired source-rate negotiation retains Retrine's output lifecycle and DSP admission. Matching
+  rates does not prove bit-perfect output; both original and output facts remain visible.
+- **Transport:** one engine only: AudioSources adapts to Retrine's existing WireGuard implementation.
+  A requested but unavailable protected route fails closed. No second URLSession proxy hook is installed.
 
 ## Make targets
 
@@ -2642,15 +2615,15 @@ background behind a button names the button: the control SGRGlassBacks gave it, 
 pill keeps its glass in a holder beside the buttons, and Redesigned/Home/HomeHeader.x gives it the Filter button), and the glass answers the control's touches while the control keeps them,
 with its action, highlight and VoiceOver; a disabled control names nothing and its glass stays still. A shape that took
 touches itself left its button without a tap (iOS 26.5 simulator). Switched off, the glass is not interactive and the
-control works as ever. Saved mark (`spotifyglass.redesign.savedMark`; Spotify's, Plain checkmark, Dot or Heart) replaced the
-Plain checkmark switch: a saved song keeps Spotify's circled tick or shows an accent-colored checkmark, filled dot or
-filled Apple Music-style heart. The list heart is 18 pt Medium, smaller than the player's 22 pt heart. Unsaved songs keep
-Spotify's plus (SGRPlainCheck.x, SGRAddGlyphFor). With nothing stored, or an unknown value, it follows the old switch
+control works as ever. Saved mark (`spotifyglass.redesign.savedMark`; Spotify's, Plain checkmark or Dot) replaced the
+Plain checkmark switch: a saved song's circled tick stays Spotify's, becomes a plain checkmark in the accent, or a filled
+dot in the accent in the same place, only while the button is selected (saved), the unsaved plus always Spotify's
+(SGRPlainCheck.x, SGRAddGlyphFor). With nothing stored, or a value that is none of the three, it follows the old switch
 (`spotifyglass.redesign.plainCheck`: Plain checkmark when on, Spotify's when not; SGRSavedMarkFrom), which is read and
-never written or removed. The Player page's Add button, on any style but Off, still wins in the player. The button's action, its selected
+never written or removed. The Player page's Star add button still wins in the player. The button's action, its selected
 state, size and accessibility label stay Spotify's, and the mark follows the selected state on every set and layout, so
 a reused row or a song unsaved gets the right glyph back. Checked against harness/appearance-page/ (rows-check: the
-defaults, out of range values, the old switch carried over and left alone), harness/player-refinements/ (`dot`, `saved-heart`) and
+defaults, out of range values, the old switch carried over and left alone), harness/player-refinements/ (`dot`) and
 harness/glass-choices/ (an iOS 26 simulator: each material and tint, touch response on and off judged from screenshots
 held against at rest, Reduce Transparency, and Dot over a list scrolled for reuse, unsaved and saved again). Hide explicit badge
 (off, `spotifyglass.hideExplicit`, Native/Appearance/ExplicitBadge.x) ends the native look's list; in the redesign it is
@@ -2706,12 +2679,12 @@ Picture-aware photo and Monthly listeners in About (`spotifyglass.redesign.artis
 under the name is omitted from the first layout when enabled, since Spotify's About already shows the count.
 Turning on Hide About keeps the line under the name; ArtistSections.x,
 harness/artist/listeners-check.py). The Player page leads with a pinned miniature of the whole player showing the
-current or last song (480 pt, shrinking to 236 pt as the page scrolls, opaque above the rows; with Add button on any
-style but Off, its star, plus or heart before the ⋯, redrawn as soon as a style is picked), whose Without a clip
+current or last song (480 pt, shrinking to 236 pt as the page scrolls, opaque above the rows; with Star add button on,
+the star before the ⋯ as the player draws it), whose Without a clip
 pill previews the selected Animated fallback without sending a playback command
 (PlayerSettings.m; preview lookups are tied to the shown track and torn down with the page, SGRPlayerMotionPreviewStop,
 SGRPlayerVisualiserPreviewStop; harness/player/settings-check.sh). Its Buttons card has Shuffle, Repeat and Video chips.
-The Controls section has Lyrics Line, Rolling time digits, Add button and Music app icons beside Header glass, Volume and Follow the cover.
+The Controls section has Lyrics Line, Rolling time digits, Star add button and Music app icons beside Header glass, Volume and Follow the cover.
 Volume keeps MPVolumeView for local playback. On a volume-capable remote device, Spotify's own Connect aggregator
 selects a matching slider backed by its Connect volume service (Redesigned/Player/PlayerConnectVolume.x).
 Hardware buttons remain entirely Spotify's: local outputVolume deltas cannot represent presses at the phone's

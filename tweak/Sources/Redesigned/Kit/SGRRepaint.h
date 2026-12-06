@@ -1,16 +1,6 @@
 // The areas the redesign stripped and SGRRepaint.x keeps transparent when Spotify repaints them, each
 // set by the part of the redesign that owns it.
 #import <UIKit/UIKit.h>
-#import <objc/runtime.h>
-
-static inline const void *SGRClearPaintKey(void) { return sel_registerName("sgr_clearLegacyPaint"); }
-static inline void SGRHoldClear(UIView *view) {
-    if (!view) return;
-    if (!objc_getAssociatedObject(view.layer, SGRClearPaintKey()))
-        objc_setAssociatedObject(view.layer, SGRClearPaintKey(), @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (view.backgroundColor || view.layer.backgroundColor) view.backgroundColor = nil;
-    if (view.opaque) view.opaque = NO;
-}
 
 extern __weak UIView *sgr_nowPlayingRoot;   // Redesigned/NowPlayingBar/NowPlayingBar.x, the bar
 // Every view in the bar Spotify painted as a card, learned from the album-color paint, which goes clear. The bar

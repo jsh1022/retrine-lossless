@@ -155,69 +155,7 @@ static SGBulkWrite bulk(NSString *track, SGLyricsResult *sheet, SGLyricsLease *l
     pump(^BOOL{return result>=0;}); return result;
 }
 static NSURL *heldDirectory;
-static void checkInventoryBatch(void) {
-    NSURL *dir = temp();
-    SGLyricsStoreConfigureForTests(dir, 32, 1024*1024);
-    SEL sel = @selector(contentsOfDirectoryAtURL:includingPropertiesForKeys:options:error:);
-    Method method = class_getInstanceMethod(NSFileManager.defaultManager.class, sel);
-    IMP original = method_getImplementation(method);
-    __block NSUInteger scans = 0;
-    IMP probe = imp_implementationWithBlock(^NSArray *(NSFileManager *manager, NSURL *url, NSArray *keys,
-                                                       NSDirectoryEnumerationOptions options, NSError **error) {
-        if ([url isEqual:dir]) scans++;
-        return ((id (*)(id,SEL,id,id,NSUInteger,NSError **))original)(manager,sel,url,keys,options,error);
-    });
-    method_setImplementation(method,probe);
-    SGLyricsResult *sheet = SGLyricsResult.new;
-    sheet.karaokeLines = @[line(@"Offline",1000)];
-    for (unsigned i=0; i<16; i++) {
-        NSString *track = @(i).stringValue;
-        CHECK(bulk(track,sheet,SGLyricsLease.new) == SGBulkWritten);
-        __block BOOL seen = NO;
-        SGLyricsStoreInventory(@[track], ^(NSSet *found,unsigned long long room) {
-            CHECK([found containsObject:track] && room); seen = YES;
-        });
-        pump(^BOOL { return seen; });
-    }
-    CHECK(scans == 1);
-    method_setImplementation(method,original);
-    imp_removeBlock(probe);
-    CHECK([NSFileManager.defaultManager removeItemAtURL:dir error:nil]);
-}
 static dispatch_semaphore_t retiredDuringWrite;
-static void checkDeletionDuringPublication(void) {
-    NSURL *dir = temp();
-    SGLyricsStoreConfigureForTests(dir,2,1024*1024);
-    SGLyricsResult *sheet = SGLyricsResult.new;
-    sheet.karaokeLines = @[line(@"Offline",1000)];
-    CHECK(bulk(@"old",sheet,SGLyricsLease.new) == SGBulkWritten);
-    NSURL *old = files(dir).firstObject;
-    __block BOOL deleted = NO, invalidated = NO;
-    id observer = [NSNotificationCenter.defaultCenter addObserverForName:SGLyricsStoreChanged object:nil queue:nil
-        usingBlock:^(NSNotification *note) { if (!note.object) invalidated = YES; }];
-    SEL sel = @selector(writeToURL:options:error:);
-    Method method = class_getInstanceMethod(NSData.class,sel);
-    IMP original = method_getImplementation(method);
-    IMP probe = imp_implementationWithBlock(^BOOL (NSData *data, NSURL *url, NSDataWritingOptions options, NSError **error) {
-        BOOL wrote = ((BOOL (*)(id,SEL,NSURL *,NSDataWritingOptions,NSError **))original)(data,sel,url,options,error);
-        if (wrote && [url.lastPathComponent isEqual:@".pending"])
-            deleted = [NSFileManager.defaultManager removeItemAtURL:old error:nil];
-        return wrote;
-    });
-    method_setImplementation(method,probe);
-    SGBulkWrite result = bulk(@"new",sheet,SGLyricsLease.new);
-    method_setImplementation(method,original);
-    imp_removeBlock(probe);
-    [NSNotificationCenter.defaultCenter removeObserver:observer];
-    CHECK(deleted && invalidated && result == SGBulkWritten);
-    __block BOOL inventoried = NO;
-    SGLyricsStoreInventory(@[@"old",@"new"], ^(NSSet *present,unsigned long long room) {
-        CHECK([present isEqual:[NSSet setWithObject:@"new"]] && room > 0);
-        inventoried = YES;
-    });
-    pump(^BOOL { return inventoried; });
-    CHECK([NSFileManager.defaultManager removeItemAtURL:dir error:nil]);
-}
 static dispatch_block_t retireWhileWriting;
 static IMP createDirectory;
 static BOOL holdDirectory(id self,SEL sel,NSURL *url,BOOL intermediates,NSDictionary *attributes,NSError **error) {
@@ -305,8 +243,6 @@ static void checkPlaybackPruneCancellation(void) {
 int main(void) {
     @autoreleasepool {
         checkPlaybackPruneCancellation();
-        checkInventoryBatch();
-        checkDeletionDuringPublication();
         checkBulkOwnership();
         checkTranslationLanguage();
         SGKaraokeLine *lead = line(@"Hello", 1000);
@@ -502,14 +438,13 @@ int main(void) {
                 method_setImplementation(method, probe);
                 SGLyricsStoreSave(@"2", @[line(@"Replacement", 0)], nil);
                 CHECK([load(@"2", NULL).firstObject.words.firstObject.text isEqual:@"Replacement"]);
-                CHECK(scans == 0);
+                CHECK(scans == 1);
                 failScan = YES;
-                SGLyricsStoreConfigureForTests(dir, 4, 1024 * 1024);
                 SGLyricsStoreSave(@"overflow", small, nil);
                 CHECK(!load(@"overflow", NULL));
                 method_setImplementation(method, original);
                 imp_removeBlock(probe);
-                CHECK(scans == 1 && files(dir).count == 4);
+                CHECK(scans == 2 && files(dir).count == 4);
                 // An unwritable destination in the same full store cannot trigger pruning.
                 NSURL *blocked = [dir URLByAppendingPathComponent:[HarnessLegacySHA256([@"blocked" dataUsingEncoding:NSUTF8StringEncoding])
                     stringByAppendingPathExtension:@"plist"]];

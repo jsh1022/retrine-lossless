@@ -127,33 +127,14 @@ final class SGRHomeFeed: NSObject {
                 return list.displayStyle == .collection ? list.children.first?.value : nil
             }
         }
-        var fridayIDs = Set<String>()
         let headings = firstItems.map { identifier -> Any in
             guard let first = identifier as? AnyHashable,
                   let entry = byItem[first], let item = child(entry, "item"),
                   let configuration = child(item, "configuration"), let props = child(configuration, "props"),
                   Mirror(reflecting: props).displayStyle == .enum else { return NSNull() }
-            let element = Mirror(reflecting: props).children.first
-            var result: [Any] = [element?.label ?? "", parts(props: props) ?? []]
-            if wanted != nil, let element, let id = some(child(element.value, "sectionID")) as? String, !id.isEmpty {
-                if element.label == "fullBleedBanner" {
-                    result.append(id)
-                    if let urls = child(element.value, "primaryQueryURLs") as? [URL],
-                       urls.contains(where: { $0.absoluteString == "spotify:watch-feed:new-music-friday" }) {
-                        fridayIDs.insert(id)
-                    }
-                } else if element.label == "animationBanner", let type = child(element.value, "type"),
-                          Mirror(reflecting: type).displayStyle == .enum, String(describing: type) == "newMusicFriday" {
-                    fridayIDs.insert(id)
-                }
-            }
-            return result
+            return [Mirror(reflecting: props).children.first?.label ?? "", parts(props: props) ?? []] as [Any]
         }
-        return headings.enumerated().map { section, entry -> Any in
-            guard let fields = entry as? [Any], fields.count == 3, let id = fields[2] as? String else { return entry }
-            return fridayIDs.contains(id) || id == "new-music-friday" || id == "spotify:watch-feed:new-music-friday"
-                ? [fields[0], fields[1], IndexPath(item: 0, section: section)] : Array(fields.prefix(2))
-        } as NSArray
+        return headings as NSArray
     }
 
     @objc(headingsOf:) static func headings(of page: AnyObject?) -> NSArray? {

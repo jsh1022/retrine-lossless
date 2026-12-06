@@ -26,8 +26,6 @@ NSData *SGRFluidGradeTable(int side);
 @property (nonatomic, readonly) BOOL hasPresentedCover;
 // Flowing, or held still where it is. Off to begin with.
 @property (nonatomic) BOOL moving;
-@property (nonatomic, readonly) BOOL rendering;
-@property (nonatomic, copy) dispatch_block_t renderingChanged;
 // Hidden by its owner: nothing is drawn, not even a running transition, until it is NO again.
 @property (nonatomic) BOOL held;
 // The Speed and Warp settings as factors (1 is standard; Warp 0 leaves a picture turning, nothing flowing).

@@ -333,8 +333,6 @@ static UIView *byIdentifier(UIView *root, NSString *identifier) {
     return nil;
 }
 
-#import "loaded-credit-check.h"
-
 static UIImage *artwork(void) {
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(300, 300)];
     // The scanner's pale border along the bottom is all the Kit's palette reads.
@@ -676,9 +674,7 @@ static NSString *trailingLabel(UIView *root) {
         cell.backgroundColor = [UIColor colorWithWhite:0.07 alpha:1];
         [collection addSubview:cell];
         UIView *content = box(cell.contentView, MockRetrievalListStructuredDataView.class, cell.contentView.bounds, nil);
-        Class rowClass = [NSProcessInfo.processInfo.arguments containsObject:@"verify-loaded-credit"]
-            ? _TtCE16Encore_LayoutKitO16EncoreFoundation6Encore7ListRow.class : UIView.class;
-        UIView *row = box(content, rowClass, content.bounds, @"Components.UI.RetrievalRowElementUI");
+        UIView *row = box(content, UIView.class, content.bounds, @"Components.UI.RetrievalRowElementUI");
         row.backgroundColor = [UIColor colorWithWhite:0.07 alpha:1];
         UILabel *constrainedTitle = label(row, CGRectMake(16, 8, W - 90, 18), track[0], 13, UIColor.whiteColor, @"EncoreConsumerMobile.View.Granular.Title");
         if (barsCase && trackCells.count == 2) {
@@ -892,11 +888,6 @@ static NSString *trailingLabel(UIView *root) {
               (unsigned long)drawnCount);
         NSLog(@"[harness] reused, laid out again: row %@", rowState(trackCells[0]));
     });
-
-    if ([NSProcessInfo.processInfo.arguments containsObject:@"verify-loaded-credit"])
-        layoutWhen(@"loaded credit cell mounted", ^BOOL { return trackCells[1].window != nil; }, ^{
-            verifyLoadedCredit(trackCells[1]);
-        });
 
     // `verify-badge`: a row that draws its explicit badge again after the title keeps that picture while the
     // source badge looks the same, and draws it anew for a size, appearance or badge change and after reuse; reused

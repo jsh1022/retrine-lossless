@@ -157,15 +157,11 @@ static CGFloat fitScale(UIFontWeight weight) {
 %end
 %end
 
-// Nothing stored is Spotify's font in the native look and San Francisco in the redesign, which draws its own text in
-// it: two families on one screen read as wrong next to the Music app. A stored choice, Spotify's included, wins.
-static SGAppFont defaultFont(void) {
-    return SGRedesignedUI() ? SGAppFontSystem : SGAppFontSpotify;
-}
-
+// Leave Spotify's own text alone in the redesign. Keep the stored Native choice for when that look is active.
 SGAppFont SGAppFontChosen(void) {
-    NSInteger font = SGInt(SGKeyAppFont, defaultFont());
-    return font >= SGAppFontSpotify && font <= SGAppFontLibrary ? font : defaultFont();
+    if (SGRedesignedUI()) return SGAppFontSpotify;
+    NSInteger font = SGInt(SGKeyAppFont, SGAppFontSpotify);
+    return font >= SGAppFontSpotify && font <= SGAppFontLibrary ? font : SGAppFontSpotify;
 }
 
 SGAppFont SGAppFontDrawn(void) {

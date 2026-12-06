@@ -543,60 +543,6 @@ int main(void) {
         sg_spotifyFadeForced = nil;
         runFor(.25);
 
-        for (int native = 0; native <= 1; native++) {
-            sg_fadeChoice = @2;
-            sg_player.state = state(a, @[], @[], NO);
-            sg_positionMs = 85000;
-            if (native) sg_player.state.sleepTimer = spotifyTimer(2, 0);
-            else SGSetSleepTimer(SGSleepTimerEndOfTrack, 0);
-            runFor(.25);
-            sg_player.state.isPaused = YES;
-            runFor(0);
-            if (native) {
-                SGSetSleepTimer(SGSleepTimerAtTime, 1200);
-                runFor(0);
-                CHECK(sg_gain == 1, "Retrine owns gain while Spotify's track fade is paused");
-                SGSetSleepTimer(SGSleepTimerOff, 0);
-                CHECK(near(sg_gain, .031623), "cancel hands the parked fade its gain without a report");
-                NSUInteger writes = gainWrites;
-                asks = sg_playerAsks;
-                HarnessClockAdvance(60);
-                CHECK(asks == sg_playerAsks && gainWrites == writes, "gain handback leaves the paused Spotify watch parked");
-                sg_player.state.isPaused = NO;
-                runFor(0);
-                CHECK(near(sg_gain, .031623), "Spotify resumes from the restored fade level");
-                sg_player.state.isPaused = YES;
-                runFor(0);
-            }
-            for (int unknown = 0; unknown <= 1; unknown++) {
-                if (unknown) { sg_player.state.duration = 0; runFor(0); }
-                NSUInteger writes = gainWrites;
-                asks = sg_playerAsks;
-                HarnessClockAdvance(60);
-                CHECK(asks == sg_playerAsks && gainWrites == writes && near(sg_gain, unknown ? 1 : .031623),
-                      "stopped relative timer reconciles once, then neither wakes nor writes gain");
-            }
-            sg_player.state.isPaused = NO;
-            sg_player.state.duration = 100;
-            sg_positionMs = 90000;
-            runFor(.25);
-            CHECK(near(sg_gain, .01), "resumed relative timer follows a seek inside its fade");
-            NSInteger before = sg_player.pauses;
-            sg_positionMs = 99800;
-            runFor(.25);
-            sg_player.state.isPaused = YES;
-            runFor(1.5);
-            CHECK(sg_gain == 1 && sg_player.pauses == before + !native, "relative fade expires and restores without duplicate pause");
-        }
-        sg_player.state = state(a, @[], @[], NO);
-        sg_player.state.isPaused = YES;
-        SGSetSleepTimer(SGSleepTimerAtTime, 15);
-        HarnessClockAdvance(5);
-        CHECK(near(sg_gain, .01), "paused transport does not park a wall fade");
-        SGSetSleepTimer(SGSleepTimerOff, 0);
-        sg_player.state.isPaused = NO;
-        sg_fadeChoice = @1;
-
         // Both clocks put the fade 50 s from set. Sleep suspends the relative
         // timer, not the song or wall clock. The resume report changes no deadline.
         for (BOOL native = NO; ; native = YES) {

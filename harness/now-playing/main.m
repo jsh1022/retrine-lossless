@@ -217,23 +217,17 @@ void harnessReading(SGRLyricsReading reading, BOOL leads) {
 }
 NSString *harnessSongLanguage;
 NSString *SGLyricsTrackLanguage(NSString *trackID) { return harnessSongLanguage; }
-static NSUInteger languageDetections;
-NSString *SGLyricsDetectedLanguage(NSArray<SGKaraokeLine *> *lines) { languageDetections++; return nil; }
+NSString *SGLyricsDetectedLanguage(NSArray<SGKaraokeLine *> *lines) { return nil; }
 NSNotificationName const SGLyricsLanguageDidChangeNotification = @"harness.lyricsLanguageChanged";
 NSNotificationName const SGLyricsTranslationSavedNotification = @"spotifyglass.lyricsTranslationSaved";
 NSNotificationName const SGLyricsTranslationsDidChangeNotification = @"spotifyglass.lyricsTranslationsDidChange";
 
-NSUInteger harnessTimingReads;
-@interface CountedLine : SGKaraokeLine @end
-@implementation CountedLine
-- (SGKaraokeTiming)timing { harnessTimingReads++; return super.timing; }
-@end
 SGKaraokeLine *lineOf(NSString *text, NSInteger start, NSInteger end) {
     SGKaraokeWord *word = [SGKaraokeWord new];
     word.text = text;
     word.start = start;
     word.end = end;
-    SGKaraokeLine *line = [CountedLine new];
+    SGKaraokeLine *line = [SGKaraokeLine new];
     line.words = @[word];
     line.start = start;
     line.end = end;
@@ -623,23 +617,6 @@ static void pronunciation(void) {
     check([sg_system[MPMediaItemPropertyArtist] isEqual:@"안녕"], @"uncached reading leaves the original visible until its worker completes");
     HARNESS_AWAIT([sg_system[MPMediaItemPropertyArtist] isEqual:@"annyeong"]);
     check([sg_system[MPMediaItemPropertyArtist] isEqual:@"annyeong"], @"completed offline reading refreshes the paused artist row");
-    NSDictionary *native = spotifyInfo(@"Song", 0, 1);
-    MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo = native;
-    NSUInteger detections = languageDetections, timing = harnessTimingReads;
-    SEL copy = @selector(mutableCopyWithZone:);
-    Method method = class_getInstanceMethod(native.class,copy);
-    IMP original = method_getImplementation(method);
-    __block NSUInteger builds = 0;
-    IMP probe = imp_implementationWithBlock(^NSMutableDictionary *(id object, NSZone *zone) {
-        if (object == native) builds++;
-        return ((id (*)(id,SEL,NSZone *))original)(object,copy,zone);
-    });
-    method_setImplementation(method,probe);
-    for (unsigned i=0;i<10;i++) HarnessFireRow();
-    method_setImplementation(method,original);
-    imp_removeBlock(probe);
-    check(languageDetections == detections && timing == harnessTimingReads && !builds,
-          @"unchanged romanised row performs no sheet timing, detection or dictionary copies");
     sg_reading = SGRLyricsReadingNone;
     sg_readingLeads = NO;
     sg_lines = was;

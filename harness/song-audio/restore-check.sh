@@ -14,7 +14,6 @@ xcrun clang -target arm64-apple-ios17.0-macabi -isysroot "$sdk" -fobjc-arc \
 xcrun clang -target arm64-apple-ios17.0-macabi -isysroot "$sdk" -iframework "$sdk/System/iOSSupport/System/Library/Frameworks" \
     -fobjc-arc -Wno-deprecated-declarations -I"$out" -I"${SONGS_DIR:-$src/Shared/Player}" -I"$src/Shared/Player" -I"$src" \
     "$here/restore-check.m" "$src/Shared/Lossless/SGPCMReplacement.m" "$out/Menu.gen.m" "$src/Core/SGViewTree.m" "$here/../shared/lyrics-pip-disabled.m" "$out/dsp.o" \
-    "$here/../shared/player-panel-disabled.m" \
     -framework AudioToolbox -framework Foundation -framework UIKit -framework QuartzCore -framework CoreGraphics -o "$out/restore"
 for order in dj-mute report mixer manual race rollback seek neutral anchor continuity notification follows direct reconnect commit-generation dormant; do
     "$out/restore" "dev.retrine.restore.$(basename "$out")" "$order"

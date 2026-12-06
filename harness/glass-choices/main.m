@@ -24,8 +24,6 @@
 #import <objc/runtime.h>
 #import <UIKit/UIKit.h>
 #import "Core/SGPrefs.h"
-#import "Core/SGGlass.h"
-#import "Core/SGViewTree.h"
 #import "Redesigned/Kit/SGRGlass.h"
 #import "Redesigned/Kit/SGRAccent.h"
 #import "Redesigned/Kit/SGRRefinements.h"
@@ -34,7 +32,6 @@
 
 void SGHarnessHold(UIWindow *window, CGPoint point, NSTimeInterval seconds);
 void SGHarnessTap(UIWindow *window, CGPoint point);
-void SGHarnessDrag(UIWindow *window, CGPoint from, CGPoint to, NSTimeInterval seconds);
 
 static const NSTimeInterval kShotHold = 2.0, kHoldSeconds = 3.0;
 static NSUInteger sg_checks;
@@ -42,13 +39,10 @@ static NSUInteger sg_checks;
 
 #pragma mark - test doubles for the Kit around the code under test
 
-BOOL SGRedesignedUI(void) { return ![NSUserDefaults.standardUserDefaults boolForKey:@"harness.native"]; }
-BOOL SGRedesignAvailable(void) { return ![NSUserDefaults.standardUserDefaults boolForKey:@"harness.below26"]; }
-extern NSUInteger legacyBackdrops, rejectedMeshWrites;
+BOOL SGRedesignedUI(void) { return YES; }
 // The system's setting cannot be switched from inside the app; the launch argument stands in for it at launch, and a
 // scene may switch it off as the listener would.
 static BOOL sg_reduceTransparency;
-BOOL UIAccessibilityIsReduceTransparencyEnabled(void) { return sg_reduceTransparency; }
 BOOL SGRReduceTransparency(void) { return sg_reduceTransparency; }
 BOOL SGRReduceMotion(void) { return UIAccessibilityIsReduceMotionEnabled(); }
 UIColor *SGRSolidGlassFill(void) { return [UIColor colorWithWhite:1 alpha:0.16]; }
@@ -274,10 +268,6 @@ static void touchScene(UIWindow *window) {
         ^NSTimeInterval { SGHarnessHold(window, middle, kHoldSeconds); return 1.2; },
         ^NSTimeInterval {
             CHECK(button.isTracking && button.isHighlighted, @"held: the button is not tracking the finger");
-            if (!SGRedesignAvailable()) {
-                BOOL lifts = [argument(@"harness.wantInteractive") boolValue] && !UIAccessibilityIsReduceMotionEnabled();
-                CHECK(CATransform3DIsIdentity(button.layer.sublayerTransform) != lifts, @"held Legacy glass ignored the launch touch policy");
-            }
             return shot([NSString stringWithFormat:@"touch-%@-held", mode]);
         },
         ^NSTimeInterval { return kHoldSeconds; },
@@ -506,124 +496,6 @@ static void rowsScene(UIWindow *window) {
 
 #pragma mark - the app
 
-@interface RendererButton : UIButton <UIScrollViewDelegate>
-@end
-@implementation RendererButton
-- (void)scrollViewDidEndDragging:(UIScrollView *)view willDecelerate:(BOOL)decelerate {
-    CHECK(view.contentOffset.y > 0, @"button blocked scrolling");
-    pass(@"renderer");
-}
-@end
-
-static void rendererScene(UIWindow *window) {
-    NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
-    UIView *root = window.rootViewController.view;
-    UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:root.bounds];
-    scroll.contentSize = CGSizeMake(root.bounds.size.width, root.bounds.size.height * 2);
-    [root addSubview:scroll];
-    RendererButton *button = [RendererButton buttonWithType:UIButtonTypeCustom];
-    button.isAccessibilityElement = YES;
-    button.accessibilityLabel = @"Play";
-    [button setTitle:@"Play" forState:UIControlStateNormal];
-    button.frame = CGRectMake(100, 200, 60, 60);
-    [scroll addSubview:button];
-    scroll.delegate = button;
-    __block NSUInteger accessibilityActions = 0;
-    UIAction *action = [UIAction actionWithHandler:^(UIAction *sender) { accessibilityActions++; }];
-    [button addAction:action forControlEvents:UIControlEventTouchUpInside];
-    BOOL nativeActivation = [button accessibilityActivate];
-    NSUInteger nativeActions = accessibilityActions;
-    if (!SGRedesignedUI() || SGRedesignAvailable()) {
-        UIView *pane = SGGlassFor(root, &kCapsuleKey);
-        CHECK([pane isKindOfClass:UIVisualEffectView.class] && !SGLegacyGlassAvailable() && !legacyBackdrops, @"system renderer queried Legacy");
-        pass(@"renderer");
-    }
-    UIView *generic = SGGlassFor(root, &kCapsuleKey);
-    generic.frame = CGRectMake(0, 0, 90, 30);
-    UIView *shape = SGRGlassInside(button, &kCircleKeys[0], 52);
-    if (![store boolForKey:SGKeyLegacyGlass]) {
-        for (UIView *pane in @[generic, shape])
-            CHECK([pane isKindOfClass:UIVisualEffectView.class] && [((UIVisualEffectView *)pane).effect isKindOfClass:UIBlurEffect.class],
-                  @"Legacy glass was not opt-in");
-        CHECK(!legacyBackdrops, @"default blur probed private graphics");
-        pass(@"renderer");
-    }
-    if ([store boolForKey:@"harness.failLiveMesh"]) {
-        CHECK([shape isKindOfClass:SGLegacyGlassView.class], @"the disposable probe should succeed");
-        [shape layoutIfNeeded];
-        UIView *replacement = SGRGlassInside(button, &kCircleKeys[0], 52);
-        CHECK(rejectedMeshWrites == 1 && !SGLegacyGlassAvailable(), @"the live rejection was not remembered");
-        CHECK([replacement isKindOfClass:UIVisualEffectView.class] && [((UIVisualEffectView *)replacement).effect isKindOfClass:UIBlurEffect.class]
-              && replacement.overrideUserInterfaceStyle == UIUserInterfaceStyleDark, @"failed live mesh was not replaced by dark blur");
-        pass(@"renderer");
-    }
-    if ([store boolForKey:@"harness.failMesh"]) {
-        for (UIView *view in @[generic, shape]) {
-            CHECK([view isKindOfClass:UIVisualEffectView.class] && [((UIVisualEffectView *)view).effect isKindOfClass:UIBlurEffect.class]
-                  && view.overrideUserInterfaceStyle == UIUserInterfaceStyleDark, @"rejected mesh left a blank or light pane");
-        }
-        CHECK(!SGLegacyGlassAvailable() && legacyBackdrops == 1 && rejectedMeshWrites == 1, @"expected a single rejected private mesh write");
-        sg_reduceTransparency = YES;
-        [NSNotificationCenter.defaultCenter postNotificationName:UIAccessibilityReduceTransparencyStatusDidChangeNotification object:nil];
-        CHECK(!((UIVisualEffectView *)generic).effect && CGColorGetAlpha(generic.backgroundColor.CGColor) == 1, @"mounted fallback did not turn solid");
-        sg_reduceTransparency = NO;
-        [NSNotificationCenter.defaultCenter postNotificationName:UIAccessibilityReduceTransparencyStatusDidChangeNotification object:nil];
-        CHECK([((UIVisualEffectView *)generic).effect isKindOfClass:UIBlurEffect.class] && !((UIVisualEffectView *)generic).contentView.hidden, @"mounted fallback did not restore dark blur");
-        pass(@"renderer");
-    }
-    for (UIView *view in @[generic, shape]) {
-        CHECK([view isKindOfClass:SGLegacyGlassView.class] && ((SGLegacyGlassView *)view).clear, @"missing Clear legacy material: %@", view);
-        CGFloat white, alpha;
-        CHECK([((SGLegacyGlassView *)view).contentView.backgroundColor getWhite:&white alpha:&alpha] && white == 0 && alpha > 0, @"missing dark tint");
-    }
-    SGLegacyGlassView *lens = (id)shape;
-    [lens layoutIfNeeded];
-    CALayer *backdrop = lens.layer.sublayers.firstObject;
-    CHECK([backdrop valueForKey:@"meshTransform"] != nil, @"live pane lacks refraction");
-    lens.clear = NO;
-    lens.blurRadius = 7.25;
-    lens.clear = YES;
-    CHECK(fabs([[backdrop.filters.lastObject valueForKey:@"inputRadius"] doubleValue] - 1.2) < 1e-5, @"clear blur radius");
-    lens.clear = NO;
-    CHECK([[backdrop.filters.lastObject valueForKey:@"inputRadius"] doubleValue] == 7.25, @"regular lost the custom radius");
-    NSUInteger before = button.gestureRecognizers.count;
-    UIView *paint = [[UIView alloc] initWithFrame:CGRectMake(0,0,80,30)];
-    paint.backgroundColor = UIColor.redColor;
-    [root addSubview:paint];
-    UIColor *tint = lens.contentView.backgroundColor;
-    SGStripBackgrounds(root);
-    CHECK(!paint.layer.backgroundColor && CGColorEqualToColor(lens.contentView.layer.backgroundColor, tint.CGColor), @"bar sweep erased Legacy tint or retained ordinary paint");
-    sg_reduceTransparency = YES;
-    [NSNotificationCenter.defaultCenter postNotificationName:UIAccessibilityReduceTransparencyStatusDidChangeNotification object:nil];
-    SGStripBackgrounds(root);
-    for (SGLegacyGlassView *solid in @[generic, shape]) {
-        CGFloat solidWhite, solidAlpha;
-        CHECK(solid.window == window && solid.contentView.hidden && [solid.backgroundColor getWhite:&solidWhite alpha:&solidAlpha]
-              && solidAlpha == 1 && solidWhite < 0.5, @"mounted pane did not keep opaque dark fill");
-    }
-    CHECK(backdrop.hidden, @"solid pane still samples its backdrop");
-    BOOL interactive = [store boolForKey:SGRKeyGlassInteractive];
-    CHECK(before == button.gestureRecognizers.count + (interactive ? 1 : 0), @"solid replacement retained a decorative recognizer");
-    sg_reduceTransparency = NO;
-    [NSNotificationCenter.defaultCenter postNotificationName:UIAccessibilityReduceTransparencyStatusDidChangeNotification object:nil];
-    CHECK(!generic.backgroundColor && !((SGLegacyGlassView *)generic).contentView.hidden && !shape.backgroundColor && !lens.contentView.hidden &&
-          !backdrop.hidden && [backdrop valueForKey:@"meshTransform"] && button.gestureRecognizers.count == before, @"mounted material or press did not return");
-    CGPoint point = [window convertPoint:button.accessibilityActivationPoint fromCoordinateSpace:window.screen.coordinateSpace];
-    CHECK([window hitTest:point withEvent:nil] == button && button.isAccessibilityElement && button.userInteractionEnabled, @"pane stole button interaction");
-    CHECK([button accessibilityActivate] == nativeActivation && accessibilityActions == 2 * nativeActions, @"glass changed UIKit accessibility activation");
-    [button removeAction:action forControlEvents:UIControlEventTouchUpInside];
-    __block NSUInteger activations = 0;
-    [button addAction:[UIAction actionWithHandler:^(UIAction *action) {
-        if (++activations == 1) dispatch_async(dispatch_get_main_queue(), ^{
-            SGHarnessDrag(window, point, CGPointMake(point.x, point.y - 120), 0.3);
-        });
-    }] forControlEvents:UIControlEventTouchUpInside];
-    SGHarnessTap(window, point);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
-        HARNESS_FAIL(@"tap/scroll did not complete (%lu activations)", (unsigned long)activations);
-    });
-}
-
 @interface GlassChoicesApp : UIResponder <UIApplicationDelegate>
 @property (nonatomic, strong) UIWindow *window;
 @end
@@ -638,8 +510,7 @@ static void rendererScene(UIWindow *window) {
     NSString *scene = argument(@"harness.scene");
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (!self.window.windowScene) HARNESS_FAIL(@"the window never joined a scene");
-        if ([scene isEqualToString:@"renderer"]) rendererScene(self.window);
-        else if ([scene isEqualToString:@"glass"]) glassScene(self.window);
+        if ([scene isEqualToString:@"glass"]) glassScene(self.window);
         else if ([scene isEqualToString:@"touch"]) touchScene(self.window);
         else if ([scene isEqualToString:@"rows"]) rowsScene(self.window);
         else HARNESS_FAIL(@"unknown scene %@", scene);

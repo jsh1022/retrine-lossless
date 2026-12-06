@@ -16,7 +16,7 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -O1 -g -Wall -We
     -I "$SRC" \
     "$HERE/check.m" "$SRC/Settings/SGSettingsIndex.m" "$SRC/Settings/SGModPage.m" "$SRC/Settings/SGPage.m" \
     "$SRC/Settings/SGPageStyle.m" "$SRC/Settings/SGGlowSwitch.m" "$SRC/Core/SGLocalize.m" "$SRC/Core/SGPrefs.m" \
-    "$SRC/Core/SGLog.m" "$SRC/Core/SGFlagForce.m" "$SRC/Core/SGUIMode.m" "$SRC/Core/SGViewTree.m" "$SRC"/Core/SG*Glass*.m \
+    "$SRC/Core/SGLog.m" "$SRC/Core/SGFlagForce.m" "$SRC/Core/SGUIMode.m" "$SRC/Core/SGViewTree.m" "$SRC/Core/SGGlass.m" \
     "$HERE/search-attach-stub.m" "$SRC/Shared/Player/PlayerSettings.m" -Wl,-dead_strip \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework Foundation \
     -o "$OUT/settings-search"

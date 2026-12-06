@@ -76,10 +76,8 @@ NSString *SGLyricsGeminiLanguage(void) { return sg_language; }
 NSNotificationName const SGLyricsTranslationsDidChangeNotification = @"harness.translationsDidChange";
 NSNotificationName const SGLyricsTranslationServiceSettingsDidChangeNotification = @"harness.serviceSettingsDidChange";
 UIViewController *SGTopController(void) { return nil; }
-BOOL SGRedesignedUI(void) { return YES; }
-BOOL SGRedesignAvailable(void) {
-    if (@available(iOS 26, *)) return YES;
-    return NO;
+void SGPresentDark(UIViewController *controller) {
+    controller.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
 }
 UIColor *SGRPrimary(void) { return UIColor.whiteColor; }
 UIColor *SGRTertiary(void) { return UIColor.grayColor; }

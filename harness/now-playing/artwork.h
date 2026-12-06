@@ -31,4 +31,3 @@ extern NSUInteger harnessAutomaticTranslations;
 void harnessDeliverTranslations(void);
 void harnessReading(SGRLyricsReading reading, BOOL leads);
 extern NSString *harnessSongLanguage;
-extern NSUInteger harnessTimingReads;

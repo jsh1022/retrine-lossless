@@ -139,6 +139,56 @@ static UIView *rowIn(UIView *cell) {
     return SGRFindByIdentifier(cell, @"Encore.ListRow", &kRowKey) ?: SGRFindByIdentifier(cell, @"Track.Row", &kTrackRowKey);
 }
 
+static char kChartOffsetsKey, kChartRankKey;
+static const CGFloat kChartRankInsetReduction = 4, kChartArtworkGapReduction = 4;
+
+static void restoreChartOffsets(UICollectionViewCell *cell) {
+    NSMapTable<UIView *, NSValue *> *offsets = objc_getAssociatedObject(cell, &kChartOffsetsKey);
+    if (!offsets) return;
+    for (UIView *view in offsets) view.transform = [offsets objectForKey:view].CGAffineTransformValue;
+    objc_setAssociatedObject(cell, &kChartOffsetsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+static void shiftChartView(UIView *view, CGFloat shift, NSMapTable<UIView *, NSValue *> *offsets) {
+    CGAffineTransform original = view.transform;
+    [offsets setObject:[NSValue valueWithCGAffineTransform:original] forKey:view];
+    original.tx += shift;
+    view.transform = original;
+}
+
+static UIView *chartRankIn(UICollectionViewCell *cell) {
+    return SGFindRemembered(cell, &kChartRankKey, ^BOOL(UIView *view) {
+        return SGClassNamed(view.class, @"RankIndicatorView");
+    });
+}
+
+static void tightenChartRow(UICollectionViewCell *cell) {
+    // The rank and arrow belong to Spotify's chart slot, which can appear after the parent cell starts its layout.
+    if (!chartRankIn(cell)) return;
+    [cell.contentView layoutIfNeeded];
+    UIView *rank = chartRankIn(cell);
+    UIView *row = rowIn(cell);
+    if (!row || !rank || rank.hidden || rank.alpha <= 0.01 || CGRectIsEmpty(rank.bounds)) return;
+
+    UIView *art = SGRFindByIdentifier(row, @"Encore.ImageView", &kArtKey) ?: artHolderIn(row);
+    UIView *title = SGRFindByIdentifier(row, @"Track.Row.Content.Title", NULL)
+        ?: SGRFindByIdentifier(row, @"EncoreConsumerMobile.View.Granular.Title", NULL);
+    UIView *subtitle = SGRFindByIdentifier(row, @"Track.Row.Content.Subtitle", &kSubtitleKey)
+        ?: SGRFindByIdentifier(row, @"EncoreConsumerMobile.View.Granular.Subtitle", NULL);
+    if (!art || !title) return;
+
+    BOOL rtl = row.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+    // The rank's view includes padding up to the artwork. Its outer frame does not measure the visible gap.
+    CGFloat towardLeading = rtl ? 1 : -1;
+    CGFloat contentShift = towardLeading * (kChartRankInsetReduction + kChartArtworkGapReduction);
+    NSMapTable<UIView *, NSValue *> *offsets = [NSMapTable weakToStrongObjectsMapTable];
+    shiftChartView(rank, towardLeading * kChartRankInsetReduction, offsets);
+    shiftChartView(art, contentShift, offsets);
+    shiftChartView(title, contentShift, offsets);
+    if (subtitle) shiftChartView(subtitle, contentShift, offsets);
+    objc_setAssociatedObject(cell, &kChartOffsetsKey, offsets, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 // YES when the cell holds a track row.
 static BOOL applyRow(UIView *cell) {
     clearSurface(cell);
@@ -189,14 +239,17 @@ static void updateBars(UIView *cell, UIView *row) {
 
 %hook _TtC35ListUXPlatform_FreeTierPlaylistImpl25ElementCollectionViewCell
 - (void)layoutSubviews {
-    %orig;
     UICollectionViewCell *cell = (UICollectionViewCell *)self;
+    restoreChartOffsets(cell);
+    %orig;
     if (sg_hideRecommendations && isRecommendation(cell)) {
         NSNumber *natural = objc_getAssociatedObject(cell, &kRecommendationHeightKey);
         collapseRecommendation(cell, natural ? natural.doubleValue : cell.contentView.bounds.size.height);
     } else if (objc_getAssociatedObject(cell, &kRecommendationStateKey)) {
         restoreRecommendation(cell);
     }
+    // Some Spotify chart pages put another controller between the chart's cells and the playlist header.
+    tightenChartRow(cell);
     if (!SGRPlaylistHeaderOf(cell)) { SGRForgetBarsRow(cell, SGRBarsPlaylist); return; }
     UIView *track = [cell.accessibilityIdentifier isEqual:@"Playlist.ItemCell"] ?
         SGRFindByIdentifier(cell, @"Encore.ListRow", &kRowKey) : nil;
@@ -232,7 +285,22 @@ static void updateBars(UIView *cell, UIView *row) {
     [SGRExtraCovers() forget:(UIView *)self];
     SGRForgetBarsRow((UIView *)self, SGRBarsPlaylist);
     restoreRecommendation((UICollectionViewCell *)self);
+    restoreChartOffsets((UICollectionViewCell *)self);
     %orig;
+}
+%end
+
+// A chart can install the rank after the surrounding track cell has already been laid out.
+%hook _TtC28EncoreConsumerMobile_BaseKit17RankIndicatorView
+- (void)didMoveToWindow {
+    %orig;
+    UIView *rank = (UIView *)self;
+    if (!rank.window) return;
+    for (UIView *view = rank.superview; view; view = view.superview) {
+        if (![view isKindOfClass:%c(_TtC35ListUXPlatform_FreeTierPlaylistImpl25ElementCollectionViewCell)]) continue;
+        [view setNeedsLayout];
+        break;
+    }
 }
 %end
 

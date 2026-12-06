@@ -10,7 +10,6 @@ SGRPlayerCoverCDGeometry SGRPlayerCoverCDInSlot(CGRect slot, UIUserInterfaceLayo
 @interface SGRPlayerCoverCDView : UIView
 @property(nonatomic, strong) UIImage *artwork;
 @property(nonatomic) BOOL playbackVisible;
-@property(nonatomic) CFTimeInterval rotationPhase;
 @property(nonatomic, readonly) CGPoint groupCenter;
 - (void)placeBehindSleeve:(UIView *)sleeve inSlot:(CGRect)slot;
 @end

@@ -131,17 +131,6 @@ static size_t sg_mixFrames;
 static atomic_uint_fast64_t sg_decoded;   // frames handed over
 static atomic_uint_fast64_t sg_readAt;    // where in the mix the next one comes from
 
-#if SING_BATTERY
-void HarnessThermal(NSProcessInfoThermalState state) { setThermal(state); }
-
-OSStatus HarnessPositionPull(void *unused, UInt32 frames, float *l, float *r, UInt32 *sounding) {
-    uint64_t at = atomic_fetch_add(&sg_readAt, frames);
-    for (unsigned i = 0; i < frames; ++i) l[i] = r[i] = (at + i) / 0x1p23f;
-    if (sounding) *sounding = frames;
-    return noErr;
-}
-#endif
-
 static OSStatus decoder(void *refCon, AudioUnitRenderActionFlags *flags, const AudioTimeStamp *timestamp, UInt32 bus,
                         UInt32 frames, AudioBufferList *data) {
     uint64_t at = atomic_fetch_add(&sg_readAt, frames);
@@ -536,7 +525,6 @@ static void check(OSStatus status, const char *what) {
     self.window.rootViewController = [UIViewController new];
     sg_seekResult = [NSObject new];
     sg_player = [SPTEsperantoPlayer new];
-    class_replaceMethod(object_getClass(NSProcessInfo.processInfo), @selector(thermalState), (IMP)thermalState, "q16@0:8");
 #if SING_BATTERY
     [self playerReports];
     SGHeadMotionListen(@"gestures", ^(id motion){});
@@ -547,6 +535,8 @@ static void check(OSStatus status, const char *what) {
     NSString *clock = [NSUserDefaults.standardUserDefaults stringForKey:@"clock"];
     sg_clock = [clock isEqualToString:@"restamp"] ? SGHarnessClockRestamp : [clock isEqualToString:@"decoded"] ? SGHarnessClockDecoded : SGHarnessClockReport;
     NSLog(@"[harness] Spotify's clock: %@", @[@"its last report run on", @"its last report stamped again at every read", @"reported again every 0.5 s with what was decoded"][sg_clock]);
+    // On the class processInfo really is, which may override NSProcessInfo's.
+    class_replaceMethod(object_getClass(NSProcessInfo.processInfo), @selector(thermalState), (IMP)thermalState, "q16@0:8");
     makeMix();
     NSLog(@"[harness] Sing: %@ (%@)", SGSingStatusText(), SGSingMissing() ?: @"nothing missing");
     CFTimeInterval began = CACurrentMediaTime();

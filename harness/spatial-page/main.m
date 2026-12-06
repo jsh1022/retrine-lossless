@@ -25,7 +25,6 @@
 #import "Settings/SGModPage.h"
 #import "Shared/Player/SGLastTrack.h"
 #import "Shared/Sing/Sing.h"
-#import "../harness-fail.h"
 
 extern CMAuthorizationStatus sg_motionAllowed;
 extern SGSingState sg_singState;
@@ -212,16 +211,6 @@ static void findViews(UIView *root, Class kind, NSMutableArray *found) {
         }
         NSLog(@"[harness] FAIL: Spatial voice row not found");
         exit(EXIT_FAILURE);
-    } else if ([verb isEqualToString:@"check-page"]) {
-        UINavigationController *sheet = (id)self.nav.presentedViewController;
-        HARNESS_CHECK([sheet isKindOfClass:UINavigationController.class]);
-        HARNESS_CHECK([sheet.topViewController.title isEqual:SGL(@"settings.spatial.title", @"Spatial voice")]);
-        HARNESS_CHECK(sheet.overrideUserInterfaceStyle == UIUserInterfaceStyleDark && self.nav.viewControllers.count == 1);
-        [self.nav dismissViewControllerAnimated:NO completion:^{
-            HARNESS_CHECK(!self.nav.presentedViewController);
-            puts("PASS spatial page navigation");
-            exit(0);
-        }];
     } else if ([verb isEqualToString:@"toggle"]) {
         NSArray<NSString *> *at = [value componentsSeparatedByString:@"."];
         UITableViewCell *cell = [table cellForRowAtIndexPath:[NSIndexPath indexPathForRow:at[1].integerValue inSection:at[0].integerValue]];

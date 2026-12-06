@@ -15,7 +15,7 @@
 #import "Shared/Player/SpeedPitch.h"
 #import "Shared/Player/SleepTimer.h"
 #import "Headers/SPTPlayer.h"
-#import "Shared/Lyrics/KaraokeTiming.h"
+#import "Shared/Lyrics/Lyrics.h"
 #import "Shared/LyricsTranslation/LyricsTranslation.h"
 #import "Shared/LyricsPiP/LyricsPiP.h"
 #import "Shared/LockScreenLyrics/LockScreenLyrics.h"
@@ -92,10 +92,10 @@ static BOOL sg_pipResumePending;
 static NSString *sg_translationTrack, *sg_translationLanguage;
 static NSArray<SGKaraokeLine *> *sg_translationLines;
 static NSUInteger sg_translationRevision;
-static NSUInteger sg_lineRevision;
 
 static void tick(void) API_AVAILABLE(ios(17.0));
-static BOOL sg_absentInBackground;
+// When ActivityKit last said none is showing, with the app in the background; until kRefresh on, nothing is sent.
+static NSDate *sg_noneAt;
 
 BOOL SGLiveActivityLyricsActive(void) {
     if (@available(iOS 17.0, *)) {
@@ -103,6 +103,12 @@ BOOL SGLiveActivityLyricsActive(void) {
             && !SGLyricsPiPActive() && SGLiveActivityBridge.isShowing;
     }
     return NO;
+}
+
+// In the background with none showing, as ActivityKit said within kRefresh: send() sends nothing.
+static BOOL heldBack(void) {
+    return sg_noneAt && -sg_noneAt.timeIntervalSinceNow < kRefresh
+        && UIApplication.sharedApplication.applicationState != UIApplicationStateActive;
 }
 
 // An enabled but idle owner keeps a disarmed source. A strict GCD deadline, unlike a
@@ -121,6 +127,7 @@ static NSTimeInterval send(NSString *shown, BOOL (^show)(void)) API_AVAILABLE(io
     NSTimeInterval remaining = kRefresh + sg_lastSent.timeIntervalSinceNow;
     if (sg_ageDeadline) remaining = MIN(remaining, sg_ageDeadline.timeIntervalSinceNow);
     if ([shown isEqualToString:sg_shown] && remaining > 0) return remaining;
+    sg_noneAt = nil;
     BOOL background = UIApplication.sharedApplication.applicationState != UIApplicationStateActive;
     BOOL showing = SGLiveActivityBridge.isShowing;
     NSDate *started = showing ? SGLiveActivityBridge.startedAt : nil;
@@ -137,11 +144,11 @@ static NSTimeInterval send(NSString *shown, BOOL (^show)(void)) API_AVAILABLE(io
     }
     if (!showing) {
         if (background) {
+            // Nothing to send to, and none can start in the background: asked again after kRefresh.
             static NSUInteger told;
             if (told++ < 5) SGLog(@"live activity: none showing, not sent in the background");
-            sg_absentInBackground = YES;
-            sg_shown = nil;
-            return -1;
+            sg_noneAt = [NSDate date];
+            return kRefresh;
         }
         if (sg_lastStart && -sg_lastStart.timeIntervalSinceNow < kStartRetry)
             return kStartRetry + sg_lastStart.timeIntervalSinceNow;
@@ -170,7 +177,7 @@ static NSArray<SGKaraokeLine *> *timedLinesForCard(NSString *trackID, NSArray<SG
             SGLog(@"live activity: no lyrics yet for %@", trackID);
         }
     }
-    if (lines && SGKaraokePublishedTiming(lines) == SGKaraokeTimingNone) lines = nil;
+    if (lines && SGKaraokeLinesTiming(lines) == SGKaraokeTimingNone) lines = nil;
     *none = !lines && SGKaraokeLookupEnded(trackID);
     return lines;
 }
@@ -195,48 +202,31 @@ static NSString *lyricsLine(NSString *trackID, NSInteger position, BOOL paused, 
                 return sg_timer && revision == sg_translationRevision
                     && [trackID isEqual:SGKaraokePlayingTrack()] && [language isEqual:SGLyricsGeminiLanguage()]
                     && lines == SGKaraokeLinesForTrack(trackID) && SGFlag(SGKeyLiveActivityTranslation, NO);
-            }, ^{ sg_lineRevision++; tick(); });
+            }, ^{ tick(); });
         }
     } else if (sg_translationTrack) {
         sg_translationTrack = nil;
         sg_translationRevision++;
     }
     lines = timedLinesForCard(trackID, lines, none);
-    BOOL hasPosition = position >= 0;
-    if (hasPosition) {
+    if (position >= 0) {
         position += (paused ? 0 : kRenderLeadMs) - SGKaraokeDelayMs();
+        if (!paused) *until = SGKaraokeMsToChange(lines, position, -1);
     }
     // With two voices at once, the one that came in first, and the one singing over it as the next.
-    NSInteger ms;
-    NSInteger index = SGKaraokePublishedLead(lines, position, &ms);
-    if (!paused && hasPosition) *until = ms;
-    SGKaraokeLine *current = index < 0 ? nil : lines[index];
-    BOOL nextFarOff = current && (index + 1 == (NSInteger)lines.count || lines[index + 1].start - position > SGKaraokeBreakMs);
-    BOOL rest = !current || (position > current.end + SGKaraokeBreakMs && nextFarOff);
-    static NSArray *source;
-    static NSString *track, *tag, *line, *following, *subtitle, *rawTranslation;
-    static NSUInteger revision;
-    static NSInteger lastIndex;
-    static BOOL lastRest;
-    NSString *reading = SGLyricsShownLineTag();
-    NSString *raw = SGFlag(SGKeyLiveActivityTranslation, NO) ? current.translation : nil;
-    if (line && source == lines && revision == sg_lineRevision && [track isEqual:trackID] &&
-        lastIndex == index && lastRest == rest && [tag isEqual:reading] && raw == rawTranslation) {
-        *next = following;
-        *translation = subtitle;
-        return line;
-    }
-    source = lines; revision = sg_lineRevision; track = trackID; tag = reading;
-    lastIndex = index; lastRest = rest; rawTranslation = raw;
+    NSInteger index = SGKaraokeLeadLine(lines, position);
     // Each line as the lyrics show it: the larger of the words and their pronunciation (SGLyricsShownLine).
-    *next = following = index + 1 < (NSInteger)lines.count ? SGKaraokeLineText(SGLyricsShownLine(trackID, lines, index + 1, NULL)) : @"";
-    if (rest) { subtitle = nil; return line = @"♪"; }
+    *next = index + 1 < (NSInteger)lines.count ? SGKaraokeLineText(SGLyricsShownLine(trackID, lines, index + 1, NULL)) : @"";
+    if (index < 0) return @"♪";
+    SGKaraokeLine *current = lines[index];
+    BOOL nextFarOff = index + 1 == (NSInteger)lines.count || lines[index + 1].start - position > SGKaraokeBreakMs;
+    if (position > current.end + SGKaraokeBreakMs && nextFarOff) return @"♪";
     // Under it the translation, when the card is set to show one and the line has it; else the other of the two.
     SGKaraokeLine *under = nil;
     SGKaraokeLine *shown = SGLyricsShownLine(trackID, lines, index, &under);
-    NSString *translated = raw ? SGLyricsShownTranslation(current) : nil;
-    *translation = subtitle = translated.length || !under ? translated : SGKaraokeLineText(under);
-    return line = SGKaraokeLineText(shown);
+    NSString *translated = SGFlag(SGKeyLiveActivityTranslation, NO) ? SGLyricsShownTranslation(current) : nil;
+    *translation = translated.length || !under ? translated : SGKaraokeLineText(under);
+    return SGKaraokeLineText(shown);
 }
 
 // The cover for the card, read once a track from Spotify's now playing artwork: its color, darkened so
@@ -333,7 +323,13 @@ static void tick(void) API_AVAILABLE(ios(17.0)) {
 
     NSInteger view = SGInt(SGKeyLiveActivityView, SGLiveActivityLyrics);
     BOOL paused = state.isPaused;
-    if (sg_absentInBackground) return;
+    // send() would send nothing yet, so nothing is worked out for it.
+    // The lyrics are still asked for, so they are there when it sends again.
+    if (heldBack()) {
+        if (view == SGLiveActivityLyrics && !SGKaraokeLinesForTrack(trackID)) SGKaraokeRequestLyrics(trackID);
+        wakeIn(MAX(0, kRefresh + sg_noneAt.timeIntervalSinceNow), DISPATCH_TIME_FOREVER);
+        return;
+    }
     NSString *line = @"", *next = @"", *translation = nil;
     BOOL noLyrics = NO;
     NSDate *positionDate = NSDate.date;
@@ -419,13 +415,13 @@ static void tick(void) API_AVAILABLE(ios(17.0)) {
                               withoutLyrics:withoutLyrics colors:colors accent:accent progressBar:progressBar explicitBadge:showExplicit];
     });
     dispatch_time_t lyricDeadline = DISPATCH_TIME_FOREVER;
-    if (sg_shown) {
+    if (!sg_noneAt && sg_shown) {
         if (until > 0 && isfinite(rate) && rate > 0)
             lyricDeadline = dispatch_time(sampledAt, (int64_t)(until / (1000.0 * rate) * NSEC_PER_SEC));
         if (heldStart && trackStart) wait = MIN(wait, kStartSlack + trackStart.timeIntervalSinceNow);
         if (sleepEnd) wait = MIN(wait, sleepEnd.timeIntervalSinceNow);
     }
-    wakeIn(sg_absentInBackground ? -1 : MAX(0, wait), lyricDeadline);
+    wakeIn(MAX(0, wait), lyricDeadline);
 }
 
 // A tap on a track up next: skips ahead to it, found again by its URI in case the queue moved since
@@ -555,8 +551,7 @@ void SGSetLiveActivityEnabled(BOOL on) {
         sg_shown = nil;
         sg_lastStart = nil;
         sg_ageDeadline = nil;
-        sg_absentInBackground = NO;
-        sg_lineRevision++;
+        sg_noneAt = nil;
         sg_translationTrack = nil;
         sg_translationRevision++;
         // A sleep timer runs on its own clock (SleepTimer.m) and stays set: the shortcut and the control set it
@@ -572,7 +567,7 @@ void SGSetLiveActivityEnabled(BOOL on) {
             [center addObserverForName:SGLyricsAIResultDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
                 // The lyrics view applies the saved reading in place during the notification.
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    if (sg_timer && (!note.object || [note.object isEqual:SGKaraokePlayingTrack()])) { sg_lineRevision++; tick(); }
+                    if (sg_timer && (!note.object || [note.object isEqual:SGKaraokePlayingTrack()])) tick();
                 });
             }];
             static SGActivityPlayerObserver *player;
@@ -581,7 +576,6 @@ void SGSetLiveActivityEnabled(BOOL on) {
             for (NSNotificationName name in @[UIApplicationDidBecomeActiveNotification, UIApplicationDidEnterBackgroundNotification]) {
                 [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
                     sg_shown = nil; // Reevaluate foreground-only starts and the new age limit.
-                    if ([note.name isEqual:UIApplicationDidBecomeActiveNotification]) sg_absentInBackground = NO;
                     tick();
                 }];
             }
@@ -608,14 +602,13 @@ void SGSetLiveActivityEnabled(BOOL on) {
             [center addObserverForName:@"SGLiveActivityPlay" object:nil queue:nil usingBlock:^(NSNotification *note) {
                 id uri = note.object;
                 if (![uri isKindOfClass:NSString.class]) return;
-                dispatch_async(dispatch_get_main_queue(), ^{ sg_absentInBackground = NO; playQueued(uri); tick(); });
+                dispatch_async(dispatch_get_main_queue(), ^{ playQueued(uri); });
             }];
             // The new state goes out at once rather than on the next tick, the card being slow enough to redraw.
             [center addObserverForName:@"SGLiveActivityAction" object:nil queue:nil usingBlock:^(NSNotification *note) {
                 id action = note.object;
                 if (![action isKindOfClass:NSString.class]) return;
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    sg_absentInBackground = NO;
                     runAction(action);
                     if (sg_timer) tick();
                 });
@@ -650,7 +643,7 @@ void SGSetLiveActivityEnabled(BOOL on) {
             });
         }];
         void (^lyricsChanged)(NSNotification *) = ^(NSNotification *note) {
-            if (sg_timer && (!note.object || [note.object isEqual:SGKaraokePlayingTrack()])) { sg_lineRevision++; tick(); }
+            if (sg_timer && (!note.object || [note.object isEqual:SGKaraokePlayingTrack()])) tick();
         };
         SGKaraokeObserveLinesKept(lyricsChanged);
         for (NSNotificationName name in @[SGLyricsReadingsDidChangeNotification, SGLyricsLanguageDidChangeNotification,

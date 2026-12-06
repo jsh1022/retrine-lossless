@@ -142,7 +142,7 @@ static UIImage *storedPhoto(void) {
     [self addSubview:_blur];
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     [center addObserver:self selector:@selector(reload) name:SGRPlayerPhotoDidChangeNotification object:nil];
-    [center addObserver:self selector:@selector(contrastChanged) name:UIAccessibilityDarkerSystemColorsStatusDidChangeNotification object:nil];
+    [center addObserver:self selector:@selector(updateDim) name:UIAccessibilityDarkerSystemColorsStatusDidChangeNotification object:nil];
     [self reload];
     return self;
 }
@@ -161,37 +161,22 @@ static UIImage *storedPhoto(void) {
     _blur.effect = _lyrics && _photo.image ? [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialDark] : nil;
 }
 
-- (void)contrastChanged {
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    [self updateDim];
-    [CATransaction commit];
-}
-
 - (void)updateDim {
     CGFloat dim = _photo.image ? SGRPlayerClipDim(sg_photoBright, UIAccessibilityDarkerSystemColorsEnabled(), _lyrics) : 0;
     _dim.opacity = (float)dim;
-    if (self.superview && self.superview == SGRPlayerField()) SGRBackdropInkFollow(0);
 }
 
 - (void)setLyrics:(BOOL)lyrics animated:(BOOL)animated {
     if (lyrics == _lyrics) return;
-    if (self.superview && self.superview == SGRPlayerField()) SGRBackdropInkFollow(animated ? SGRCrossfade : 0);
     _lyrics = lyrics;
     BOOL blurred = lyrics && _photo.image;
-    __weak SGRPlayerBackdropView *weakSelf = self;
-    void (^settled)(void) = ^{
-        SGRPlayerBackdropView *view = weakSelf;
-        if (view.window && !view.hidden && view.alpha > 0.01 && view.superview == SGRPlayerField()) SGRBackdropInkFollow(0);
-    };
     [CATransaction begin];
     [CATransaction setDisableActions:!animated];
     [CATransaction setAnimationDuration:SGRCrossfade];
-    if (animated) [CATransaction setCompletionBlock:settled];
     [self updateDim];
     [CATransaction commit];
     void (^apply)(void) = ^{ self->_blur.effect = blurred ? [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialDark] : nil; };
-    if (animated) SGRAnimate(SGRMotionFade, apply, ^(BOOL finished) { settled(); });
+    if (animated) SGRAnimate(SGRMotionFade, apply, nil);
     else apply();
 }
 

@@ -195,6 +195,7 @@ int main(void) {
             SGRAlbumCountsStore *unavailable = [[SGRAlbumCountsStore alloc] initWithCacheURL:failureCache
                 transport:^(NSString *path, NSData *body, SGSpotifyMetadataReply done) { done(body ? failureReply : metadata(), 200, nil); }];
             check(!load(unavailable, album), @"HTTP 200 with failed extension status is a failure");
+            check(!load(unavailable, album), @"an active failure cooldown stays a failure on a cache hit");
             NSDictionary *record = [NSDictionary dictionaryWithContentsOfURL:failureCache][album];
             check([record[@"expires"] timeIntervalSinceDate:record[@"saved"]] == 300, @"failed extension uses five-minute cooldown");
         }

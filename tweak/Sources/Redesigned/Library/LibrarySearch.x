@@ -14,8 +14,6 @@
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Library.h"
-#import "Redesigned/Kit/SGRChips.h"
-#import "Redesigned/Kit/SGRPass.h"
 
 static char kFieldKey, kCancelKey;
 
@@ -31,17 +29,13 @@ static void capsule(UIView *shape) {
 %hook _TtC28YourLibrary_YourLibraryXImpl21YourLibrarySearchView
 - (void)layoutSubviews {
     %orig;
-    UIView *header = SGRChildOfClass((UIView *)self, NSClassFromString(@"YourLibrary_YourLibraryXImpl.YourLibrarySearchHeaderView"));
+    UIView *header = SGRChildNamed((UIView *)self, @"YourLibrarySearchHeaderView");
     if (!header) return;
     SGRLibraryClearScrim(header);
     UIView *field = SGRFindByIdentifier(header, @"Components.Header.UI.Toolbar.SearchField", &kFieldKey);
     UIView *cancel = SGRFindByIdentifier(header, @"Components.Header.UI.Toolbar.ButtonContainer", &kCancelKey);
     capsule(field);
     capsule(cancel);
-    if (SGBelowiOS26()) {
-        SGRGlassFlatBox(field, NO);
-        SGRGlassFlatBox(cancel, NO);
-    }
 
     // The first pass the field had a size on: before that there is no shape to report.
     static BOOL logged;

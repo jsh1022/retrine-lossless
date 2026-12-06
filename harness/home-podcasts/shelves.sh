@@ -42,11 +42,5 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 PLIST
 codesign -f -s - "$APP" >/dev/null 2>&1
 "$APP/Contents/MacOS/home-shelves-check"
-SG_SHELF_ANIMATED=1 "$APP/Contents/MacOS/home-shelves-check"
 SG_SHELF_CASE=trailing "$APP/Contents/MacOS/home-shelves-check"
 SG_SHELF_CASE=unavailable "$APP/Contents/MacOS/home-shelves-check"
-SG_SHELF_CASE=store-apply "$APP/Contents/MacOS/home-shelves-check"
-SG_SHELF_CASE=store-alone "$APP/Contents/MacOS/home-shelves-check"
-SG_SHELF_CASE=store-drain "$APP/Contents/MacOS/home-shelves-check"
-SG_SHELF_CASE=store-drain-retained "$APP/Contents/MacOS/home-shelves-check"
-SG_SHELF_CASE=no-transaction "$APP/Contents/MacOS/home-shelves-check"

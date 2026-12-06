@@ -63,36 +63,17 @@
       // Safari can deny an automatic navigation; the button remains available.
     }
   }
-  let lastURL;
   function update() {
-    lastURL = location.href;
-    const match = retrineMatch(lastURL);
+    const match = retrineMatch(location.href);
     updateButton(match?.destination);
     attemptAutoOpen(match);
   }
   document.addEventListener("DOMContentLoaded", update, { once: true });
+  document.addEventListener("visibilitychange", update);
+  window.addEventListener("pageshow", update);
   window.addEventListener("popstate", update);
-  if (window.navigation) {
-    document.addEventListener("visibilitychange", update);
-    window.addEventListener("pageshow", update);
-    window.navigation.addEventListener("currententrychange", update);
-    update();
-  } else {
-    let poll, pageHidden = false;
-    function refresh() {
-      if (pageHidden || document.visibilityState === "hidden") {
-        clearInterval(poll);
-        poll = undefined;
-        return;
-      }
-      if (poll === undefined) poll = setInterval(() => {
-        if (location.href !== lastURL) update();
-      }, 250);
-      update();
-    }
-    window.addEventListener("pagehide", () => { pageHidden = true; refresh(); });
-    window.addEventListener("pageshow", () => { pageHidden = false; refresh(); });
-    document.addEventListener("visibilitychange", refresh);
-    refresh();
-  }
+  if (window.navigation) window.navigation.addEventListener("currententrychange", update);
+  // Older Safari has no event for same-document pushState/replaceState.
+  else setInterval(update, 250);
+  update();
 })();

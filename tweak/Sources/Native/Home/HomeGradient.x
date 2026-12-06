@@ -5,7 +5,7 @@
 // Spotify's own scrim behind the header goes with it, since it would only mute the color.
 //
 // Which color it fades, how strong it is and how far down it reaches come from the choice tables
-// in HomeGradientChoices.m, updated when preferences change, so all three apply without restarting
+// in HomeGradientChoices.m, read on every layout pass, so all three apply without restarting
 // Spotify. The switch itself is read once, in the %ctor, and still needs a restart.
 //
 // Tree (trees/home.txt): FunkisViewController.view holds the page, a 402x112 wrapper around
@@ -16,7 +16,6 @@
 // painted #121212 as well.
 #import "Core/SGCore.h"
 #import "Native/Appearance/Repaint.h"
-#import "Native/Appearance/NativePreferences.h"
 #import "Home.h"
 
 // Color level behind the header before it starts to go, and color above the content as well, for
@@ -36,9 +35,7 @@ static const CGFloat kHeights[] = {260, 390, 560, 0};
 
 #define SGCount(table) (sizeof(table) / sizeof((table)[0]))
 
-static char kGradientKey, kStrippedKey, kPendingKey;
-static uint32_t gradientColor;
-static CGFloat gradientHeight;
+static char kGradientKey, kStrippedKey;
 
 static NSUInteger clamp(NSInteger index, NSUInteger count) {
     if (index < 0) return 0;
@@ -97,12 +94,14 @@ static uint32_t strengthened(uint32_t rgb, CGFloat factor) {
 // the wash. A cell paints itself before the page puts it in, where the hook in Native/Appearance/Repaint.x cannot
 // see that it belongs to Home, so every cell is stripped once as it turns up; the repaints it
 // takes later, in the page by then, go through the hook. The page's own paint is behind the wash.
-static void stripCell(UIView *cell) {
-    if (objc_getAssociatedObject(cell, &kStrippedKey)) return;
-    objc_setAssociatedObject(cell, &kStrippedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    SGForEachView(cell, ^(UIView *v) {
-        if (SGIsBaseSurface(v.layer.backgroundColor)) v.layer.backgroundColor = NULL;
-    });
+static void stripCells(UIScrollView *list) {
+    for (UIView *cell in list.subviews) {
+        if (objc_getAssociatedObject(cell, &kStrippedKey)) continue;
+        objc_setAssociatedObject(cell, &kStrippedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        SGForEachView(cell, ^(UIView *v) {
+            if (SGIsBaseSurface(v.layer.backgroundColor)) v.layer.backgroundColor = NULL;
+        });
+    }
 }
 
 static SGHomeGradientView *gradientIn(UIScrollView *list) {
@@ -124,22 +123,18 @@ static SGHomeGradientView *gradientIn(UIScrollView *list) {
 // where the top of the screen is when the list sits still.
 static void layoutGradient(UIScrollView *list) {
     SGHomeGradientView *view = gradientIn(list);
-    if (sg_homeRoot != list || ![list isKindOfClass:%c(_TtC16Home_CarouselKit29TouchCancellingCollectionView)]) {
-        sg_homeRoot = list;
-        for (UIView *cell in list.subviews) stripCell(cell);
-    } else {
-        NSMutableArray *pending = objc_getAssociatedObject(list, &kPendingKey);
-        if (pending.count) {
-            objc_setAssociatedObject(list, &kPendingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            for (UIView *cell in pending) if (cell.superview == list) stripCell(cell);
-        }
-    }
-    CGFloat span = gradientHeight > 0 ? gradientHeight : list.bounds.size.height;
+    if (sg_homeRoot != list) sg_homeRoot = list;
+    stripCells(list);
+
+    CGFloat height = kHeights[clamp(SGHomeChoiceValue(SGHomeChoiceHeight), SGCount(kHeights))];
+    CGFloat span = height > 0 ? height : list.bounds.size.height;
+    uint32_t color = strengthened(kTints[clamp(SGHomeChoiceValue(SGHomeChoiceTint), SGCount(kTints))],
+                                  kStrengths[clamp(SGHomeChoiceValue(SGHomeChoiceStrength), SGCount(kStrengths))]);
 
     CGRect frame = CGRectMake(0, -kOverscroll - list.adjustedContentInset.top,
                               list.bounds.size.width, kOverscroll + span);
     if (!CGRectEqualToRect(view.frame, frame)) view.frame = frame;
-    [view paintColor:gradientColor span:span];
+    [view paintColor:color span:span];
 }
 
 // The one collection view of the page; the shelves are collection views nested inside it.
@@ -161,16 +156,6 @@ static UIScrollView *pageList(UIView *view) {
 // The list lays out on every scroll too, which is when the bars change its inset. Album, artist
 // and playlist pages are lists of the same class, hence the check for the one Home owns.
 %hook _TtC16Home_CarouselKit29TouchCancellingCollectionView
-- (void)didAddSubview:(UIView *)view {
-    %orig;
-    if ((UIView *)self != sg_homeRoot || objc_getAssociatedObject(view, &kStrippedKey)) return;
-    NSMutableArray *pending = objc_getAssociatedObject(self, &kPendingKey);
-    if (!pending) {
-        pending = [NSMutableArray array];
-        objc_setAssociatedObject(self, &kPendingKey, pending, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    [pending addObject:view];
-}
 - (void)layoutSubviews {
     %orig;
     if ((UIView *)self == sg_homeRoot) layoutGradient((UIScrollView *)self);
@@ -184,7 +169,7 @@ static UIScrollView *pageList(UIView *view) {
     %orig;
     for (UIView *wrapper in ((UIViewController *)self).viewIfLoaded.subviews) {
         for (UIView *view in wrapper.subviews) {
-            if (!view.hidden && SGClassNamed(view.class, @"GradientView")) view.hidden = YES;
+            if ([NSStringFromClass(view.class) containsString:@"GradientView"]) view.hidden = YES;
         }
     }
 }
@@ -192,11 +177,6 @@ static UIScrollView *pageList(UIView *view) {
 
 %ctor {
     if (!SGNativeUI() || !SGFlag(SGKeyHomeGradient, NO)) return;
-    SGObserveNativePreferences(^{
-        gradientHeight = kHeights[clamp(SGHomeChoiceValue(SGHomeChoiceHeight), SGCount(kHeights))];
-        gradientColor = strengthened(kTints[clamp(SGHomeChoiceValue(SGHomeChoiceTint), SGCount(kTints))],
-                                     kStrengths[clamp(SGHomeChoiceValue(SGHomeChoiceStrength), SGCount(kStrengths))]);
-    });
     %init;
     SGRequireClasses(@[
         @"_TtC16Home_EvoPageImpl33EvoLoadableResourceViewController",

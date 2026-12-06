@@ -17,12 +17,11 @@
 #import "Native/Appearance/Repaint.h"
 #import "Shared/LyricsSources/LyricsSources.h"
 #import "Shared/LyricsPiP/LyricsPiP.h"
-#import "Shared/Player/PlayerState.h"
 #import <objc/runtime.h>
 
 static char kPageGlassKey;
 
-@interface SGLyricsFailureButton : UIButton <SGPlayerStateObserver>
+@interface SGLyricsFailureButton : UIButton
 @end
 @implementation SGLyricsFailureButton
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -37,7 +36,6 @@ static char kPageGlassKey;
     self.layer.cornerRadius = 16;
     [self addTarget:self action:@selector(retryLyrics) forControlEvents:UIControlEventTouchUpInside];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refresh) name:SGKaraokeLinesKeptNotification object:nil];
-    SGAddPlayerStateObserver(self);
     [self refresh];
     return self;
 }
@@ -47,7 +45,6 @@ static char kPageGlassKey;
     self.enabled = !SGKaraokeLooking(track);
 }
 - (void)retryLyrics { SGLyricsRetry(SGKaraokePlayingTrack()); [self refresh]; }
-- (void)playerStateDidChange:(SPTPlayerState *)state { [self refresh]; }
 - (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:self]; }
 @end
 
@@ -67,6 +64,8 @@ static void addFailureButton(UIView *page) {
         ]];
         objc_setAssociatedObject(page, &kFailureButtonKey, button, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+    [button refresh];
+    [page bringSubviewToFront:button];
 }
 
 // Our own control, below Spotify's header controls, not an arranged subview of an Encore stack.
@@ -109,6 +108,7 @@ static void addPiPButton(UIView *page) {
         ]];
         objc_setAssociatedObject(page, &kPiPButtonKey, button, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+    [page bringSubviewToFront:button];
 }
 
 // Up to the presentation: the template views in between paint themselves opaque once, at setup.
@@ -117,7 +117,7 @@ static UIView *clearAncestors(UIView *view) {
     UIView *top = view;
     for (UIView *v = view; v && ![v isKindOfClass:UIWindow.class]
             && ![NSStringFromClass(v.class) hasPrefix:@"UITransition"]; v = v.superview) {
-        if (v.layer.backgroundColor) v.layer.backgroundColor = NULL;
+        v.layer.backgroundColor = NULL;
         top = v;
     }
     return top;
@@ -135,22 +135,14 @@ static UIView *clearAncestors(UIView *view) {
     %orig;
     addPiPButton((UIView *)self);
     addFailureButton((UIView *)self);
-    UIView *host = (UIView *)self;
-    UIView *retry = objc_getAssociatedObject(host, &kFailureButtonKey);
-    UIView *pip = objc_getAssociatedObject(host, &kPiPButtonKey);
-    NSArray *children = host.subviews;
-    if (pip && (!retry ? children.lastObject != pip :
-        (children.count < 2 || children[children.count - 2] != pip || children.lastObject != retry))) {
-        [host bringSubviewToFront:pip];
-    }
-    if (retry && host.subviews.lastObject != retry) [host bringSubviewToFront:retry];
     if (!SGFlag(SGKeyLyricsCard, NO)) return;
     UIView *page = (UIView *)self;
     if (page.bounds.size.height < 200) return;
 
+    page.layer.backgroundColor = NULL;
     sg_lyricsPageRoot = clearAncestors(page);
 
-    UIView *glass = SGGlassFor(page, &kPageGlassKey);
+    UIVisualEffectView *glass = SGGlassFor(page, &kPageGlassKey);
     // Dark whatever the system is set to, as the player's header panes are (Native/Player/Player.x):
     // light glass under white lyrics otherwise, on a phone in light mode.
     if (glass.overrideUserInterfaceStyle != UIUserInterfaceStyleDark) glass.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;

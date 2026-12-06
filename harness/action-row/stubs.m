@@ -1,7 +1,6 @@
 // Shared/Haptics/ControlHaptics.x: the artist hold's feedback, which the harness does not play.
 #import "Shared/Haptics/Haptics.h"
 #import "../album/motion-player-double.h"
-#import "../shared/no-music-spectrum.h"
 void SGPlayFeedback(SGFeedback feedback) {}
 
 // Redesigned/Kit/SGRAccentContext.m: the accent in effect, which main.m changes while the add button stays saved; nil is

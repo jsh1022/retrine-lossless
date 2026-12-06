@@ -16,7 +16,6 @@ typedef struct {
 static os_unfair_lock sg_networkLock = OS_UNFAIR_LOCK_INIT;
 static SGOptionalNetwork sg_network;
 static nw_path_monitor_t sg_monitor;
-NSNotificationName const SGOptionalWorkPathChanged = @"spotifyglass.optional-work.pathChanged";
 
 static SGOptionalNetwork networkNow(void) {
     static dispatch_once_t once;
@@ -30,11 +29,8 @@ static SGOptionalNetwork networkNow(void) {
                 nw_path_is_expensive(path),
             };
             os_unfair_lock_lock(&sg_networkLock);
-            BOOL changed = network.satisfied != sg_network.satisfied || network.constrained != sg_network.constrained ||
-                network.expensive != sg_network.expensive;
             sg_network = network;
             os_unfair_lock_unlock(&sg_networkLock);
-            if (changed) [NSNotificationCenter.defaultCenter postNotificationName:SGOptionalWorkPathChanged object:nil];
         });
         nw_path_monitor_start(sg_monitor);
     });

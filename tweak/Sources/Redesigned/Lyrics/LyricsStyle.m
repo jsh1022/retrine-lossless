@@ -54,5 +54,5 @@ UIMenu *SGRLyricsStyleMenu(NSString *title) {
         action.state = [identifier isEqualToString:current] ? UIMenuElementStateOn : UIMenuElementStateOff;
         [choices addObject:action];
     }
-    return [UIMenu menuWithTitle:title image:[UIImage systemImageNamed:@"textformat"] identifier:@"lyricsStyle" options:0 children:choices];
+    return [UIMenu menuWithTitle:title image:[UIImage systemImageNamed:@"textformat"] identifier:nil options:0 children:choices];
 }

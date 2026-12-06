@@ -82,8 +82,6 @@ NSString *SGRHomeTopPicksFrom(void);               // the identity stored under 
 
 // Whether HomeSections.x has collapsed the section in this cell.
 BOOL SGRHomeSectionCollapsed(UIView *cell);
-id SGRHomeArtworkSlots(UICollectionView *list, NSIndexPath **banner, NSIndexPath **shelf, NSIndexPath **playlist);
-UIImageView *SGRHomeFridayBannerImage(UIView *root);
 // Has the page's list measure the section around `view` again, on the next turn of the run loop: for a shelf
 // whose heading came in after the list sized it (HomeSections.x).
 void SGRHomeMeasureAgain(UIView *view);

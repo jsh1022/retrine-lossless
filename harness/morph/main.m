@@ -6,12 +6,9 @@
 #import "../harness-fail.h"
 #import "../harness-wait.h"
 #import "../album-covers/automatic-stills.h"
-#import "PlayerCoverCD.h"
-#import "Core/SGGlass.h"
 
 static __weak UIView *sg_card, *sg_barArt, *sg_cover, *sg_proxy;
 static UIImage *sg_art;
-static __weak UIView *sg_liveDisc;
 static BOOL sg_reduced, sg_stage, sg_coverHeld;
 static NSMutableSet *sg_claims;
 
@@ -52,12 +49,6 @@ CGRect SGRPlayerCoverFrameIn(UIView *host) {
 void SGRPlayerSetCoverHidden(BOOL hidden) {
     sg_coverHeld = hidden;
     sg_cover.alpha = hidden ? 0 : 1;
-    sg_liveDisc.alpha = hidden ? 0 : 1;
-}
-CGRect SGRPlayerCoverCDFrameIn(UIView *host, CFTimeInterval *phase) {
-    if (!sg_liveDisc) return CGRectNull;
-    if (phase) *phase = 2;
-    return [host convertRect:sg_liveDisc.bounds fromView:sg_liveDisc];
 }
 CGFloat SGRPlayerCoverScale(void) { return 1; }
 BOOL SGRPlayerMotionShowing(void) { return NO; }
@@ -69,16 +60,6 @@ UIImage *SGRNowPlayingArtwork(NSString **uri, NSString **identity) { return sg_a
 const CGFloat SGRRadiusArtwork = 12;
 BOOL SGRReduceMotion(void) { return sg_reduced; }
 BOOL SGRedesignedUI(void) { return YES; }
-BOOL SGRedesignAvailable(void) { return getenv("MORPH_LEGACY") == NULL; }
-UIVisualEffect *SGRGlassEffect(void) { return SGGlassEffect(); }
-static __weak UIView *sg_pane;
-static BOOL inlineCard = YES, imageTab;
-UIView *SGRInlineGlassSource(CGFloat *shift) {
-    if (!inlineCard || !sg_pane.window) return nil;
-    if (shift) *shift = sg_card.transform.ty;
-    return sg_pane;
-}
-void SGRRestoreInlineGlass(void) { sg_pane.hidden = NO; }
 BOOL SGHidden(NSString *key) { return getenv("MORPH_MUSIC") && strcmp(getenv("MORPH_MUSIC"), "1") == 0; }
 
 #import "compact.inc"
@@ -88,7 +69,6 @@ BOOL SGHidden(NSString *key) { return getenv("MORPH_MUSIC") && strcmp(getenv("MO
 @end
 @implementation AppDelegate
 - (BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)options {
-    if (!SGRedesignAvailable()) SGInstallGlassChoices((SGGlassChoices){.legacy=YES});
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     self.window.rootViewController = [UIViewController new];
     [self.window makeKeyAndVisible];

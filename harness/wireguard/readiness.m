@@ -13,6 +13,7 @@ static OSStatus fixtureUpdate(CFDictionaryRef query, CFDictionaryRef attributes)
     return errSecSuccess;
 }
 static OSStatus fixtureItem(CFDictionaryRef query, CFTypeRef *result) {
+    if (getenv("SGWG_TEST_AMAZON_ONLY")) return errSecInteractionNotAllowed;
     if (getenv("SGWG_TEST_SAVE_PASSWORD") || getenv("SGWG_TEST_IMPORT_PROFILE")) {
         NSData *data = savedItem;
         if (!data && getenv("SGWG_TEST_IMPORT_PROFILE")) data = [@"offline" dataUsingEncoding:NSUTF8StringEncoding];
@@ -107,6 +108,10 @@ static void registerRemovals(void (*callback)(const struct mach_header *, intptr
 #undef SecItemCopyMatching
 #undef SecItemUpdate
 #undef SecItemDelete
+
+#define SG_WIREGUARD 1
+#import "Shared/AudioSources/SGWireGuard.m"
+BOOL SGFlag(__unused NSString *key, BOOL fallback) { return fallback; }
 
 static unsigned notices, rebinds;
 static BOOL presenterAvailable;
@@ -289,7 +294,6 @@ static void checkLyricsRouting(void) {
         @"https://lyricsplus.binimum.org/v2/lyrics/get", @"https://lyricsplus.prjktla.my.id/v2/lyrics/get",
         @"https://apic-appmobile.musixmatch.com/ws/1.1/", @"https://music.163.com/api/",
         @"https://p1.petitlyrics.com/api/GetPetitLyricsData.php", @"https://u.y.qq.com/cgi-bin/musicu.fcg",
-        @"https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg",
         @"https://api.spicylyrics.org/v1/lyrics/", @"https://unison.boidu.dev/lyrics"];
     NSArray *protected = @[@"https://spclient.wg.spotify.com/color-lyrics/v2/track/123",
         @"https://api.spotify.com/", @"https://example.com/", @"https://genius.com.evil.tld/",
@@ -297,7 +301,7 @@ static void checkLyricsRouting(void) {
         @"http://genius.com/api/search/song", @"https://127.0.0.1/", @"https://localhost/",
         @"https://developers.spicylyrics.org/dashboard", @"https://y.qq.com/",
         @"https://unknown-lyrics-files.example/song.ttml", @"https://user:pass@genius.com/",
-        @"https://genius.com:444/", @"http://c.y.qq.com/", @"https://c.y.qq.com:444/"];
+        @"https://genius.com:444/"];
     Class direct = NSClassFromString(@"SGWGLyricsDirectProtocol");
     for (NSInteger mode = 0; mode <= 2; mode++) {
         [defaults setObject:@{@"lyricsRoute": @(mode)} forKey:@"spotifyglass.wireguard"];
@@ -448,6 +452,31 @@ static void checkStaleRefresh(void) {
 int main(int argc, char **argv) {
     @autoreleasepool {
         CHECK(SGWGIsSupportedOS());
+        if (argc >= 2 && !strcmp(argv[1], "--amazon-only")) {
+            drain();
+            CHECK(SGWGAmazonOnlyThisLaunch() && !SGWGActiveThisLaunch() && !SGWGReady());
+            CHECK(SGWGCurrentState() == SGWGStateWaitingProfile);
+            CHECK(!SGAmazonSourceProxyConfigurations(NULL) && !SGAmazonSourceSessionConfiguration(NULL));
+            CHECK(![[SGSourceSessionConfiguration(NULL) valueForKey:@"proxyConfigurations"] count]);
+            dispatch_sync(gQueue, ^{
+                gHandedOff = YES;
+                EngineChanged(SGWGEngineAvailable);
+            });
+            drain();
+            CHECK(SGWGReady() && !SGWGGuardsInstalled());
+            CHECK([SGAmazonSourceProxyConfigurations(NULL) count] == 1);
+            CHECK([[SGAmazonSourceSessionConfiguration(NULL) valueForKey:@"proxyConfigurations"] count] == 1);
+            CHECK(![[SGSourceSessionConfiguration(NULL) valueForKey:@"proxyConfigurations"] count]);
+            CHECK(![[NSURLSession.sharedSession.configuration valueForKey:@"proxyConfigurations"] count]);
+            CHECK(nativeScans == 0 && transports == 0 && admissions == 0);
+            EngineChanged(SGWGEngineUnavailable);
+            drain();
+            CHECK(!SGAmazonSourceSessionConfiguration(NULL) && notices == 0);
+            CHECK(SGSourceSessionConfiguration(NULL) != nil);
+            puts("PASS Amazon-only mode isolates the proxy and blocks Amazon when the engine is unavailable");
+            return 0;
+        }
+
         if (argc == 2 && !strcmp(argv[1], "--image-bursts")) {
             checkImageBursts();
             return 0;

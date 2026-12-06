@@ -1,9 +1,8 @@
-// Two small refinements of how Spotify's own player controls draw in the redesign, each one setting, read at launch:
+// Two small refinements of how Spotify's own player controls draw in the redesign, each one switch, read at launch:
 //
 //     the player's time labels roll only the characters that changed (SGRRollingDigits.m, over SGRRestyle.m's
 //     monospaced labels; PlayerControls.x marks the two labels),
-//     the player's add button as a star, Spotify's own or a heart (SGRPlainCheck.x, which owns the add button's glyph,
-//     Saved mark's too).
+//     the player's add button as a star (SGRPlainCheck.x, which owns the add button's glyph, Saved mark's too).
 //
 // The decisions are plain functions (SGRRefinements.m, Foundation only) so harness/player-refinements runs them as
 // they are; the views follow them.
@@ -46,24 +45,8 @@ BOOL SGRRollingDigitsWatched(UILabel *label);
 
 #pragma mark - the add button's glyph
 
-// Add button (the Player page): the player's add button beside the song title, stored as the index. Wins over Saved
-// mark in the player; Saved mark keeps the rest.
-#define SGRKeyPlayerAddStyle @"spotifyglass.redesign.player.addStyle"
-// Star add button's switch of before: read, never written.
+// Off until switched on (the Player page). Wins over Saved mark in the player; Saved mark keeps the rest.
 #define SGRKeyPlayerStarAdd @"spotifyglass.redesign.player.starAdd"
-typedef NS_ENUM(NSInteger, SGRPlayerAddStyle) {
-    SGRPlayerAddStyleOff,       // no add button beside the title; the ⋯ menu keeps its add item
-    SGRPlayerAddStyleStar,      // a star, outlined until the song is saved, filled in the accent once it is
-    SGRPlayerAddStyleSpotify,   // Spotify's own plus and circled tick, whatever Saved mark is
-    SGRPlayerAddStyleHeart,     // a heart, outlined until the song is saved, filled in the accent once it is
-};
-// The style from what is stored under SGRKeyPlayerAddStyle (`stored`, -1 when nothing is) and Star add button's switch
-// (`starAddOn`): a stored style wins, and nothing stored or a value that is none of the styles keeps the old switch's
-// choice, a star when it was on and none when it was not.
-SGRPlayerAddStyle SGRPlayerAddStyleFrom(NSInteger stored, BOOL starAddOn);
-// The style the launch started with (SGRPlainCheck.x).
-SGRPlayerAddStyle SGRPlayerAddStyleChosen(void);
-// Whether the player keeps its add button beside the title: any style but Off.
 BOOL SGRStarAddOn(void);
 
 // Saved mark (Appearance): what a saved song's add button shows, stored as the index. The unsaved plus stays Spotify's.
@@ -72,7 +55,6 @@ typedef NS_ENUM(NSInteger, SGRSavedMark) {
     SGRSavedMarkSpotify,       // Spotify's circled tick
     SGRSavedMarkPlainCheck,    // a plain checkmark in the accent
     SGRSavedMarkDot,           // a filled dot in the accent
-    SGRSavedMarkHeart = 3,     // a filled heart in the accent
 };
 // The mark from what is stored under SGRKeySavedMark (`stored`, -1 when nothing is) and Plain checkmark's switch of
 // before (SGRKeyPlainCheck, read and never written): a stored mark wins, and nothing stored or a value that is none of
@@ -87,11 +69,8 @@ typedef NS_ENUM(NSInteger, SGRAddGlyph) {
     SGRAddGlyphDot,           // a filled dot in the accent
     SGRAddGlyphStarOutline,   // a star outline in the primary color
     SGRAddGlyphStarFilled,    // a filled star in the accent
-    SGRAddGlyphHeartOutline,  // a heart outline in the primary color
-    SGRAddGlyphHeartFilled,   // a filled heart in the accent
-    SGRAddGlyphSavedHeart,    // Saved mark's smaller filled heart
 };
 // The glyph of an add button: `saved` is the button's own selected state, `enabled` its enabled state, `inPlayer`
-// whether it is the player's, `style` the player's add style. A disabled button the star or the heart would take is
-// left to Spotify, whose own glyph shows it disabled.
-SGRAddGlyph SGRAddGlyphFor(BOOL saved, BOOL enabled, BOOL inPlayer, SGRPlayerAddStyle style, SGRSavedMark savedMark);
+// whether it is the player's. A disabled button the star would take is left to Spotify, whose own glyph shows it
+// disabled.
+SGRAddGlyph SGRAddGlyphFor(BOOL saved, BOOL enabled, BOOL inPlayer, BOOL starOn, SGRSavedMark savedMark);

@@ -6,7 +6,6 @@ mkdir -p "$OUT"
 xcrun clang -fobjc-arc -O2 -Wall -Wextra -Werror -Wno-unused-parameter -I ../../tweak/Sources -I ../../tweak/Sources/Core \
     -framework Foundation check.m ../../tweak/Sources/Core/SGPrefs.m -o "$OUT/check"
 "$OUT/check"
-sh mode-check.sh
 xcrun clang -fobjc-arc -O2 -Wall -Wextra -Werror -Wno-unused-parameter -I ../../tweak/Sources \
     -framework Foundation optional-work.m ../../tweak/Sources/Core/SGOptionalWork.m ../../tweak/Sources/Core/SGPrefs.m \
     ../../tweak/Sources/Core/SGLog.m -o "$OUT/optional-work"

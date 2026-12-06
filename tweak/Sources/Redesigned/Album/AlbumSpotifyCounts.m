@@ -267,7 +267,9 @@ static BOOL validCounts(id counts) {
         [self readCache];
         NSDictionary *record = self->_records[uri];
         if ([record[@"expires"] timeIntervalSinceNow] > 0) {
-            dispatch_async(dispatch_get_main_queue(), ^{ done(record[@"counts"]); });
+            // The on-disk format also represents a failed request as an empty dictionary.
+            BOOL failed = [record[@"expires"] timeIntervalSinceDate:record[@"saved"]] <= kUnavailableLifetimeSeconds;
+            dispatch_async(dispatch_get_main_queue(), ^{ done(failed ? nil : record[@"counts"]); });
             return;
         }
         NSMutableArray *waiters = self->_pending[uri];
@@ -313,6 +315,7 @@ SGRAlbumCountsStore *SGRAlbumSpotifyCountsStore(void) {
 @implementation SGRAlbumCountPage {
     SGRAlbumCountsStore *_store;
     NSUInteger _generation;
+    NSDate *_retryAfter;
 }
 - (instancetype)initWithStore:(SGRAlbumCountsStore *)store {
     if (!(self = [super init])) return nil;
@@ -320,17 +323,22 @@ SGRAlbumCountsStore *SGRAlbumSpotifyCountsStore(void) {
     return self;
 }
 - (void)followAlbum:(NSString *)uri changed:(dispatch_block_t)changed {
-    if ([_albumURI isEqual:uri] || (!_albumURI && !uri)) return;
-    _albumURI = [uri copy];
-    _counts = nil;
+    BOOL sameAlbum = [_albumURI isEqual:uri] || (!_albumURI && !uri);
+    if (sameAlbum && (!_retryAfter || _retryAfter.timeIntervalSinceNow > 0)) return;
+    _retryAfter = nil;
     NSUInteger generation = ++_generation;
-    changed();
+    if (!sameAlbum) {
+        _albumURI = [uri copy];
+        _counts = nil;
+        changed();
+    }
     if (!SGSpotifyAlbumMetadataPath(uri)) return;
     __weak SGRAlbumCountPage *weakSelf = self;
     [_store loadAlbum:uri completion:^(NSDictionary *counts) {
         SGRAlbumCountPage *page = weakSelf;
         if (!page || page->_generation != generation) return;
         page->_counts = [counts copy];
+        if (!counts) page->_retryAfter = [NSDate dateWithTimeIntervalSinceNow:kUnavailableLifetimeSeconds];
         changed();
     }];
 }

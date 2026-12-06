@@ -132,7 +132,7 @@ design addresses caller-fd ownership and asynchronous semantics.
 
 ## Exact admission
 
-Retrine supports Spotify 9.1.90, 9.2.0 and 9.2.2 (release base); 9.2.4 is listed as likely working. Its install warning does not block launch.
+Retrine supports Spotify 9.1.90, 9.2.0 (release base) and 9.2.2. Its install warning does not block launch.
 WireGuard uses a separate exact-build check. Only
 `tweak/Sources/Shared/WireGuard/SGWGTargets.inc` admits WireGuard targets:
 
@@ -142,7 +142,6 @@ WireGuard uses a separate exact-build check. Only
 | 9.1.94 / 919401928 | Fork static evidence only: main `1dfddfa139c03735b9a5fdfa475f4700`, shared `2c12ca8c48ad33f8af6569c084a6324f`. Not Retrine playback certification. |
 | 9.2.0 / 920002054 | Local static IPA/ABI scan: main `b49e75781d8635d38bb57daf68fed8a8`, shared `30bac55f8361373aad607f0535395641`. |
 | 9.2.2 / 920202587 | Local static scan: main `bedf0071845d39bbb2d096f9a8095e66`, shared `527ccb30a88f3dadb1b985336d3bcad6`; both delegate callbacks on all three owners and all five required imports present. No device routing test. |
-| 9.2.4 / 920402656 | Local static IPA/ABI scan (main `d7a6a3ae1b3a3f7c9f9029d39340d28e`, shared `73a42afbd57239bb89918e47a9911fcd`; all six delegate callbacks `v40@0:8@16@24@32` and all five main-image imports) plus iPhone 13 Pro Redesigned UI foreground run (no-Pixie, Proton US). |
 
 The 9.2.0 qualification repeats the 9.1.90 source inventory and binary scan.
 `SGWGTransport.m` is the only Spotify-class consumer: its three delegates each
@@ -175,22 +174,6 @@ before the importer; acceptance instead called the production Keychain importer
 and enable API through the debugger, removed the temporary profile copy, then
 restarted. Device file/clipboard import, lock-screen playback and broken-profile
 recovery remain to be checked.
-
-On an iPhone 13 Pro (`iPhone14,2`), the no-Pixie 9.2.4 WireGuard build
-(`PIXIE=0 WIREGUARD=1 FLEX=1`, Redesigned UI) admitted `9.2.4 / 920402656`,
-completed a Proton US handshake (`check.country: US exit 149.22.84.x`), passed
-tunnel DNS (`apresolve.spotify.com`, `audio-fa.scdn.co`,
-`spclient.wg.spotify.com`), HTTPS 204 and HTTP 206 checks, and reported
-`guards: installed; ready: yes`, six delegate hooks installed, five of five
-native slots guarded (none deferred), 50 tunnel connections with zero
-connection/DNS failures, `spotify.http-status: 206 x2`,
-`spotify.received-bytes: media 4012760 api 381491`, and `BSD denied 1` without
-blocking playback. Foreground playback advanced on “False Alarm” (20.6 → 28.6 s),
-after Next on “Reminder” (0 → 9.1 s), after seek to 65 s (65.0 → 73.1 s), and
-after a second Next on “Rockin’” (0 → 9.1 s), with Spotify lyrics returning
-HTTP 200. Lock-screen/background playback, Native UI relaunch, device
-file/clipboard import, and broken-profile recovery remain untested on 9.2.4;
-Pixie is not admitted on 9.2.4.
 
 Both runtime and preflight validate version, **CFBundleVersion and both UUIDs**.
 Unlisted/future versions are rejected. Preflight also requires original bundle

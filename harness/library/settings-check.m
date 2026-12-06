@@ -26,7 +26,7 @@ static UISwitch *switchBeside(UIView *root, NSString *title) {
     for (UITableViewCell *cell in ((UITableView *)root).visibleCells) {
         __block BOOL named = NO;
         SGForEachView(cell, ^(UIView *view) {
-            if ([view isKindOfClass:UILabel.class] && [[((UILabel *)view).text componentsSeparatedByString:@"\u00a0"].firstObject isEqualToString:title]) named = YES;
+            if ([view isKindOfClass:UILabel.class] && [((UILabel *)view).text isEqualToString:title]) named = YES;
         });
         if (!named) continue;
         SGForEachView(cell, ^(UIView *view) {

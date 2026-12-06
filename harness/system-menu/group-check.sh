@@ -8,9 +8,6 @@ SRC=${SRC:-$(cd "$HERE/../../tweak/Sources" && pwd)}
 OUT=$(mktemp -d "${TMPDIR:-/tmp}/retrine-group-check.XXXXXX")
 trap 'rm -rf "$OUT"' EXIT
 SDK=$(xcrun --sdk macosx --show-sdk-path)
-for hook in Redesigned/Kit/SGRAlertHook Redesigned/ContextMenu/SGRDropdownButtons Redesigned/Kit/SGRSettingsSwitches Redesigned/NowPlaying/QueueGlass; do
-    "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/$hook.x" > "$OUT/${hook##*/}.gen.m"
-done
 APP="$OUT/GroupCheck.app"
 mkdir -p "$APP/Contents/MacOS"
 cat > "$APP/Contents/Info.plist" <<'PLIST'
@@ -31,16 +28,11 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 PLIST
 xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -O0 -g -isysroot "$SDK" \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -I"$SRC" -Wno-deprecated-declarations \
-    -I"$SRC/Redesigned/Kit" -I"$SRC/Redesigned/ContextMenu" -Wl,-dead_strip \
-    "$HERE/group-check.m" "$HERE/legacy-check.m" "$HERE/../scene.m" "$OUT"/*.gen.m \
-    "$SRC/Redesigned/ContextMenu/SGRDropdownController.m" "$SRC/Redesigned/Kit/SGRAlertScreen.m" "$SRC/Redesigned/NowPlaying/DJQueueButton.m" \
-    "${RESTYLE_SOURCE:-$SRC/Redesigned/Kit/SGRRestyle.m}" "$SRC/Redesigned/Kit/SGRRollingDigits.m" "$SRC/Redesigned/Kit/SGRRefinements.m" \
+    "$HERE/group-check.m" "$HERE/../scene.m" \
     "$SRC/Redesigned/Kit/SGRGlass.m" "$SRC/Redesigned/Kit/SGRTokens.m" "$SRC/Redesigned/Kit/SGRPalette.m" \
-    "$SRC/Core/SGLog.m" "$SRC/Core/SGPrefs.m" "$SRC/Core/SGLocalize.m" "$SRC"/Core/SG*Glass*.m "$SRC/Core/SGViewTree.m" \
-    "$SRC/Core/SGFlagForce.m" "$SRC/Settings/SGPageStyle.m" "$SRC/Settings/SGPage.m" \
+    "$SRC/Core/SGLog.m" "$SRC/Core/SGPrefs.m" "$SRC/Core/SGLocalize.m" "$SRC/Core/SGGlass.m" "$SRC/Core/SGViewTree.m" \
+    "$SRC/Core/SGFlagForce.m" "$SRC/Core/SGUIMode.m" "$SRC/Settings/SGPageStyle.m" \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework CoreImage -framework Foundation -framework CoreText \
     -o "$APP/Contents/MacOS/group-check"
 codesign -f -s - "$APP" > /dev/null 2>&1
-"$APP/Contents/MacOS/group-check" -spotifyglass.redesign.legacyglass YES
-"$APP/Contents/MacOS/group-check" -legacy-dropdown YES -AppleLanguages '(ko)'
-"$APP/Contents/MacOS/group-check" -legacy-dropdown YES -spotifyglass.redesign.legacyglass YES -AppleLanguages '(ko)'
+"$APP/Contents/MacOS/group-check"

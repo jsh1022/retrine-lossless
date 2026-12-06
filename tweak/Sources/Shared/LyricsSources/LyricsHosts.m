@@ -44,7 +44,7 @@ NSSet<NSString *> *SGLyricsProviderHosts(void) {
             @"apic-appmobile.musixmatch.com",
             @"music.163.com", // NetEase
             @"p1.petitlyrics.com",
-            @"c.y.qq.com", @"u.y.qq.com",
+            @"u.y.qq.com",
             @"api.spicylyrics.org",
             @"unison.boidu.dev",
         ]];

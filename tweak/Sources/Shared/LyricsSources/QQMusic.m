@@ -9,116 +9,49 @@
 
 static NSString *const kAPI = @"https://u.y.qq.com/cgi-bin/musicu.fcg";
 static const NSInteger kLengthSlack = 6;
-static const NSUInteger kTrackLimit = 4;
 static NSString *const kLyricRequest = @"music.musichallSong.PlayLyricInfo.GetPlayLyricInfo";
 
-static NSDictionary *headers(void) {
-    return @{@"Referer": @"https://y.qq.com/", @"User-Agent": SGLyricsBrowserAgent, @"Accept": @"application/json"};
+NSString *SGLyricsLeadArtist(NSString *artist) {
+    NSRange featuring = [artist rangeOfString:@" feat" options:NSCaseInsensitiveSearch];
+    return featuring.location == NSNotFound ? artist : [artist substringToIndex:featuring.location];
+}
+
+static id dig(id root, NSArray<NSString *> *path) {
+    for (NSString *key in path) root = [root isKindOfClass:NSDictionary.class] ? root[key] : nil;
+    return root;
 }
 
 static void ask(SGLyricsRequestContext *context, NSString *name, NSDictionary *request, id (^transform)(id), void (^done)(id reply)) {
     NSDictionary *body = @{@"comm": @{@"ct": @"19", @"cv": @"1859", @"uin": @"0"}, name: request};
-    SGLyricsPostJSONTransformIn(context, [NSURL URLWithString:kAPI], headers(), body, ^id(id root) {
-        id reply = SGLyricsField(root, name), data = SGLyricsField(reply, @"data");
-        if (![SGLyricsField(root, @"code") isEqual:@0] || ![SGLyricsField(reply, @"code") isEqual:@0] ||
-            ![data isKindOfClass:NSDictionary.class]) {
-            [context noteFailure:YES];
-            return nil;
-        }
+    NSDictionary *headers = @{@"Referer": @"https://y.qq.com/", @"User-Agent": SGLyricsBrowserAgent, @"Accept": @"application/json"};
+    SGLyricsPostJSONTransformIn(context, [NSURL URLWithString:kAPI], headers, body, ^id(id root) {
+        id data = dig(root, @[name, @"data"]);
+        id code = dig(root, @[@"code"]), subcode = dig(root, @[name, @"code"]);
+        if (root && (!data || ([code isKindOfClass:NSNumber.class] && [code integerValue] != 0) ||
+            ([subcode isKindOfClass:NSNumber.class] && [subcode integerValue] != 0))) [context noteFailure:YES];
         return transform(data);
     }, done);
 }
 
-static void smartbox(SGLyricsRequestContext *context, NSString *key, NSString *section, void (^done)(NSArray *)) {
-    NSURL *url = SGLyricsURL(@"https://c.y.qq.com/splcloud/fcgi-bin/smartbox_new.fcg", @{@"key": key, @"format": @"json"});
-    SGLyricsGetJSONTransformIn(context, url, headers(), ^id(id root) {
-        id list = SGLyricsField(SGLyricsField(SGLyricsField(root, @"data"), section), @"itemlist");
-        if (![SGLyricsField(root, @"code") isEqual:@0] || ![SGLyricsField(root, @"subcode") isEqual:@0] ||
-            ![list isKindOfClass:NSArray.class]) {
-            [context noteFailure:YES];
-            return nil;
+// The first recording on the page that is the track: QQ ranks its own catalog well, so the first
+// that fits is taken rather than the closest in length.
+static NSNumber *songFor(id data, NSString *title, NSString *artist, NSInteger seconds) {
+    id list = dig(data, @[@"body", @"song", @"list"]);
+    for (NSDictionary *song in [list isKindOfClass:NSArray.class] ? list : @[]) {
+        if (![song isKindOfClass:NSDictionary.class]) continue;
+        id name = [song[@"title"] isKindOfClass:NSString.class] ? song[@"title"] : song[@"songname"];
+        if (![SGLyricsMatchKey(name) isEqualToString:title]) continue;
+        id interval = song[@"interval"];
+        NSInteger length = [interval isKindOfClass:NSNumber.class] ? [interval integerValue] : 0;
+        if (seconds > 0 && length > 0 && labs(length - seconds) > kLengthSlack) continue;
+        BOOL sung = NO;
+        id singers = song[@"singer"];
+        for (NSDictionary *singer in [singers isKindOfClass:NSArray.class] ? singers : @[]) {
+            sung = sung || ([singer isKindOfClass:NSDictionary.class] && SGLyricsSameArtist(singer[@"name"], artist));
         }
-        return list;
-    }, done);
-}
-
-static void verifyTracks(SGLyricsRequestContext *context, NSArray *ids, NSDictionary *artists, NSString *title,
-                         NSString *artist, NSInteger seconds, void (^done)(NSNumber *)) {
-    NSMutableArray *types = [NSMutableArray array];
-    for (NSUInteger i = 0; i < ids.count; i++) [types addObject:@0];
-    ask(context, @"req", @{@"module": @"music.trackInfo.UniformRuleCtrl", @"method": @"CgiGetTrackInfo",
-        @"param": @{@"ids": ids, @"types": types}}, ^id(id data) {
-        id tracks = data[@"tracks"];
-        if (![tracks isKindOfClass:NSArray.class]) { [context noteFailure:YES]; return nil; }
-        NSNumber *best = nil;
-        NSInteger closest = NSIntegerMax;
-        for (NSDictionary *track in tracks) {
-            if (![ids containsObject:SGLyricsField(track, @"id")]) continue;
-            if (![SGLyricsMatchKey(track[@"name"]) isEqual:title] && ![SGLyricsMatchKey(track[@"title"]) isEqual:title]) continue;
-            double interval = 0;
-            SGLyricsNumber(track[@"interval"], &interval);
-            NSInteger distance = seconds > 0 && interval > 0 ? labs((NSInteger)interval - seconds) : NSIntegerMax;
-            if ((distance != NSIntegerMax && distance > kLengthSlack) || (best && distance >= closest)) continue;
-            id singers = track[@"singer"];
-            for (id singer in [singers isKindOfClass:NSArray.class] ? singers : @[]) {
-                NSString *identifier = SGLyricsDecimalID(SGLyricsField(singer, @"id"));
-                if (SGLyricsSameArtist(SGLyricsField(singer, @"name"), artist) ||
-                    (identifier && artists[identifier])) {
-                    best = track[@"id"];
-                    closest = distance;
-                    break;
-                }
-            }
-        }
-        return best;
-    }, done);
-}
-
-static void search(SGLyricsRequestContext *context, NSString *title, NSString *lead, NSInteger seconds,
-                   NSArray *verified, NSDictionary *resolved, void (^done)(NSNumber *)) {
-    NSString *canonical = resolved.count == 1 ? resolved.allValues.firstObject : nil;
-    NSString *key = verified ? [NSString stringWithFormat:@"%@ %@", title, canonical.length ? canonical : lead] : title;
-    NSString *titleKey = SGLyricsMatchKey(title);
-    smartbox(context, key, @"song", ^(NSArray *items) {
-        if (!items) { done(nil); return; }
-        NSMutableArray *ids = [NSMutableArray array];
-        BOOL resolveArtist = NO;
-        for (id item in items) {
-            if (![SGLyricsMatchKey(SGLyricsField(item, @"name")) isEqual:titleKey]) continue;
-            NSString *identifier = SGLyricsDecimalID(item[@"id"]);
-            if (!identifier) continue;
-            NSNumber *songID = @(identifier.longLongValue);
-            if ([verified containsObject:songID] || [ids containsObject:songID]) continue;
-            [ids addObject:songID];
-            if (!SGLyricsSameArtist(item[@"singer"], lead)) resolveArtist = YES;
-            if (ids.count == kTrackLimit) break;
-        }
-        if (!ids.count) {
-            if (!verified) { search(context, title, lead, seconds, ids, resolved, done); return; }
-            if (!verified.count && !items.count) context.emptyNameSearch = SGQQMusicAsk;
-            done(nil);
-            return;
-        }
-        void (^verify)(NSDictionary *) = ^(NSDictionary *artists) {
-            verifyTracks(context, ids, artists, titleKey, lead, seconds, ^(NSNumber *song) {
-                if (!song && !verified && !context.failed) search(context, title, lead, seconds, ids, artists, done);
-                else done(song);
-            });
-        };
-        if (resolveArtist && !resolved) {
-            smartbox(context, lead, @"singer", ^(NSArray *artists) {
-                if (!artists) { done(nil); return; }
-                NSMutableDictionary *names = [NSMutableDictionary dictionary];
-                for (id item in artists) {
-                    NSString *name = SGLyricsField(item, @"name");
-                    if (artists.count != 1 && ![SGLyricsMatchKey(name) isEqual:SGLyricsMatchKey(lead)]) continue;
-                    NSString *identifier = SGLyricsDecimalID(SGLyricsField(item, @"id"));
-                    if (identifier) names[identifier] = [name isKindOfClass:NSString.class] ? name : @"";
-                }
-                verify(names);
-            });
-        } else verify(resolved);
-    });
+        if (sung && [song[@"id"] isKindOfClass:NSNumber.class]) return song[@"id"];
+    }
+    return nil;
 }
 
 // QRC's LyricContent is an XML attribute, including literal newlines. Preserve those before XML
@@ -225,11 +158,11 @@ SGLyricsResult *SGQQMusicResult(id payload) {
 
 static void lyricsFor(SGLyricsRequestContext *context, NSNumber *song, BOOL qrc, void (^done)(SGLyricsResult *)) {
     ask(context, kLyricRequest, @{@"module": @"music.musichallSong.PlayLyricInfo", @"method": @"GetPlayLyricInfo",
-        @"param": @{@"crypt": @0, @"qrc": qrc ? @1 : @0, @"songID": song}},
+        @"param": @{@"crypt": @0, @"qrc": @(qrc), @"songID": song}},
         ^id(id data) {
-            id payload = data[@"lyric"];
+            id payload = dig(data, @[@"lyric"]);
             SGLyricsResult *result = SGQQMusicResult(payload);
-            if (!qrc && payload && payload != NSNull.null && ![payload isEqual:@""] && !result) [context noteFailure:YES];
+            if (payload && payload != NSNull.null && ![payload isEqual:@""] && !result) [context noteFailure:YES];
             return result;
         }, ^(SGLyricsResult *result) {
             if (!result && qrc) { lyricsFor(context, song, NO, done); return; }
@@ -245,13 +178,22 @@ SGLyricsAsk SGQQMusicAsk = ^(SGLyricsQuery *query, void (^done)(SGLyricsResult *
         done(nil);
         return;
     }
-    SGLyricsRequestContext *context = query.requestContext ?: [SGLyricsRequestContext new];
-    search(context, query.title, lead, query.seconds, nil, nil, ^(NSNumber *song) {
+    NSString *title = SGLyricsMatchKey(query.title), *artist = [query.artist copy];
+    NSInteger seconds = query.seconds;
+    ask(query.requestContext, @"req", @{@"module": @"music.search.SearchCgiService", @"method": @"DoSearchForQQMusicDesktop", @"param": @{
+        @"query": [NSString stringWithFormat:@"%@ %@", query.title, lead],
+        @"search_type": @0, @"grp": @1, @"num_per_page": @8, @"page_num": @1,
+    }}, ^id(id found) {
+        id list = dig(found, @[@"body", @"song", @"list"]);
+        if ([list isKindOfClass:NSArray.class] && ![list count])
+            query.requestContext.emptyNameSearch = SGQQMusicAsk;
+        return songFor(found, title, artist, seconds);
+    }, ^(NSNumber *song) {
         if (!song) {
             SGLog(@"qqmusic: no matching recording");
             done(nil);
             return;
         }
-        lyricsFor(context, song, YES, done);
+        lyricsFor(query.requestContext, song, YES, done);
     });
 };

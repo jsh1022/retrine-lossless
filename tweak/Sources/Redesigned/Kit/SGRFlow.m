@@ -20,8 +20,9 @@ static const SGRDisc kDisc[kDiscs] = {
     {0.78, 0.84, 0.80, 0.26, 0.09, 41, YES, 11},
     {0.50, 0.50, 0.75, 0.18, 0.14, 53, YES, 23},
 };
-// How far a breath takes a disc's size either way.
+// How far a breath takes a disc's size either way, and how long new colors take to blend in.
 static const CGFloat kBreathSmall = 0.85, kBreathLarge = 1.18;
+static const CFTimeInterval kRecolor = 1.2;
 // The color under the discs is the artwork's main color at this share of its light.
 static const CGFloat kBaseShade = 0.55;
 // The shade over everything: clear down to this share of the height, then this much black at the bottom.
@@ -186,14 +187,9 @@ static NSArray *discColors(UIColor *color) {
 #pragma mark - colors
 
 - (void)setColors:(NSArray<UIColor *> *)colors animated:(BOOL)animated {
-    [self setColors:colors animated:animated completion:nil];
-}
-
-- (void)setColors:(NSArray<UIColor *> *)colors animated:(BOOL)animated completion:(void (^)(void))completion {
     if (colors.count < kDiscs) return;
     _baseColor = shaded(colors[4], kBaseShade);
     [CATransaction begin];
-    if (animated && completion) [CATransaction setCompletionBlock:completion];
     [CATransaction setDisableActions:YES];
     [self recolor:_base key:@"backgroundColor" to:(__bridge id)_baseColor.CGColor animated:animated];
     for (int i = 0; i < kDiscs; i++) [self recolor:_discs[i] key:@"colors" to:discColors(colors[i]) animated:animated];
@@ -207,7 +203,7 @@ static NSArray *discColors(UIColor *color) {
     CABasicAnimation *blend = [CABasicAnimation animationWithKeyPath:key];
     blend.fromValue = from;
     blend.toValue = value;
-    blend.duration = SGRFlowRecolorDuration;
+    blend.duration = kRecolor;
     blend.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
     [layer addAnimation:blend forKey:key];
 }

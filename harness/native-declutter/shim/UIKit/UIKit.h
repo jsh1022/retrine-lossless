@@ -6,12 +6,9 @@
 @property (nonatomic, copy) NSArray<UIView *> *subviews;
 @property (nonatomic) CGRect bounds;
 @property (nonatomic, weak) UIView *superview;
-@property (nonatomic, weak) UIView *window;
-@property (nonatomic, copy) NSString *accessibilityIdentifier;
 - (void)insertSubview:(UIView *)view atIndex:(NSInteger)index;
 - (void)removeFromSuperview;
 - (void)layoutIfNeeded;
-- (BOOL)isDescendantOfView:(UIView *)view;
 @end
 @interface UIImage : NSObject
 @end

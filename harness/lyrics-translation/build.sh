@@ -16,7 +16,6 @@ compile -DSG_LYRICS_TEST_STORE \
     "$HERE/check.m" "$SRC/Shared/LyricsSources/Musixmatch.m" "$SRC/Shared/LyricsSources/LyricsRequest.m" "$SRC/Shared/LyricsSources/LyricsHosts.m" "$SRC/Shared/LyricsTranslation/LyricsTranslation.m" \
     "$OUT/DeepL.o" "$SRC/Shared/LyricsTranslation/BingTranslate.m" "$SRC/Shared/LyricsTranslation/GoogleTranslate.m" "$SRC/Shared/LyricsTranslation/OpenAITranslate.m" \
     "$SRC/Shared/LyricsTranslation/ProseSegments.m" "$SRC/Shared/LyricsTranslation/TranslationPrompt.m" "$SRC/Core/SGGlass.m" \
-    "$SRC/Core/SGLegacyGlass.m" "$SRC/Core/SGGlassTouch.m" "$HERE/../native-glass-mode.m" \
     "$SRC/Core/TranslationStore/SGTranslationFiles.m" "$SRC/Core/TranslationStore/SGTranslationTransfer.m" \
     "$SRC/Redesigned/Lyrics/AutoTranslation.m" "$SRC/Shared/LyricsTranslation/ConnectionTest.m" "$SRC/Shared/LyricsTranslation/ClaudeTranslate.m" "${AI_SERVICES_SOURCE:-$SRC/Shared/LyricsTranslation/AIServices.m}" \
     "$SRC/Shared/LyricsTranslation/SavedTranslations.m" "$SRC/Shared/LyricsTranslation/TranslatedTitles.m" "$SRC/Shared/LyricsTranslation/CredentialSettings.m" \

@@ -46,7 +46,7 @@
 @property (nonatomic, readonly) double playbackSpeed;
 // The track's length, in the same unit as position.
 @property (nonatomic, readonly) double duration;
-// Future starts with the next occurrence; reverse is chronological, ending with the nearest past occurrence (not necessarily a song).
+// The tracks to come and the ones played, nearest first; SPTPlayerTrack each, read with a type check.
 @property (nonatomic, readonly) NSArray *future;
 @property (nonatomic, readonly) NSArray *reverse;
 @end

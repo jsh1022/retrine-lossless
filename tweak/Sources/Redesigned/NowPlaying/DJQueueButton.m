@@ -2,9 +2,8 @@
 #import <objc/runtime.h>
 #import "Core/SGCore.h"
 #import "Shared/Player/DJQueueHeader.h"
-#import "Redesigned/Kit/SGRGlass.h"
 
-static char kButtonKey, kConfigKey, kGlassKey;
+static char kButtonKey, kConfigKey;
 
 static UILabel *editLabel(UIView *root) {
     if (!root) return nil;
@@ -44,7 +43,7 @@ void SGRDJQueueDrawNextSet(UIView *page, UIView *edit, BOOL visible, BOOL enable
         // Keep the redesigned implementation independent, but match Edit's
         // actual background rather than applying a different button style.
         UIButtonConfiguration *config = [UIButtonConfiguration plainButtonConfiguration];
-        config.background.backgroundColor = SGUseLegacyGlass() ? UIColor.clearColor : [UIColor colorWithWhite:1 alpha:0.10];
+        config.background.backgroundColor = [UIColor colorWithWhite:1 alpha:0.10];
         config.background.backgroundInsets = NSDirectionalEdgeInsetsMake(6, 0, 6, 0);
         config.title = title;
         config.image = [UIImage systemImageNamed:@"forward.end.fill"];
@@ -81,7 +80,6 @@ void SGRDJQueueDrawNextSet(UIView *page, UIView *edit, BOOL visible, BOOL enable
     CGRect frame = CGRectMake(leading - width - 8, CGRectGetMidY(editFrame) - 22, width, 44);
     if (!CGRectEqualToRect(button.frame, frame)) button.frame = frame;
     if (button.superview != page) [page addSubview:button];
-    if (SGUseLegacyGlass()) SGRGlassCapsuleInside(button, &kGlassKey, CGSizeMake(width, 32), NO);
     if (page.subviews.lastObject != button) [page bringSubviewToFront:button];
     button.alpha = enabled ? 1 : 0.5;
     button.userInteractionEnabled = enabled;

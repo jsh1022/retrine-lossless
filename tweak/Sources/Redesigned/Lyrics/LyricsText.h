@@ -15,7 +15,6 @@ typedef NS_ENUM(NSInteger, SGRLyricsText) {
 #define SGRKeyLyricsTranslation @"spotifyglass.redesign.lyricsTranslation"       // off until switched on
 // The dots holding an instrumental break are named beside them: Intro, Interlude, Outro. Off until switched on.
 #define SGRKeyLyricsBreakLabels @"spotifyglass.redesign.lyrics.breakLabels"
-#define SGRKeyLyricsProgressiveBacking @"spotifyglass.redesign.lyrics.progressiveBacking"
 // The three as the words "lyrics", "pronunciation" and "translation", largest first.
 #define SGRKeyLyricsTextOrder @"spotifyglass.redesign.lyricsTextOrder"
 

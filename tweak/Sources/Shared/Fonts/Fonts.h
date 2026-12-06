@@ -1,4 +1,4 @@
-// One font for the whole app (Fonts.x), chosen on the Appearance page under either look, and a font file
+// One font for the whole app in Native UI (Fonts.x), chosen on the Appearance page, and a font file
 // of the user's own as one of the choices (FontImport.m).
 #import <UIKit/UIKit.h>
 
@@ -25,7 +25,7 @@ typedef NS_ENUM(NSInteger, SGAppFont) {
     SGAppFontLibrary,   // a free family downloaded from FontLibrary.h's catalog, named by SGKeyAppFontLibrary
 };
 
-// The stored choice; with none, Spotify's font in the native look and San Francisco in the redesign (SGRedesignedUI).
+// The Native UI choice, or Spotify's font when nothing is chosen or Redesigned UI is active.
 // A font that goes away (FontImport.m, FontLibrary.m) removes the stored choice, so that default applies again.
 SGAppFont SGAppFontChosen(void);
 // The font the app draws in for this launch (Fonts.x reads the choice once): the choice, or Spotify's when a family it

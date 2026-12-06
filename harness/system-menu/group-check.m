@@ -24,13 +24,6 @@ static void expect(BOOL ok, NSString *what) {
 }
 
 static void runCheck(UIWindow *window) {
-    extern void testPageSlider(UIWindow *);
-    testPageSlider(window);
-    if ([NSUserDefaults.standardUserDefaults boolForKey:@"legacy-dropdown"]) {
-        extern void runLegacyCheck(UIWindow *);
-        runLegacyCheck(window);
-        return;
-    }
     // Home: the holder the header places, the Filter button and the avatar on it, the avatar half faded by the scroll.
     UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 60, 390, 60)];
     [window addSubview:header];

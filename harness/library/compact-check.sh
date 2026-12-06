@@ -34,7 +34,6 @@ run() {
 }
 
 run "PASS all off" check
-run "PASS floating library" check -harness.below26 YES -spotifyglass.redesign.untested YES
 run "PASS all off" check wrapped
 run "PASS all compact" check compact late
 run "PASS all compact" check compact

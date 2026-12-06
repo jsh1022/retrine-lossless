@@ -148,16 +148,8 @@ static void googleHolds(void) {
 #include "model-budget-check.inc"
 #include "reader-check.inc"
 #include "timed-idle-check.inc"
-#include "progressive-backing-check.inc"
 
 void SGHarnessRunTranslationCheck(UIWindow *window) {
-    if ([NSUserDefaults.standardUserDefaults boolForKey:@"progressiveBackingOnly"]) {
-        [NSTimer scheduledTimerWithTimeInterval:0 repeats:NO block:^(NSTimer *timer) {
-            progressiveBackingChecks(window);
-            exit(sg_failed);
-        }];
-        return;
-    }
     if (getenv("SG_LYRICS_TIMED_IDLE_ONLY")) {
         [NSTimer scheduledTimerWithTimeInterval:0 repeats:NO block:^(NSTimer *timer) {
             timedIdleChecks(window);
@@ -370,7 +362,6 @@ void SGHarnessRunTranslationCheck(UIWindow *window) {
         roundOneChecks(window);
         readerChecks(window);
         timedIdleChecks(window);
-        progressiveBackingChecks(window);
         printf("%d failed\n", sg_failed);
         fflush(stdout);
         exit(sg_failed);

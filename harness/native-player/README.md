@@ -46,7 +46,3 @@ only with that switch on, and an explicitly visible 64pt missing-artwork glyph c
 backdrop and the cached sample. An empty/loading image or a hidden placeholder preserves the previous
 backdrop; actual cover art takes precedence over a placeholder. It logs PASS and exits, or logs a failed
 check and exits nonzero without crashing. Gesture attachment and audio/haptic services are stubbed.
-
-`native-ui` checks stock tab persistence across incomplete and coalesced layouts, Encore centering,
-disabled album buttons, heading invalidation on reload, card paint and glass reuse, retry/PiP
-ordering, badge mask restoration, gradient colors, and local lyric deadlines across seek and disappearance.

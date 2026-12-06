@@ -1072,12 +1072,6 @@ static void loadLyrics(void) {
         @"Now everybody wanna say they knew",
     ];
     NSMutableArray<SGKaraokeLine *> *lines = [NSMutableArray array];
-    if ([scenario() hasPrefix:@"lyrics-wake"]) {
-        // Leave verses below the viewport even after the forward flick and its seek.
-        NSMutableArray<NSString *> *verses = [NSMutableArray array];
-        for (NSUInteger i = 1; i <= 80; i++) [verses addObject:[NSString stringWithFormat:@"Verse %lu", (unsigned long)i]];
-        texts = verses;
-    }
     if ([scenario() hasPrefix:@"lyric-line"]) texts = @[@"한순간이였지"];
     if ([scenario() isEqual:@"lyric-line-ownership"])
         texts = @[@"Short", @"A longer phrase that cannot possibly fit onto one row of the available width"];
@@ -1613,13 +1607,6 @@ static void loadLyrics(void) {
     unitSpace(!ownerChip);
     if (emptyLine) SGKaraokeKeepLines(SGKaraokePlayingTrack(), nil);
     [self layOut];
-    if ([scenario() isEqual:@"lyrics-open"]) {
-        HarnessWhen(@"portrait player with artwork and lyrics", ^BOOL{
-            return host.window && UIApplication.sharedApplication.applicationState == UIApplicationStateActive &&
-                   SGRNowPlayingArtwork(NULL, NULL) && SGRPlayerLyricsAvailable();
-        }, ^{ [self checkLyricsOpen:player info:info]; });
-        return YES;
-    }
     if ([scenario() isEqual:@"cancel-dismissal"]) {
         afterState(PLAYER_GATE(SGRPlayerLyricsAvailable() && host.window), ^{
             SGRPlayerToggleLyrics();
@@ -1796,7 +1783,6 @@ static void loadLyrics(void) {
     else if ([scenario() isEqualToString:@"scroll"]) [self runScrollChecks];
     else if ([scenario() isEqualToString:@"controls"]) [self runControlsChecks];
     else if ([scenario() isEqualToString:@"landscape-owner"]) [self runLandscapeOwner];
-    else if ([scenario() isEqualToString:@"landscape-motion"]) [self runLandscapeMotion];
     else if ([scenario() isEqualToString:@"landscape"]) [self runLandscape];
     else if ([scenario() isEqual:@"motion"] || [scenario() isEqual:@"motion-mirror"]) [self runMotionChecks];
     else if ([scenario() hasPrefix:@"lyric-line"] && !stripCheck) afterState(PLAYER_GATE(
@@ -2366,7 +2352,6 @@ static void loadLyrics(void) {
     else if ([scenario() isEqualToString:@"badge"]) [self runBadgeChecks];
     else if ([scenario() isEqualToString:@"cover"]) [self runCoverChecks];
     else if ([scenario() isEqualToString:@"immersive"]) [self runImmersiveChecks];
-    else if ([scenario() hasPrefix:@"lyrics-wake"]) [self runLyricsWakeChecks];
     else if ([scenario() isEqualToString:@"settings"]) [self runSettingsChecks];
     else if ([scenario() hasPrefix:@"cold-"]) [self runColdBackground];
     else if ([scenario() isEqual:@"background-sheet"]) [self runBackgroundSheet];
@@ -3034,66 +3019,6 @@ static BOOL motionDeepensDown(NSURL *file, NSString **detail) {
     return ok;
 }
 
-- (void)runLandscapeMotion {
-    UIView *(^clip)(void) = ^{ return firstOfClass(self.window, @"SGRPlayerMotionView"); };
-    AVPlayer *(^player)(void) = ^{ return (AVPlayer *)[clip() valueForKey:@"_player"]; };
-    __block AVPlayer *held;
-    __block NSTimer *timer;
-    __block AVPlayerLayer *waitingLayer;
-    __block NSTimer *oldDeadline;
-    runScript(@[
-        @[PLAYER_GATE(motionView() && player().rate > 0 && self.window.isKeyWindow), ^{
-            held = player();
-            timer = [motionView() valueForKey:@"_liveTimer"];
-            HARNESS_CHECK(timer.valid);
-            // With no decoded frame to show, the deadline must span uninterrupted visible time.
-            waitingLayer = [motionView() valueForKey:@"_clip"];
-            waitingLayer.player = nil;
-        }],
-        @[PLAYER_GATE(!waitingLayer.readyForDisplay), ^{
-            [NSNotificationCenter.defaultCenter postNotificationName:SGRPlayerVisibilityDidChangeNotification object:nil];
-            oldDeadline = [motionView() valueForKey:@"_firstFrameDeadline"];
-            HARNESS_CHECK(oldDeadline.valid);
-            SGRPlayerShowLandscape(YES);
-        }],
-        @[PLAYER_GATE(SGRPlayerLandscapeCovers(self.window)), ^{
-            HARNESS_CHECK(player() == held && held.rate == 0 && !timer.valid);
-            SGRHarnessSetTrack(@"spotify:track:harnessA", imageURI(@"aaaa"), YES);
-            SGRHarnessSetTrack(@"spotify:track:harnessA", imageURI(@"aaaa"), NO);
-            HARNESS_CHECK(held.rate == 0 && ![motionView() valueForKey:@"_liveTimer"]);
-            SGRPlayerShowLandscape(NO);
-            [oldDeadline fire]; // deliver the old expiry after uncover while the same layer still has no frame
-            HARNESS_CHECK(!waitingLayer.readyForDisplay && SGRPlayerMotionShowing() && player() == held);
-            NSTimer *fresh = [motionView() valueForKey:@"_firstFrameDeadline"];
-            HARNESS_CHECK(fresh.valid && fresh != oldDeadline);
-            waitingLayer.player = held;
-        }],
-        @[PLAYER_GATE(self.window.isKeyWindow && player().rate > 0), ^{
-            HARNESS_CHECK(player() == held && [[motionView() valueForKey:@"_liveTimer"] isValid]);
-            SGRPlayerShowLandscape(YES);
-        }],
-        @[PLAYER_GATE(SGRPlayerLandscapeCovers(self.window)), ^{
-            setenv("HARNESS_CANVAS", "https://canvas.harness/square-landscape.mp4", 1);
-            [self playTrack:@"spotify:track:landscape-square" image:imageURI(@"bbbb")];
-            HARNESS_CHECK(held.rate == 0 && player().rate == 0);
-            SGRPlayerShowLandscape(NO);
-        }],
-        @[PLAYER_GATE(self.window.isKeyWindow && [[clip() valueForKey:@"inCover"] boolValue] && player().rate > 0), ^{
-            held = player();
-            SGRPlayerShowLandscape(YES);
-        }],
-        @[PLAYER_GATE(SGRPlayerLandscapeCovers(self.window)), ^{
-            HARNESS_CHECK(player() == held && held.rate == 0);
-            SGRPlayerShowLandscape(NO);
-        }],
-        @[PLAYER_GATE(self.window.isKeyWindow && player().rate > 0), ^{
-            HARNESS_CHECK(player() == held && ![clip() valueForKey:@"_liveTimer"]);
-            NSLog(@"[harness] landscape-motion checks: 1 of 1 right -- PASS");
-            exit(0);
-        }],
-    ], 0);
-}
-
 - (void)runMotionChecks {
     BOOL mirrorOnly = [scenario() isEqual:@"motion-mirror"];
     // The restored track is known before the player opens. Only a visible field requests its clip.
@@ -3199,29 +3124,6 @@ static BOOL motionDeepensDown(NSURL *file, NSString **detail) {
                     && SGRPlayerClipDim(0, NO, NO) == 0.10 && fabs(SGRPlayerClipDim(0, NO, YES) - 0.25) < 1e-6
                     && fabs(SGRPlayerClipDim(0.5, NO, NO) - 0.37) < 0.01;
         self->_dimAlone = dim.opacity;
-        AVPlayer *dimPlayer = [motion valueForKey:@"player"];
-        float rate = dimPlayer.rate;
-        [dimPlayer pause];
-        SGRArtworkField *inkField = SGRPlayerField();
-        void (^originalInk)(NSTimeInterval) = inkField.backdropChanged;
-        __block NSInteger inkRequests = 0;
-        __block NSTimeInterval followed = 0;
-        inkField.backdropChanged = ^(NSTimeInterval duration) { inkRequests++; followed = duration; };
-        id measured = [motion valueForKey:@"luminances"];
-        float sample = dim.opacity < 0.2 ? 1 : 0;
-        [motion setValue:[NSMutableData dataWithBytes:&sample length:sizeof sample] forKey:@"luminances"];
-        [CATransaction begin];
-        [CATransaction setDisableActions:NO];
-        [CATransaction setAnimationDuration:0.4];
-        ((void (*)(id, SEL))objc_msgSend)(motion, @selector(updateDim));
-        HARNESS_CHECK(dim.opacity != self->_dimAlone && inkRequests == 1 && followed == 0.4);
-        ((void (*)(id, SEL))objc_msgSend)(motion, @selector(updateDim));
-        HARNESS_CHECK(inkRequests == 1);
-        [CATransaction commit];
-        inkField.backdropChanged = originalInk;
-        [motion setValue:measured forKey:@"luminances"];
-        ((void (*)(id, SEL))objc_msgSend)(motion, @selector(updateDim));
-        dimPlayer.rate = rate;
         [self expect:rule && banded && dim && dim.superlayer == clip.superlayer.superlayer && (!expected || fabs(dim.opacity - atof(expected) * 0.7) < 0.02)
                 step:@"the dim" detail:[NSString stringWithFormat:@"rule %@, dim %.2f %@%@", rule ? @"right" : @"wrong", dim.opacity,
                                         banded ? [NSString stringWithFormat:@"fading from the top to %@ and whole at %@", dim.locations[1], dim.locations[14]] : @"not banded",
@@ -4484,42 +4386,15 @@ static void installSettingsWorkProbes(void) {
         NSMutableArray<NSString *> *wrong = [NSMutableArray array];
         for (NSNumber *width in @[@288, @370]) {
             for (UIContentSizeCategory category in @[UIContentSizeCategoryLarge, UIContentSizeCategoryAccessibilityExtraExtraExtraLarge]) {
-                // Each Add button style, and Star add button's old switch with nothing stored: the card draws the add
-                // button the player shows (issues #44, #130).
-                struct { NSInteger stored; BOOL starAdd; NSString *symbol; } styles[] = {
-                    {-1, NO, nil}, {-1, YES, @"star"}, {0, YES, nil}, {1, NO, @"star"}, {2, NO, @"plus.circle"}, {3, YES, @"heart"},
-                };
-                for (size_t s = 0; s < sizeof styles / sizeof *styles; s++) {
-                if (styles[s].stored < 0) [NSUserDefaults.standardUserDefaults removeObjectForKey:@"spotifyglass.redesign.player.addStyle"];
-                else [NSUserDefaults.standardUserDefaults setInteger:styles[s].stored forKey:@"spotifyglass.redesign.player.addStyle"];
-                [NSUserDefaults.standardUserDefaults setBool:styles[s].starAdd forKey:@"spotifyglass.redesign.player.starAdd"];
-                NSString *star = [NSString stringWithFormat:@"%@ (stored %ld, old switch %@)", styles[s].symbol ?: @"off", (long)styles[s].stored, styles[s].starAdd ? @"on" : @"off"];
+                // With Star add button off and on: the card draws the star the player shows (issue #44).
+                for (NSNumber *star in @[@NO, @YES]) {
+                [NSUserDefaults.standardUserDefaults setBool:star.boolValue forKey:@"spotifyglass.redesign.player.starAdd"];
                 UIView *probe = [[NSClassFromString(@"SGRPlayerPreview") alloc] initWithFrame:CGRectMake(-2000, 0, width.doubleValue, 236)];
                 [self.window addSubview:probe];
                 probe.traitOverrides.preferredContentSizeCategory = category;
                 [probe updateTraitsIfNeeded];
-                UIImageView *starGlyph = [probe valueForKey:@"_star"];
-                if (starGlyph.hidden != !styles[s].symbol) [wrong addObject:[NSString stringWithFormat:@"card %@ %@ add button %@ with %@", width, category, starGlyph.hidden ? @"hidden" : @"shown", star]];
-                if (styles[s].symbol && ![starGlyph.image.description containsString:styles[s].symbol])
-                    [wrong addObject:[NSString stringWithFormat:@"card %@ %@ add button draws %@ with %@", width, category, starGlyph.image, star]];
-                UIImageView *moreGlyph = [probe valueForKey:@"_more"];
-                if (styles[s].symbol && (![starGlyph.image.symbolConfiguration isEqualToConfiguration:moreGlyph.image.symbolConfiguration] || ![starGlyph.tintColor isEqual:moreGlyph.tintColor]))
-                    [wrong addObject:[NSString stringWithFormat:@"card %@ %@ add button %@ tint %@ is not the ⋯'s %@ tint %@ with %@", width, category,
-                                      starGlyph.image.symbolConfiguration, starGlyph.tintColor, moreGlyph.image.symbolConfiguration, moreGlyph.tintColor, star]];
-                if (s == 0) {
-                    // A pick in Add button's menu redraws the same card at once.
-                    struct { NSInteger stored; NSString *symbol; } picks[] = {{1, @"star"}, {2, @"plus.circle"}, {3, @"heart"}, {0, nil}};
-                    for (size_t p = 0; p < sizeof picks / sizeof *picks; p++) {
-                        [NSUserDefaults.standardUserDefaults setInteger:picks[p].stored forKey:@"spotifyglass.redesign.player.addStyle"];
-                        [probe performSelector:@selector(reloadLook)];
-                        BOOL right = picks[p].symbol ? !starGlyph.hidden && [starGlyph.image.description containsString:picks[p].symbol]
-                                                     : starGlyph.hidden;
-                        if (!right) [wrong addObject:[NSString stringWithFormat:@"card %@ %@ after picking style %ld: add button %@ %@", width, category,
-                                                      (long)picks[p].stored, starGlyph.hidden ? @"hidden" : @"shown", starGlyph.image]];
-                    }
-                    [NSUserDefaults.standardUserDefaults removeObjectForKey:@"spotifyglass.redesign.player.addStyle"];
-                    [probe performSelector:@selector(reloadLook)];
-                }
+                UIView *starGlyph = [probe valueForKey:@"_star"];
+                if (starGlyph.hidden == star.boolValue) [wrong addObject:[NSString stringWithFormat:@"card %@ %@ star %@ while the setting is %@", width, category, starGlyph.hidden ? @"hidden" : @"shown", star.boolValue ? @"on" : @"off"]];
                 CGFloat least = [[probe valueForKey:@"minimumHeight"] doubleValue], compact = MAX(least, 236);
                 // Include shorter screens' expanded heights as well as the full 480 pt preview.
                 NSMutableArray<NSNumber *> *sizes = [NSMutableArray arrayWithObject:@(least)];
@@ -4535,7 +4410,6 @@ static void installSettingsWorkProbes(void) {
                 [probe removeFromSuperview];
                 }
                 [NSUserDefaults.standardUserDefaults removeObjectForKey:@"spotifyglass.redesign.player.starAdd"];
-                [NSUserDefaults.standardUserDefaults removeObjectForKey:@"spotifyglass.redesign.player.addStyle"];
 
                 UITableViewCell *cell = [[NSClassFromString(@"SGRPlayerButtonsCell") alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
                 cell.frame = CGRectMake(-2000, 0, width.doubleValue, 44);
@@ -5729,9 +5603,6 @@ static UIView *lyricsOverlay(UIView *host) {
     return nil;
 }
 
-#include "lyrics-open.inc"
-#include "lyrics-wake.inc"
-
 // Whether the lines' own tap, the one that seeks, is on.
 static BOOL linesSeek(SGRKaraokeView *lyrics) {
     BOOL on = NO;
@@ -5794,7 +5665,7 @@ static BOOL linesSeek(SGRKaraokeView *lyrics) {
                (unsigned long)lower.count, lowerHidden() ? @"faded" : @"not all faded", duration.alpha, playback.alpha, footer.alpha, info.alpha, thumb.alpha]);
         CGRect alone = [host convertRect:stage().bounds fromView:stage()];
         CGRect safe = UIEdgeInsetsInsetRect(host.bounds, host.safeAreaInsets);
-        check(@"the lines grow below the kept title", CGRectGetMinY(alone) >= CGRectGetMaxY([host convertRect:thumb.bounds fromView:thumb]) && CGRectGetMaxY(alone) > CGRectGetMaxY(withControls)
+        check(@"the lines grow down only", CGRectGetMinY(alone) == CGRectGetMinY(withControls) && CGRectGetMaxY(alone) > CGRectGetMaxY(withControls)
               && CGRectGetMaxY(alone) <= CGRectGetMaxY(safe),
               [NSString stringWithFormat:@"%@ from %@, safe area to %.0f", NSStringFromCGRect(alone), NSStringFromCGRect(withControls), CGRectGetMaxY(safe)]);
         // Where the buttons were, the lines now take the touch: a drag scrolls them.
@@ -5805,16 +5676,21 @@ static BOOL linesSeek(SGRKaraokeView *lyrics) {
         CGPoint onThumb = [host convertPoint:CGPointMake(CGRectGetMidX(thumb.bounds), CGRectGetMidY(thumb.bounds)) fromView:thumb];
         UIView *thumbHit = [host hitTest:onThumb withEvent:nil];
         check(@"the thumbnail takes its touch", [thumbHit isDescendantOfView:thumb], NSStringFromClass(thumbHit.class));
+        check(@"a tap wakes, the lines do not seek", wake.enabled && !linesSeek(lines()),
+              [NSString stringWithFormat:@"wake %d, lines seek %d", wake.enabled, linesSeek(lines())]);
         NSLog(@"[harness] immersive: screenshot alone now");
     });
     after(8, ^{
         [wake sgr_woke];
+        // Off still for the rest of this turn of the run loop, which the tap that woke is part of.
+        check(@"the waking tap does not seek", lowerShown() && !linesSeek(lines()),
+              [NSString stringWithFormat:@"controls %.0f, lines seek %d", duration.alpha, linesSeek(lines())]);
     });
     after(8.5, ^{
         check(@"woken", lowerShown() && !wake.enabled && linesSeek(lines()),
               [NSString stringWithFormat:@"controls %.0f, wake %d, lines seek %d", duration.alpha, wake.enabled, linesSeek(lines())]);
         // A scroll through the lines leaves them alone at once.
-        lines().browsingFlicked(1);
+        lines().browsingBegan();
         check(@"a scroll hides the controls", lowerHidden() && wake.enabled, [NSString stringWithFormat:@"controls %.0f", duration.alpha]);
     });
     after(9, ^{ [wake sgr_woke]; });
@@ -5887,8 +5763,7 @@ static BOOL linesSeek(SGRKaraokeView *lyrics) {
         [prefs setObject:previousMic forKey:SGKeySingButton];
         SGPrefsChanged();
         NSLog(@"[harness] immersive checks: %lu of %lu right -- %@", (unsigned long)right, (unsigned long)checks, right == checks ? @"PASS" : @"FAIL");
-        HARNESS_CHECK(right == checks);
-        exit(0);
+        if (right != checks) exit(1);
     });
 }
 
@@ -8173,7 +8048,7 @@ __attribute__((constructor(101))) static void sgr_harnessDefaults(void) {
         NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
         [store setInteger:SGRPlayerBackgroundAnimated forKey:SGRKeyPlayerArtworkBackground];
         for (NSString *key in @[SGRKeyPlayerAnimatedStill, SGRKeyPlayerAnimatedVisualiser, SGRKeyPlayerNoClipBackground, SGRKeyPlayerHoldNoClip, SGRKeyPlayerHideShuffle, SGRKeyPlayerHideRepeat,
-                                SGKeyHideVideoSwitch, SGRKeyPlayerHeaderGlass, SGRKeyPlayerStarAdd, SGRKeyPlayerAddStyle]) [store removeObjectForKey:key];
+                                SGKeyHideVideoSwitch, SGRKeyPlayerHeaderGlass, SGRKeyPlayerStarAdd]) [store removeObjectForKey:key];
     }
     [NSUserDefaults.standardUserDefaults setBool:([scenario() hasPrefix:@"lyric-line"] || [scenario() isEqual:@"preview-tap"] || [scenario() isEqual:@"preview-pending"]) forKey:SGRKeyPlayerLyricLine];
     if ([scenario() hasPrefix:@"lyric-line"]) {
@@ -8181,7 +8056,7 @@ __attribute__((constructor(101))) static void sgr_harnessDefaults(void) {
         SGRSetPlayerLineSmall(NO);
         [NSUserDefaults.standardUserDefaults setInteger:4 forKey:@"spotifyglass.redesign.lyricsSize.underCover"]; // retired choice is ignored
     }
-    if ([scenario() isEqual:@"motion"] || [scenario() isEqual:@"motion-mirror"] || [scenario() isEqual:@"landscape-motion"] || [scenario() isEqualToString:@"settings"] ||
+    if ([scenario() isEqual:@"motion"] || [scenario() isEqual:@"motion-mirror"] || [scenario() isEqualToString:@"settings"] ||
         [scenario() isEqualToString:@"lyric-line-clip"] || [scenario() isEqual:@"lyric-line-chip-clip"] || [scenario() isEqual:@"lyric-line-owner-clip"] || [scenario() isEqualToString:@"lyric-line-switch"]) {
         [NSUserDefaults.standardUserDefaults setInteger:3 forKey:@"spotifyglass.redesign.player.background"];
         setenv("HARNESS_CANVAS", "https://canvas.harness/clip.mp4", 1);

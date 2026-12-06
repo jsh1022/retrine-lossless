@@ -56,7 +56,6 @@ CGFloat SGSectionFooterHeight(UITableView *table, NSString *text);
 UITableViewCell *SGDequeueCell(UITableView *table, NSString *identifier);
 
 void SGOpenURL(NSString *url);
-void SGOfferRestart(NSString *message);
 // Informational alert on the supplied presenter, with one localized cancel-style OK action.
 void SGPresentInformation(UIViewController *presenter, NSString *title, NSString *message);
 extern NSString *const SGRepoURL;

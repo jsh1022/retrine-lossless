@@ -17,11 +17,6 @@ NSString *SGLyricsMatchKey(NSString *text) {
     return [[text.lowercaseString componentsSeparatedByCharactersInSet:dropped] componentsJoinedByString:@""];
 }
 
-NSString *SGLyricsLeadArtist(NSString *artist) {
-    NSRange featuring = [artist rangeOfString:@" feat" options:NSCaseInsensitiveSearch];
-    return featuring.location == NSNotFound ? artist : [artist substringToIndex:featuring.location];
-}
-
 NSString *SGLyricsFoldedText(NSString *text) {
     static NSCharacterSet *kept;
     static dispatch_once_t once;

@@ -76,7 +76,6 @@ static void runStockObservation(UIWindow *window) {
     [home layoutSubviews];
     UITabBar *live = (id)viewsNamed(row.superview, @"SGRSystemTabBar").firstObject;
     HARNESS_CHECK([live.items.firstObject.title isEqual:@"Lookup"]);
-    checkStockDiscovery(search);
     NSArray *stock = @[@"Home", @"검색하기", @"Your Library", @"Create"];
     HARNESS_CHECK([SGRNavbarStock() isEqual:stock]);
     raw.text = nil;
@@ -358,7 +357,7 @@ static void runLaunch(UIWindow *window) {
         ((UILabel *)search.subviews.lastObject).text = @"";
     }
     UIView *home = row.arrangedSubviews.firstObject;
-    SGRComposeTabBar(stock, nil);
+    SGRComposeTabBar(stock);
     CGFloat initialWidth = row.arrangedSubviews.lastObject.bounds.size.width;
     [home layoutSubviews];
     UITabBar *bar = (id)viewsNamed(stock, @"SGRSystemTabBar").firstObject;

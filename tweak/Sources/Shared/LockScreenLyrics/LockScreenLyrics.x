@@ -7,7 +7,7 @@
 #import <stdatomic.h>
 #import "Core/SGCore.h"
 #import "LockScreenLyrics.h"
-#import "Shared/Lyrics/KaraokeTiming.h"
+#import "Shared/Lyrics/Lyrics.h"
 #import "Shared/Player/PlayerState.h"
 #import "Shared/Player/SpeedPitch.h"
 #import "Shared/LyricsTranslation/LyricsTranslation.h"
@@ -35,14 +35,13 @@ static SGKaraokeLine *preparedReading(NSString *track, NSArray<SGKaraokeLine *> 
     static NSArray *source, *choices;
     static NSArray<SGLyricsPreparedExtras *> *prepared;
     static NSUInteger generation;
-    NSString *language = SGLyricsTrackLanguage(track);
+    NSString *language = SGLyricsTrackLanguage(track) ?: SGLyricsDetectedLanguage(lines);
     BOOL hangul = SGFlag(SGKeyLyricsPronunciationHangul, NO), hiragana = SGFlag(SGKeyLyricsJapaneseKana, NO);
     NSArray *key = @[track ?: @"", language ?: @"", @(hangul), @(hiragana)];
     if (source != lines || ![choices isEqual:key]) {
         source = lines;
         choices = key;
         prepared = nil;
-        language = language ?: SGLyricsDetectedLanguage(lines);
         NSUInteger job = ++generation;
         SGLyricsPrepareReadingsAsync(lines, [language isEqual:@"ja"], hangul, hiragana,
                                     ^(NSArray<SGLyricsPreparedExtras *> *result) {
@@ -66,7 +65,7 @@ SGKaraokeLine *SGLyricsShownLine(NSString *track, NSArray<SGKaraokeLine *> *line
     if (!reading && shown == SGRLyricsReadingRomanised) {
         reading = preparedReading(track, lines, index);
     }
-    if (!reading || !SGKaraokeLineText(reading).length) return line;
+    if (!SGKaraokeLineText(reading).length) return line;
     if (under) *under = leads ? line : reading;
     return leads ? reading : line;
 }
@@ -180,7 +179,7 @@ static NSString *lineFor(NSDictionary *info, double elapsed, NSTimeInterval *wai
         return nil;
     }
     // Plain text has no line being sung to show.
-    if (SGKaraokePublishedTiming(lines) == SGKaraokeTimingNone) return nil;
+    if (SGKaraokeLinesTiming(lines) == SGKaraokeTimingNone) return nil;
     NSInteger position = (NSInteger)(elapsed * 1000) - SGKaraokeDelayMs();
     NSInteger index = SGKaraokeLeadLine(lines, position);
     NSInteger ms = nextBoundary(lines, index, position);
@@ -207,24 +206,16 @@ static NSString *lineFor(NSDictionary *info, double elapsed, NSTimeInterval *wai
                     && lines == SGKaraokeLinesForTrack(trackID) && [language isEqual:SGLyricsGeminiLanguage()]
                     && SGInt(SGKeyLockScreenLyricsLine, SGLockScreenLyricsLineOriginal) == SGLockScreenLyricsLineTranslation;
             }, ^{
+                sg_shownLine = nil;
                 tick(NO);
             });
         }
     } else {
         translatedTrack = nil;
     }
-    static NSString *lastTranslation, *shownTranslation;
-    static SGKaraokeLine *translationLine;
-    static NSArray<NSString *> *translatedPieces;
-    NSString *translation = wantTranslation ? current.translation : nil;
-    if (current != translationLine || translation != lastTranslation) {
-        translationLine = current;
-        lastTranslation = translation;
-        shownTranslation = translation ? SGLyricsShownTranslation(current) : nil;
-        translatedPieces = translationPieces(shownTranslation);
-    }
+    NSString *shownTranslation = wantTranslation ? SGLyricsShownTranslation(current) : nil;
     if (shownTranslation.length) {
-        NSArray<NSString *> *pieces = translatedPieces;
+        NSArray<NSString *> *pieces = translationPieces(shownTranslation);
         NSInteger start = current.start, end = MAX(SGKaraokeSungEnd(current), start);
         NSUInteger shownIndex = 0;
         for (NSUInteger i = 0; i < pieces.count; i++) {
@@ -240,22 +231,8 @@ static NSString *lineFor(NSDictionary *info, double elapsed, NSTimeInterval *wai
     }
     // The larger of the line and its pronunciation, as the lyrics show them; the artist row has room for one.
     NSString *shown = nil;
-    static SGKaraokeLine *pieceLine;
-    static NSArray *pieceWords;
-    static NSArray<NSArray<SGKaraokeWord *> *> *pieces;
-    static NSArray<NSString *> *texts;
-    SGKaraokeLine *visible = SGLyricsShownLine(trackID, lines, index, NULL);
-    if (pieceLine != visible || pieceWords != visible.words) {
-        pieceLine = visible;
-        pieceWords = visible.words;
-        pieces = piecesOf(visible);
-        NSMutableArray *strings = [NSMutableArray arrayWithCapacity:pieces.count];
-        for (NSArray *piece in pieces) [strings addObject:textOf(piece)];
-        texts = strings;
-    }
-    for (NSUInteger i = 0; i < pieces.count; i++) {
-        NSArray<SGKaraokeWord *> *piece = pieces[i];
-        if (!shown || piece.firstObject.start <= position) shown = texts[i];
+    for (NSArray<SGKaraokeWord *> *piece in piecesOf(SGLyricsShownLine(trackID, lines, index, NULL))) {
+        if (!shown || piece.firstObject.start <= position) shown = textOf(piece);
         else {
             NSTimeInterval next = (piece.firstObject.start - position + 1) / 1000.0;
             if (*wait < 0 || next < *wait) *wait = next;
@@ -308,18 +285,18 @@ static void tick(BOOL force) {
         info = sg_spotifyInfo;
         clock = sg_clock;
     }
-    double elapsed = 0;
+    NSDictionary *shown = info;
     NSString *line = nil;
     NSTimeInterval wait = -1;
     if (info[MPNowPlayingInfoPropertyElapsedPlaybackTime]) {
-        elapsed = elapsedAt(clock, CFAbsoluteTimeGetCurrent());
+        double elapsed = elapsedAt(clock, CFAbsoluteTimeGetCurrent());
         line = lineFor(info, elapsed, &wait);
+        shown = withLine(info, line, elapsed, clock.rate);
     }
     // A queued setter must restore its latest snapshot even when the line is unchanged
     // (including nil), but refreshing a paused or empty snapshot never starts a timer.
     lookIn(wait, clock.rate);
     if (!force && (line == sg_shownLine || [line isEqualToString:sg_shownLine])) return;
-    NSDictionary *shown = info[MPNowPlayingInfoPropertyElapsedPlaybackTime] ? withLine(info, line, elapsed, clock.rate) : info;
     sg_shownLine = line;
     sg_resending = YES;
     MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo = shown;
@@ -389,23 +366,10 @@ static void lookNow(void) {
     NSString *title = state.track.trackTitle;
     BOOL paused = state.isPaused;
     SGRowClock clock = {paused ? state.positionAsOfTimestamp : state.position, paused ? 0 : state.playbackSpeed, CFAbsoluteTimeGetCurrent()};
-    static NSDictionary *pausedInfo;
-    static NSArray *pausedLines;
-    static NSString *pausedTrack;
-    NSString *track = paused ? SGKaraokePlayingTrack() : nil;
-    NSArray *lines = track ? SGKaraokeLinesForTrack(track) : nil;
     @synchronized (sg_lock) {
         if (!sg_spotifyInfo[MPNowPlayingInfoPropertyElapsedPlaybackTime]) return;
         if ([title isEqual:sg_spotifyInfo[MPMediaItemPropertyTitle]] && isfinite(clock.seconds) && clock.seconds >= 0 &&
-            isfinite(clock.rate) && clock.rate >= 0) {
-            BOOL unchanged = paused && pausedInfo == sg_spotifyInfo && pausedLines == lines &&
-                [pausedTrack isEqual:track] && sg_clock.rate == 0 && sg_clock.seconds == clock.seconds;
-            sg_clock = clock;
-            if (unchanged) return;
-            pausedInfo = paused ? sg_spotifyInfo : nil;
-            pausedLines = lines;
-            pausedTrack = track;
-        } else pausedInfo = nil;
+            isfinite(clock.rate) && clock.rate >= 0) sg_clock = clock;
     }
     tick(NO);
 }
@@ -439,17 +403,13 @@ static void lookNow(void) {
                     && lines == SGKaraokeLinesForTrack(track)
                     && SGInt(SGKeyLockScreenLyricsLine, SGLockScreenLyricsLineOriginal) == SGLockScreenLyricsLineTranslation;
             }, ^{
+                sg_shownLine = nil;
                 tick(NO);
             });
         });
     }];
     }
     // Lines kept for a track, or replaced by better timed ones, can change the line at once.
-    [NSNotificationCenter.defaultCenter addObserverForName:SGLyricsAIResultDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (!note.object || [note.object isEqual:SGKaraokePlayingTrack()]) tick(NO);
-        });
-    }];
     for (NSNotificationName name in @[SGKaraokeLookupReadyNotification, SGKaraokeLinesKeptNotification, SGLyricsReadingsDidChangeNotification,
                                       SGLyricsLanguageDidChangeNotification, SGLyricsOffsetsDidChangeNotification]) {
     [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {

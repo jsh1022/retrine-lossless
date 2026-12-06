@@ -95,8 +95,6 @@ static NSMutableSet<NSString *> *sNameAsked;
 // every rebuild of the rows.
 static NSMutableDictionary<NSString *, NSDate *> *sNameFailed;
 static const NSTimeInterval kNameRetry = 60;
-static NSDate *sProjectionRetry;
-static BOOL sReportSnapshotValid;
 static void refreshReaders(void);
 static void saveSession(void);
 
@@ -145,11 +143,7 @@ static void askName(NSString *uri) {
     if (!sNameAsked) sNameAsked = [NSMutableSet set];
     if ([sNameAsked containsObject:uri]) return;
     NSDate *failed = sNameFailed[uri];
-    if (failed && -failed.timeIntervalSinceNow < kNameRetry) {
-        NSDate *retry = [failed dateByAddingTimeInterval:kNameRetry];
-        sProjectionRetry = sProjectionRetry ? [sProjectionRetry earlierDate:retry] : retry;
-        return;
-    }
+    if (failed && -failed.timeIntervalSinceNow < kNameRetry) return;
     [sNameAsked addObject:uri];
     NSString *address = [@"https://open.spotify.com/oembed?url=" stringByAppendingString:
         [[@"https://open.spotify.com/track/" stringByAppendingString:[uri componentsSeparatedByString:@":"].lastObject]
@@ -169,7 +163,6 @@ static void askName(NSString *uri) {
                 [sNameAsked removeObject:uri];
                 if (!sNameFailed) sNameFailed = [NSMutableDictionary dictionary];
                 sNameFailed[uri] = [NSDate date];
-                sReportSnapshotValid = NO;
             });
             return;
         }
@@ -461,7 +454,6 @@ static NSArray<NSString *> *lastOf(id<NSFastEnumeration> uids) {
 }
 
 static void saveSession(void) {
-    sReportSnapshotValid = NO;
     SPTPlayerState *state = SGPlayerState();
     if (!sDJActive || !sSetDeterminate || !sAheadContext || !isDJSession(state) || !state.track.UID.length) return;
     NSMutableArray<NSString *> *played = [NSMutableArray arrayWithArray:[sPlayedBefore.allObjects sortedArrayUsingSelector:@selector(compare:)]];

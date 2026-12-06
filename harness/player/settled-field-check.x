@@ -5,10 +5,7 @@
 #import "Redesigned/Kit/SGRBackdropInk.h"
 #import "harness-fail.h"
 
-void SGRBackdropInkSetSource(UIView *source, BOOL moving) {}
-void SGRBackdropInkFollow(CFTimeInterval duration) {}
-static BOOL SGRPlayerMotionMoving(void) { return NO; }
-static BOOL SGRPlayerVisualiserMoving(void) { return NO; }
+void SGRBackdropInkSetSource(UIView *source) {}
 
 static BOOL landscapeCovers;
 static BOOL SGRPlayerLandscapeCovers(UIWindow *window) { return landscapeCovers; }
@@ -17,7 +14,6 @@ static UIView *screen;
 static CGRect drawn;
 @interface SGRArtworkField : UIView
 @property (nonatomic) BOOL offscreen;
-@property (nonatomic) BOOL artworkMoving, backdropCovered;
 @end
 @implementation SGRArtworkField
 - (UIWindow *)window { return (UIWindow *)screen; }

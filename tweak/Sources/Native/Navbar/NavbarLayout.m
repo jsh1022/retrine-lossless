@@ -40,7 +40,5 @@ NSArray<NSString *> *SGNavbarStock(void) {
 }
 
 void SGSetNavbarStock(NSArray<NSString *> *stock) {
-    if (!stock.count || [stock containsObject:@""] || [NSSet setWithArray:stock].count != stock.count ||
-        [stock isEqual:SGNavbarStock()]) return;
-    [NSUserDefaults.standardUserDefaults setObject:stock forKey:kNavbarStock];
+    [NSUserDefaults.standardUserDefaults setObject:stock ?: @[] forKey:kNavbarStock];
 }

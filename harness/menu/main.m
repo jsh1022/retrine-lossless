@@ -22,12 +22,6 @@
 
 #pragma mark - what SpeedPitchMenu.x calls
 
-NSNotificationName const SGSpeedPitchSongDidChange = @"harness.song";
-void SGSpeedPitchSongsStart(void) {}
-BOOL SGPlayerSongCanKeep(void) { return NO; }
-BOOL SGPlayerSongKept(void) { return NO; }
-void SGPlayerSongSetKept(BOOL kept) { HARNESS_FAIL(@"no song in the menu fixture"); }
-
 NSNotificationName const SGLyricsPiPDidChangeNotification = @"harness.pip";
 static BOOL sg_pipActive;
 NSString *SGLyricsPiPMenuTitle(void) { return sg_pipActive ? @"Close lyrics Picture in Picture" : @"Open lyrics Picture in Picture"; }

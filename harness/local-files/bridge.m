@@ -76,9 +76,6 @@ void SGRAnimate(SGRMotion motion, void (^animations)(void), void (^completion)(B
 UIColor *SGRFieldColorFor(UIColor *color) { return color; }
 @implementation SGRFlowLayer
 - (void)setColors:(NSArray<UIColor *> *)colors animated:(BOOL)animated {}
-- (void)setColors:(NSArray<UIColor *> *)colors animated:(BOOL)animated completion:(void (^)(void))completion {
-    if (completion) completion();
-}
 - (UIColor *)baseColor { return nil; }
 @end
 @implementation SGRFluidLayer

@@ -47,8 +47,6 @@ extern NSNotificationName const SGRFieldPaletteDidChangeNotification;
 // Held still by the owner (the player while playback is paused, or while an Animated artwork clip covers
 // the field).
 @property (nonatomic) BOOL motionHeld;
-@property (nonatomic, readonly) BOOL artworkMoving;
-@property (nonatomic, copy) void (^backdropChanged)(NSTimeInterval duration);
 // Covered by something opaque the owner lays over the whole of the bounds (the player's Animated artwork
 // clip): the Fluid copies are hidden rather than composited under it for nothing, and come back where they
 // were when uncovered. Set the clip hold once it is opaque and release it before it fades.

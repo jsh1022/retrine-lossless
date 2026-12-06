@@ -13,12 +13,11 @@ rm -rf "$OUT"
 mkdir -p "$APP"
 
 SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
-sh "$HERE/../prefs/mode-source.sh" "$SRC" > "$OUT/SGUIMode.m"
 xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fobjc-arc -g -O0 -isysroot "$SDK" \
     -I"$SRC" -Wall -Wno-unused-function -Wno-deprecated-declarations \
-    "$HERE/main.m" "$HERE/../scene.m" "$HERE/../tabbar/touch.m" -framework IOKit "$HERE/stubs.m" "$HERE/../page-style-with-presenter-stubs.m" \
-    "$SRC"/Core/SGLog.m "$SRC"/Core/SGPrefs.m "$SRC"/Core/SGViewTree.m "$SRC"/Core/SG*Glass*.m \
-    "$SRC"/Core/SGBackdrop.m "$SRC"/Core/SGFlagForce.m -iquote "$SRC/Core" "$OUT/SGUIMode.m" "$SRC"/Core/SGLocalize.m \
+    "$HERE/main.m" "$HERE/../scene.m" "$HERE/stubs.m" "$HERE/../page-style-with-presenter-stubs.m" \
+    "$SRC"/Core/SGLog.m "$SRC"/Core/SGPrefs.m "$SRC"/Core/SGViewTree.m "$SRC"/Core/SGGlass.m \
+    "$SRC"/Core/SGBackdrop.m "$SRC"/Core/SGFlagForce.m "$SRC"/Core/SGUIMode.m "$SRC"/Core/SGLocalize.m \
     "$SRC"/Redesigned/Kit/SGRTokens.m "$SRC"/Redesigned/Kit/SGRPalette.m "$SRC"/Redesigned/Kit/SGRField.m \
     "$SRC"/Redesigned/Kit/SGRFlow.m "$SRC"/Redesigned/Kit/SGRFluid.m "$SRC"/Redesigned/Kit/SGRFluidGPU.m \
     "$SRC"/Redesigned/Kit/SGRGlass.m "$SRC"/Redesigned/Kit/SGRGlyph.m "$SRC"/Redesigned/Kit/SGRRestyle.m \

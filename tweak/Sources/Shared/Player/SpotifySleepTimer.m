@@ -140,15 +140,14 @@ static SGSpotifyTimer timerIn(SPTPlayerState *state, NSDate **at) {
 }
 
 // Runs the check while Spotify has a timer not yet gone off, or one of its needs it.
-static void schedule(SPTPlayerState *state, BOOL sampled) {
-    NSDate *at;
-    SGSpotifyTimer timer = timerIn(state, &at);
-    BOOL stopped = timer.type == kEndOfTrack && (!state.isPlaying || state.isPaused) && !sg_holdUntil;
-    if ((!sampled && stopped) || (sg_due && sg_due.timeIntervalSinceNow <= 0)) {
+static void watch(SPTPlayerState *state) {
+    if (sg_due && sg_due.timeIntervalSinceNow <= 0) {
         [sg_check invalidate];
         sample(state);
         return;
     }
+    NSDate *at;
+    SGSpotifyTimer timer = timerIn(state, &at);
     BOOL needed = (timer.type && !sameTimer(timer, sg_wentOff)) || sg_following.type || sg_holdUntil || sg_lowered;
     if (!needed) {
         [sg_check invalidate];
@@ -159,12 +158,6 @@ static void schedule(SPTPlayerState *state, BOOL sampled) {
     }
     if (!sg_grid) sg_grid = [NSDate dateWithTimeIntervalSinceNow:0];
     if (timer.type == kEndOfTrack) SGSleepTimerWatchOutput();
-    if (stopped) {
-        [sg_check invalidate];
-        sg_check = nil;
-        sg_due = nil;
-        return;
-    }
     BOOL ownTimerHasGain = SGSleepTimerCurrentMode() != SGSleepTimerOff;
     if (timer.type && !sg_holdUntil && !sg_lowered &&
         (ownTimerHasGain || (sameTimer(timer, sg_following) && sg_stoodAside)) && [SGForcedFlagValue(kSpotifyFadeFlag) boolValue]) {
@@ -178,6 +171,13 @@ static void schedule(SPTPlayerState *state, BOOL sampled) {
         !ownTimerHasGain) {
         double rate = timer.type == kAtTime ? 1 : state.playbackSpeed;
         double left = timer.type == kAtTime ? at.timeIntervalSinceNow : SGSleepTimerTrackLeft(state);
+        if (timer.type == kEndOfTrack && state.isPaused && [SGURIString(state.track.URI) isEqual:sg_track] &&
+            left > MAX(SGSleepTimerFade(), kUpWithin)) {
+            [sg_check invalidate];
+            sg_check = nil;
+            sg_due = nil;
+            return;
+        }
         if (isfinite(rate) && rate > 0 && (timer.type == kAtTime ||
             (state.isPlaying && !state.isPaused && [SGURIString(state.track.URI) isEqual:sg_track])))
             wait = MAX(0, left - MAX(SGSleepTimerFade(), kUpWithin)) / rate;
@@ -225,18 +225,11 @@ static void sample(SPTPlayerState *state) {
             if (sg_lowered) restoreGain(YES);
         }
     }
-    schedule(state, YES);
+    watch(state);
 }
 
 void SGSpotifySleepOutputChanged(void) {
-    if (sg_following.type == kEndOfTrack) schedule([(id<SPTPlayer>)SGKaraokePlayer() state], NO);
-}
-
-void SGSpotifySleepGainReleased(void) {
-    SPTPlayerState *state = [(id<SPTPlayer>)SGKaraokePlayer() state];
-    if (!state) return;
-    [sg_check invalidate];
-    sample(state);
+    if (sg_following.type == kEndOfTrack) watch([(id<SPTPlayer>)SGKaraokePlayer() state]);
 }
 
 @interface SGSpotifySleepTimerWatch : NSObject <SGPlayerStateObserver>
@@ -247,7 +240,7 @@ void SGSpotifySleepGainReleased(void) {
 }
 // A timer set or canceled changes none of what playerStateDidChange: is told about.
 - (void)playerStateDidReport:(SPTPlayerState *)state {
-    schedule(state, NO);
+    watch(state);
 }
 @end
 
@@ -260,7 +253,7 @@ __attribute__((constructor)) static void sg_watchSpotifySleepTimer(void) {
                              UIApplicationSignificantTimeChangeNotification]) {
         [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
             dispatch_async(dispatch_get_main_queue(), ^{
-                if (sg_grid) schedule([(id<SPTPlayer>)SGKaraokePlayer() state], NO);
+                if (sg_grid) watch([(id<SPTPlayer>)SGKaraokePlayer() state]);
             });
         }];
     }

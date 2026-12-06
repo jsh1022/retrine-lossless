@@ -1,10 +1,8 @@
 #!/bin/sh
-# Rolling time digits and Add button with Saved mark (Redesigned/Kit/SGRRefinements.h) as a Mac Catalyst
-# app; no simulator. SGRPlainCheck.x goes through Logos. Needs Theos ($THEOS, else ~/theos). Runs seven times, the
-# settings as launch arguments: `both` (Plain checkmark's and Star add button's old switches on), `plain` (the old
-# Plain checkmark switch alone, Saved mark unset), `dot` (Saved mark's Dot stored beside the old switch), `off` (Add
-# button's Off stored beside both old switches), `heart` (Add button's Heart with Saved mark's Dot) and `spotify` (Add
-# button's Spotify stored beside both old switches), plus `saved-heart` (Saved mark's Heart with Spotify's player button). The
+# Rolling time digits and Star add button with Plain checkmark (Redesigned/Kit/SGRRefinements.h) as a Mac Catalyst
+# app; no simulator. SGRPlainCheck.x goes through Logos. Needs Theos ($THEOS, else ~/theos). Runs three times, the
+# settings as launch arguments: `both` (Plain checkmark's old switch and Star add button on), `plain` (the old switch
+# alone, Saved mark unset) and `dot` (Saved mark's Dot stored beside the old switch). The
 # build goes to a temporary folder (or OUT) and is removed on exit unless OUT is given.
 set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
@@ -41,17 +39,9 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 codesign -f -s - "$APP" >/dev/null 2>&1
-"$APP/Contents/MacOS/player-refinements-check" -harness.mode saved-heart \
-    -spotifyglass.redesign.savedMark 3 -spotifyglass.redesign.player.addStyle 2
 "$APP/Contents/MacOS/player-refinements-check" -harness.mode both \
     -spotifyglass.redesign.plainCheck YES -spotifyglass.redesign.player.starAdd YES
 "$APP/Contents/MacOS/player-refinements-check" -harness.mode plain \
     -spotifyglass.redesign.plainCheck YES
 "$APP/Contents/MacOS/player-refinements-check" -harness.mode dot \
     -spotifyglass.redesign.plainCheck YES -spotifyglass.redesign.savedMark 2
-"$APP/Contents/MacOS/player-refinements-check" -harness.mode off \
-    -spotifyglass.redesign.plainCheck YES -spotifyglass.redesign.player.starAdd YES -spotifyglass.redesign.player.addStyle 0
-"$APP/Contents/MacOS/player-refinements-check" -harness.mode heart \
-    -spotifyglass.redesign.savedMark 2 -spotifyglass.redesign.player.addStyle 3
-"$APP/Contents/MacOS/player-refinements-check" -harness.mode spotify \
-    -spotifyglass.redesign.plainCheck YES -spotifyglass.redesign.player.starAdd YES -spotifyglass.redesign.player.addStyle 2

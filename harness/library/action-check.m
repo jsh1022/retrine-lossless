@@ -14,7 +14,6 @@ static __weak UIView *extraArt, *extraCell;
 @implementation _TtC21YourLibrary_CommonKit47YourLibrarySwipeableCollectionViewCellContainer
 @end
 BOOL SGRedesignedUI(void) { return YES; }
-BOOL SGRedesignAvailable(void) { return YES; }
 BOOL SGFlag(NSString *key, BOOL fallback) { return fallback; }
 BOOL SGEnabled(NSString *key) { return YES; }
 UIColor *SGRAccentColor(void) { return nil; }

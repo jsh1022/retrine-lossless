@@ -174,9 +174,7 @@ static UIViewController *modSettingsPage(void) {
                 SGL(@"settings.search.appearance.keywords", @"theme colour color typeface font amoled black dark icon")),
         foundByLook(looked, pageRow(SGL(@"settings.main.tabbar.title", @"Tab bar"), @"rectangle.bottomthird.inset.filled", UIColor.systemGrayColor, ^UIViewController *{ return SGNavbarPage(); }),
                 @"tabbar",
-                SGBelowiOS26() && SGRedesignedUIStored() ?
-                    [SGL(@"settings.search.tabbar.keywords", @"navigation bar tabs bottom") stringByAppendingFormat:@" %@", SGL(@"settings.tabbar.lens_accent.title", @"Tabs in the accent")] :
-                    SGL(@"settings.search.tabbar.keywords", @"navigation bar tabs bottom")),
+                SGL(@"settings.search.tabbar.keywords", @"navigation bar tabs bottom")),
     ], SGRestartNote)];
 
     // Each row opens the screen settings of the look currently selected.
@@ -196,11 +194,15 @@ static UIViewController *modSettingsPage(void) {
     SGModRow *home = foundByLook(looked, pageRow(SGL(@"settings.main.home.title", @"Home"), @"house.fill", UIColor.systemBrownColor, ^UIViewController *{ return SGRedesignedUIStored() ? SGRHomeSettingsPage() : SGHomeSettingsPage(); }),
                                        @"home",
                                        SGL(@"settings.search.home.keywords", @"home page gradient"));
+    SGModRow *lossless = foundBy(pageRow(@"무손실", @"waveform.path", UIColor.systemBlueColor,
+        ^UIViewController *{ return SGLosslessSettingsPage(); }), namedFor(@"lossless"), @"FLAC ALAC 애드온 소스 음질 인증 사전 준비");
+    lossless.value = ^NSString *{ return onOff(SGFlag(SGKeyLossless, NO)); };
     [sections addObject:SGSection(SGL(@"settings.main.screens.header", @"Screens"), @[
         home, search,
         foundByLook(looked, pageRow(SGL(@"settings.main.player.title", @"Player"), @"play.fill", UIColor.systemPinkColor, ^UIViewController *{ return SGPlayerSettingsPage(); }),
                 @"player",
                 SGL(@"settings.search.player.keywords", @"now playing shuffle repeat gestures queue")),
+        lossless,
         foundByLook(looked, pageRow(SGL(@"settings.main.lyrics.title", @"Lyrics"), @"quote.bubble.fill", UIColor.systemOrangeColor, ^UIViewController *{ return SGLyricsSettingsPage(); }),
                 @"lyrics",
                 SGL(@"settings.search.lyrics.keywords", @"karaoke translation romanization furigana sync delay")),
@@ -316,7 +318,7 @@ static UIViewController *modSettingsPage(void) {
             flags,
             mod,
     ])];
-    SGModPage *page = [[SGModPage alloc] initWithTitle:@"Retrine" intro:nil sections:sections footer:nil];
+    SGModPage *page = [[SGModPage alloc] initWithTitle:SGL(@"settings.main.title", @"Retrine Lossless") intro:nil sections:sections footer:nil];
     page.tiles = YES;
     page.searchable = YES;
     // Read once, as the rows are: a switch flipped while the page is open does not move it.

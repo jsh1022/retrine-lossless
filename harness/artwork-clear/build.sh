@@ -17,6 +17,5 @@ xcrun -sdk macosx clang -target $(uname -m)-apple-ios17.0-macabi \
     clear-check.m "${STORE:-$ART/SGMotionStore.m}" "${CATALOG:-$ART/SGMotionCatalog.m}" "${SETTINGS:-$ART/AnimatedArtworkSettings.m}" \
     "$SRC"/Shared/Lyrics/LyricsLanguage.m -framework NaturalLanguage -Wl,-dead_strip \
     $ART/SGMotionTicket.m $ART/SGMotionClip.m $SRC/Shared/AdBlock/Protobuf.m $SRC/Core/SGLog.m $SRC/Core/SGGlass.m \
-    "$SRC/Core/SGLegacyGlass.m" "$SRC/Core/SGGlassTouch.m" ../native-glass-mode.m -framework QuartzCore \
     "$SRC/Core/SGDataRoot.m" -o "$OUT/artwork-clear-check"
 "$OUT/artwork-clear-check"

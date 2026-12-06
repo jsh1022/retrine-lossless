@@ -57,8 +57,6 @@ BOOL SGPlayerPitchAvailable(void);
 // unit plays, in the output's own format, so a Connect device is left as it was, and it
 // does nothing when Spotify's output was never reached (AudioOutputUnitStart not rebound). Not stored.
 void SGPlayerSetGain(float gain);
-// Any thread. Silence final buffers on every output without interrupting their gain envelopes.
-void SGPlayerSetHoldMuted(BOOL muted);
 // Main thread. The render callback applies this deadline to the selected output only.
 uint64_t SGPlayerArmDJMute(NSTimeInterval seconds);
 void SGPlayerEndDJMute(uint64_t token);
@@ -77,7 +75,6 @@ BOOL SGPlayerMenuAnimatedArtwork(void);
 void SGPlayerMenuSetAnimatedArtwork(BOOL on);
 // The speed, pitch and reverb sliders and Pitch follows speed, in a popover from `from` (the redesign's ⋯).
 void SGPlayerShowSpeedPitchPanel(UIView *from);
-void SGPlayerStylePanel(UIView *content);
 // A stage between Spotify's mixer and the rest of the chain (Sing's look-ahead, Shared/Sing): it fills the
 // chain's buffers, pulling the mixer through `pull` as much as it likes. NULL passes the mixer straight on.
 // Called on the render thread, and only on the music's output (below) while Spotify's connection to it is taken
@@ -133,6 +130,9 @@ void SGPlayerSetOutputControl(BOOL on, double gainDB, double thresholdDB, double
 // The format Spotify hands the music's output (its input scope, element 0), the one the stage's buffers are
 // in. NO when there is no such output. Not on the render thread.
 BOOL SGPlayerMusicClientFormat(AudioStreamBasicDescription *format);
+// Worker-only wired output negotiation; identity rejects a replaced mixer/output.
+uint64_t SGPlayerMusicOutputIdentity(void);
+BOOL SGPlayerTryMusicSampleRate(double sampleRate, uint64_t expectedIdentity, NSString **error);
 // `watcher` is called with the music's output each time it changes (NULL when there is none any more), Spotify
 // starts or stops it, or a format of it changes: the time to read its format, add a render notify to it and start
 // over what was held. Called on Spotify's audio thread or a queue of Shared/Player's, under a lock a dispose

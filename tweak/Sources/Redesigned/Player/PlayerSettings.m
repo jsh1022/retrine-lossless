@@ -74,10 +74,6 @@ static const CGFloat kCompactCover = 64;   // the cover beside the title, compac
 // down to the next one.
 static const CGFloat kCoverParkedAbove = 0.6, kCoverParkedBelow = 0.4;
 static const CGFloat kMoreGlyph = 18, kMoreSlot = 30;
-// The card's add button by SGRPlayerAddStyle; Off draws none.
-static NSString *const kAddGlyph[] = {
-    [SGRPlayerAddStyleStar] = @"star", [SGRPlayerAddStyleSpotify] = @"plus.circle", [SGRPlayerAddStyleHeart] = @"heart",
-};
 static const CGFloat kTransportRow = 44, kSkipGlyph = 22, kPlayGlyph = 30, kSideGlyph = 17;
 static const CGFloat kProgressLine = 4;
 // The cover's foot under the full-screen cover, darkened for the words over it.
@@ -227,8 +223,8 @@ static CGRect mixRect(CGRect a, CGRect b, CGFloat t) {
     UIImageView *_chipGlyph;
     UILabel *_chipLabel;
     SGMarqueeLabel *_title, *_artist;
-    UIImageView *_more, *_star;   // the add button, before the ⋯, in the Add button style unless it is Off
-    SGRPlayerAddStyle _starAdd;
+    UIImageView *_more, *_star;   // the star add button, before the ⋯, while Star add button is on
+    BOOL _starAdd;
     UIView *_progress, *_progressFill;
     UILabel *_elapsed, *_remaining;
     UIImageView *_shuffle, *_previous, *_play, *_next, *_repeat;
@@ -487,9 +483,8 @@ static CGRect mixRect(CGRect a, CGRect b, CGFloat t) {
     _shuffle.alpha = _hideShuffle ? 0 : 1;
     _repeat.alpha = _hideRepeat ? 0 : 1;
     _chip.hidden = _hideVideo;
-    _starAdd = SGRPlayerAddStyleFrom(SGInt(SGRKeyPlayerAddStyle, -1), SGHidden(SGRKeyPlayerStarAdd));
-    _star.hidden = _starAdd == SGRPlayerAddStyleOff;
-    if (_starAdd != SGRPlayerAddStyleOff) setGlyph(_star, kAddGlyph[_starAdd]);
+    _starAdd = SGHidden(SGRKeyPlayerStarAdd);
+    _star.hidden = !_starAdd;
     [self setNeedsLayout];
 }
 
@@ -727,7 +722,7 @@ static CGRect mixRect(CGRect a, CGRect b, CGFloat t) {
 
     // Expanded: the words across under the cover, which is as large a square as fits between them and the header.
     // The words end before the ⋯, and before the star too while it stands in front of the ⋯.
-    CGFloat trailing = kMoreSlot * (_starAdd != SGRPlayerAddStyleOff ? 2 : 1) + 8;
+    CGFloat trailing = kMoreSlot * (_starAdd ? 2 : 1) + 8;
     CGFloat textWidth = inner - trailing;
     CGRect bigArtist = CGRectMake(p, textBottom - artistHeight, textWidth, artistHeight);
     CGRect bigTitle = CGRectMake(p, CGRectGetMinY(bigArtist) - titleHeight, textWidth, titleHeight);
@@ -1232,10 +1227,27 @@ static NSArray<SGModSection *> *backgroundSections(SGModPage *(^host)(void), dis
     });
     noClip.visible = ^BOOL { return SGRPlayerBackground() == SGRPlayerBackgroundAnimated; };
     noClip.searchIdentifier = @"spotifyglass.redesign.player.noClip";
+    SGModRow *staticCover = SGOptionRow(SGL(@"settings.player.static_cover.title", @"Static full-screen cover"),
+                                        SGL(@"settings.player.static_cover.subtitle", @"Show the album cover full-screen when animated artwork is not showing."),
+                                        SGRKeyPlayerStaticCover);
+    staticCover.changed = ^(BOOL on) {
+        (void)on;
+        SGRPlayerStaticCoverUpdate();
+        changed();
+    };
     SGModRow *holdNoClip = SGOptionRow(SGL(@"settings.player.no_clip.hold", @"Keep background still"), nil, SGRKeyPlayerHoldNoClip);
     holdNoClip.visible = ^BOOL {
         SGRNoClip choice = noClipStored();
         return SGRPlayerBackground() == SGRPlayerBackgroundAnimated && (choice == SGRNoClipColours || choice == SGRNoClipFluid);
+    };
+    SGModRow *fillArtwork = SGOptionRow(SGL(@"settings.player.fill_artwork.title", @"Fill artwork to the bottom"),
+                                        SGL(@"settings.player.fill_artwork.subtitle", @"Extend animated artwork behind the controls to fill the screen."),
+                                        SGRKeyPlayerFillArtwork);
+    fillArtwork.visible = ^BOOL { return SGRPlayerBackground() == SGRPlayerBackgroundAnimated; };
+    fillArtwork.changed = ^(BOOL on) {
+        (void)on;
+        SGRPlayerMotionFieldLaidOut();
+        changed();
     };
     holdNoClip.changed = ^(BOOL on) {
         SGRPlayerHoldField();
@@ -1284,6 +1296,7 @@ static NSArray<SGModSection *> *backgroundSections(SGModPage *(^host)(void), dis
     NSMutableArray *sections = [NSMutableArray arrayWithObjects:SGSection(nil, @[behind, choosePhoto]),
         SGNotedSection(nil, @[noClip, holdNoClip], sheet ? SGL(@"settings.player.no_clip.sheet_note", @"These settings apply only when a song has no clip.") :
                        SGL(@"settings.player.no_clip.footer", @"Full-screen cover fills the screen with the album cover. In Low Power Mode or with Reduce Motion, the artwork background stays still.")), nil];
+    [sections addObject:SGSection(SGL(@"settings.player.artwork.header", @"Artwork"), @[staticCover, fillArtwork])];
     if (sheet) {
         [sections addObjectsFromArray:visualiserSections(refresh, ^BOOL { return SGRPlayerBackground() == SGRPlayerBackgroundVisualiser ||
             (SGRPlayerBackground() == SGRPlayerBackgroundAnimated && noClipStored() == SGRNoClipVisualiser); })];
@@ -1316,10 +1329,15 @@ UIViewController *SGRPlayerSettingsPage(NSArray *more) {
     SGModRow *headerGlass = SGWithNew(SGSwitchRow(SGL(@"settings.player.header_glass.title", @"Header glass"),
                                                   SGL(@"settings.player.header_glass.subtitle", @"Glass circles behind the close and ⋯ buttons at the top of the AI DJ's player. The player itself has only a grabber there."),
                                                   SGRKeyPlayerHeaderGlass), @"playerHeaderGlass");
+    SGModRow *spotifyTitleFont = SGOptionRow(
+        SGL(@"settings.player.spotify_title_font.title", @"Spotify title text style"),
+        SGL(@"settings.player.spotify_title_font.subtitle", @"Use Spotify’s font, size and weight for the song title and artist."),
+        SGRKeyPlayerSpotifyTitleFont);
+    spotifyTitleFont.changed = ^(BOOL on) { SGRShownTitleRestyle(); };
     SGModRow *musicIcons = SGWithNew(SGSwitchRow(SGL(@"settings.player.music_icons.title", @"Music app icons"),
                                                  SGL(@"settings.player.music_icons.subtitle", @"The Music app's lyrics, AirPlay and queue icons under the controls, and the AI DJ's button as a waveform, in place of Spotify's."),
                                                  SGRKeyPlayerMusicIcons), @"playerMusicIcons");
-    musicIcons.changed = ^(BOOL on) { SGRPlayerLookChanged(); SGRPlayerMusicIconsChanged(); };
+    musicIcons.changed = ^(BOOL on) { SGRPlayerLookChanged(); };
     SGModRow *litDevice = SGSwitchRow(SGL(@"settings.player.lit_device.title", @"Color the device button"),
         SGL(@"settings.player.lit_device.subtitle", @"Use the accent color for the active device in Music app icons."), SGRKeyPlayerLitDevice);
     litDevice.changed = ^(BOOL on) { SGRPlayerRefreshConnect(); };
@@ -1347,17 +1365,10 @@ UIViewController *SGRPlayerSettingsPage(NSArray *more) {
         SGRPlayerLookChanged();
         [weakPlayerPage.preview reloadLook];
     };
-    // Add button stores only its own key; nothing stored keeps Star add button's switch (SGRPlayerAddStyleFrom).
-    NSArray<NSString *> *addStyles = @[SGL(@"settings.player.add_button.off", @"Off"), SGL(@"settings.player.add_button.star", @"Star"),
-                                       SGL(@"settings.player.add_button.spotify", @"Spotify"), SGL(@"settings.player.add_button.heart", @"Heart")];
-    SGModRow *addButton = SGWithNew(SGMenuRow(SGL(@"settings.player.add_button.title", @"Add button"), addStyles,
-        ^NSString *{ return addStyles[(NSUInteger)SGRPlayerAddStyleFrom(SGInt(SGRKeyPlayerAddStyle, -1), SGHidden(SGRKeyPlayerStarAdd))]; },
-        ^(NSInteger i) {
-            SGSetInt(SGRKeyPlayerAddStyle, i);
-            [weakPlayerPage.preview reloadLook];
-        }), @"playerAddButton");
-    SGSearchIdentified(addButton, SGRKeyPlayerAddStyle);
-    addButton.subtitle = SGL(@"settings.player.add_button.subtitle", @"The player's add button beside the song title, next to the ⋯, as a star, Spotify's checkmark or a heart. The ⋯ menu then leaves out its add item. Applies after you restart Spotify.");
+    SGModRow *starAdd = SGWithNew(SGOptionRow(SGL(@"settings.player.star_add.title", @"Star add button"),
+                                              SGL(@"settings.player.star_add.subtitle", @"The player's add button as a star beside the song title, next to the ⋯: outlined until the song is saved, filled in the accent once it is. The ⋯ menu then leaves out its add item."),
+                                              SGRKeyPlayerStarAdd), @"playerStarAdd");
+    starAdd.changed = ^(BOOL on) { [weakPlayerPage.preview reloadLook]; };
     SGModRow *coverCD = SGOptionRow(SGL(@"settings.player.cover_cd.title", @"With CD"),
                                    SGL(@"settings.player.cover_cd.subtitle", @"Spinning CD beside the album cover"), SGRKeyPlayerCoverCD);
     coverCD.changed = ^(BOOL on) {
@@ -1381,11 +1392,11 @@ UIViewController *SGRPlayerSettingsPage(NSArray *more) {
                                       SGWithNew(SGOptionRow(SGL(@"settings.player.lyric_line.title", @"Lyrics Line"),
                                                   SGL(@"settings.player.lyric_line.subtitle", @"The line being sung, under the cover. Tap it to open the lyrics."),
                                                   SGRKeyPlayerLyricLine), @"playerLyricLine"),
-                                      size, coverCD, SGSimplifyTitlesRow(),
+                                      size, coverCD, spotifyTitleFont, SGSimplifyTitlesRow(),
                                       SGWithNew(SGSwitchRow(SGL(@"settings.player.rolling_digits.title", @"Rolling time digits"),
                                                   SGL(@"settings.player.rolling_digits.subtitle", @"The digits that change under the progress bar roll into place."),
                                                   SGRKeyPlayerRollingDigits), @"playerRollingDigits"),
-                                      addButton, musicIcons, litDevice, queueStyle,
+                                      starAdd, musicIcons, litDevice, queueStyle,
                                       SGSwitchRow(SGL(@"settings.player.queue_history.title", @"Show recently played songs in queue"), nil, SGRKeyPlayerQueueHistory),
                                       landscape,
                                       SGOptionRow(SGL(@"settings.player.music_close.title", @"Music-like player close"),

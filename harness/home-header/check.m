@@ -12,9 +12,7 @@
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Home.h"
-#define SGUseLegacyGlass() SGBelowiOS26()
 #include "HomeHeader.gen.m"
-#undef SGUseLegacyGlass
 
 static NSUInteger sg_checks;
 
@@ -86,16 +84,6 @@ static NSUInteger sg_feedPasses;
 
 // What one cell of the feed's list holds, built into its content view.
 typedef void (^HarnessCellContent)(UIView *content);
-
-@interface HarnessFeedLayout : UICollectionViewFlowLayout
-@property BOOL readingTint;
-@end
-@implementation HarnessFeedLayout
-- (void)invalidateLayout {
-    HARNESS_CHECK(!self.readingTint);
-    [super invalidateLayout];
-}
-@end
 
 @interface HarnessFeedList : NSObject <UICollectionViewDataSource>
 @property (nonatomic, copy) NSArray<HarnessCellContent> *items;
@@ -212,7 +200,7 @@ typedef void (^HarnessCellContent)(UIView *content);
 - (UICollectionView *)listWithItems:(NSArray<HarnessCellContent> *)items {
     self.feedSource = [HarnessFeedList new];
     self.feedSource.items = items;
-    UICollectionViewFlowLayout *layout = [HarnessFeedLayout new];
+    UICollectionViewFlowLayout *layout = [UICollectionViewFlowLayout new];
     layout.minimumLineSpacing = 0;
     layout.itemSize = CGSizeMake(kFeedCellWidth, kFeedCellHeight);
     self.feedList = [[UICollectionView alloc] initWithFrame:self.feed.view.bounds collectionViewLayout:layout];
@@ -597,11 +585,7 @@ static HarnessCellContent banner(UIImage *picture) {
     return ^(UIView *content) {
         UIView *bannerView = [[_TtC19Discovery_BannerKit26FullBleedBannerElementView alloc] initWithFrame:content.bounds];
         UIImageView *image = [[UIImageView alloc] initWithFrame:bannerView.bounds];
-        if (SGBelowiOS26()) {
-            image.accessibilityLabel = @"새 음악";
-            content.backgroundColor = bannerView.backgroundColor = UIColor.blackColor;
-            content.opaque = bannerView.opaque = YES;
-        } else image.accessibilityLabel = @"New Music Friday";
+        image.accessibilityLabel = @"New Music Friday";
         image.image = picture;
         [bannerView addSubview:image];
         [content addSubview:bannerView];
@@ -1126,205 +1110,7 @@ static void checkFridayListReplaced(void) {
     answerWeekday(0);
 }
 
-@interface ReenteringFeed : UIScrollView
-@property (nonatomic) NSUInteger writes;
-@end
-@implementation ReenteringFeed
-- (void)setContentInset:(UIEdgeInsets)inset {
-    self.writes++;
-    HARNESS_CHECK(self.writes == 1);
-    insetFeed(self);
-    [super setContentInset:inset];
-}
-@end
-
 static void run(void) {
-    if (SGBelowiOS26()) {
-        for (NSNumber *reverse in @[@NO, @YES]) {
-            UIView *root = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 300, 600)];
-            [host().view addSubview:root];
-            UIView *element = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 300, 98)];
-            ReenteringFeed *feed = [[ReenteringFeed alloc] initWithFrame:CGRectMake(0, 98, 300, 502)];
-            [root addSubview:element];
-            [root addSubview:feed];
-            element.translatesAutoresizingMaskIntoConstraints = NO;
-            feed.translatesAutoresizingMaskIntoConstraints = NO;
-            feed.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
-            feed.contentSize = CGSizeMake(300, 1200);
-            NSLayoutConstraint *join = reverse.boolValue ? [element.bottomAnchor constraintEqualToAnchor:feed.topAnchor] :
-                [feed.topAnchor constraintEqualToAnchor:element.bottomAnchor];
-            [NSLayoutConstraint activateConstraints:@[join, [element.topAnchor constraintEqualToAnchor:root.topAnchor],
-                [element.leadingAnchor constraintEqualToAnchor:root.leadingAnchor], [element.widthAnchor constraintEqualToConstant:300],
-                [element.heightAnchor constraintEqualToConstant:98], [feed.bottomAnchor constraintEqualToAnchor:root.bottomAnchor],
-                [feed.leadingAnchor constraintEqualToAnchor:root.leadingAnchor], [feed.trailingAnchor constraintEqualToAnchor:root.trailingAnchor]]];
-            [root layoutIfNeeded];
-            liftFeed(root, element, feed);
-            [root layoutIfNeeded];
-            liftFeed(root, element, feed);
-            if (feed.frame.origin.y != 0 || feed.writes != 1 || feed.contentInset.top != 110 || feed.contentOffset.y != -110)
-                HARNESS_FAIL(@"constraint %@ frame %@ writes %lu inset %@ offset %@", reverse, NSStringFromCGRect(feed.frame),
-                    (unsigned long)feed.writes, NSStringFromUIEdgeInsets(feed.contentInset), NSStringFromCGPoint(feed.contentOffset));
-            [root removeFromSuperview];
-        }
-        HarnessHomePage *page = openPage(kPortrait, YES);
-        UIButton *chip = [UIButton new];
-        chip.accessibilityIdentifier = @"home-feed-music-chip";
-        chip.accessibilityLabel = @"음악";
-        __block BOOL filtered = NO;
-        [chip addAction:[UIAction actionWithHandler:^(__unused UIAction *action){ filtered = YES; }] forControlEvents:UIControlEventTouchUpInside];
-        [page.element.header.stack addSubview:chip];
-        UIButton *filter = buttonsIn(page.element.header).filter;
-        [filter layoutIfNeeded];
-        CGPoint center = CGPointMake(CGRectGetMidX(filter.bounds), CGRectGetMidY(filter.bounds));
-        UIView *target = [filter hitTest:center withEvent:nil];
-        HARNESS_CHECK([target.accessibilityLabel isEqual:@"홈 필터"] && [target accessibilityActivate]);
-        __block UIButton *pick = nil;
-        waitFor(@"the Korean Home filter action", ^BOOL {
-            SGForEachView(filter.window, ^(UIView *v) {
-                if ([v isKindOfClass:UIButton.class] && [((UIButton *)v).configuration.title isEqual:@"음악"]) pick = (id)v;
-            });
-            return pick != nil;
-        });
-        UIScrollView *panel = (id)pick.superview;
-        while (panel && ![panel isKindOfClass:UIScrollView.class]) panel = (id)panel.superview;
-        CGRect buttonRect = [filter convertRect:filter.bounds toView:panel.superview];
-        HARNESS_CHECK(panel && fabs(panel.center.y-panel.bounds.size.height/2-CGRectGetMinY(buttonRect)) < 1);
-        [pick sendActionsForControlEvents:UIControlEventTouchUpInside];
-        waitFor(@"the original Home filter chip", ^BOOL { return filtered; });
-        HARNESS_CHECK(HarnessFocus == target && target.isAccessibilityElement && !target.accessibilityElementsHidden && !target.hidden);
-        chip.selected = YES;
-        chip.backgroundColor = UIColor.greenColor;
-        answerWeekday(7);
-        extern BOOL harnessFridaySection;
-        harnessFridaySection = YES;
-        harnessHeldTints = [NSMutableArray array];
-        NSMutableArray *items = [NSMutableArray arrayWithObject:banner(picture(UIColor.blueColor))];
-        for (NSUInteger i = 0; i <= kScreenfulOfShelves; ++i) [items addObject:shelf(kOtherHeading, kOtherCard, nil)];
-        arrive(page, items);
-        NSArray<dispatch_block_t> *replies = harnessHeldTints;
-        harnessHeldTints = nil;
-        UIImageView *cached = bannerIn(page);
-        HARNESS_CHECK(cached && replies.count);
-        for (UIView *v = cached.superview; v != page.feedList; v = v.superview)
-            HARNESS_CHECK(v && !v.opaque && !SGIsBaseSurface(v.layer.backgroundColor));
-        NSIndexPath *firstPath = [NSIndexPath indexPathForItem:0 inSection:0];
-        [page.feedList scrollToItemAtIndexPath:[NSIndexPath indexPathForItem:items.count - 1 inSection:0]
-                              atScrollPosition:UICollectionViewScrollPositionBottom animated:NO];
-        [page.feedList layoutIfNeeded];
-        HARNESS_CHECK(![page.feedList.indexPathsForVisibleItems containsObject:firstPath]);
-        HarnessFeedLayout *feedLayout = (id)page.feedList.collectionViewLayout;
-        feedLayout.readingTint = YES;
-        for (dispatch_block_t reply in replies) reply();
-        HARNESS_CHECK(!shownRing(page));
-        feedLayout.readingTint = NO;
-        [page.feedList scrollToItemAtIndexPath:firstPath atScrollPosition:UICollectionViewScrollPositionTop animated:NO];
-        [page.feedList layoutIfNeeded];
-        SGRHomeContentChanged(page.feedList);
-        expectRing(page, kBlueHue, @"the current Korean Music Friday banner on Saturday");
-        CAGradientLayer *tint = (id)((UIView *)objc_getAssociatedObject(page.feed.view, &kTintKey)).layer;
-        HARNESS_CHECK(tint.colors.count && fabs(hueOf([UIColor colorWithCGColor:(CGColorRef)tint.colors.firstObject]) - kGreenHue) < kHueTolerance);
-        harnessFridaySection = NO;
-        SGRHomeContentChanged(page.feedList);
-        drainMainQueue();
-        HARNESS_CHECK(!shownRing(page));
-        feedLayout.readingTint = NO;
-        extern NSArray<NSURL *> *harnessItemURIs;
-        extern NSURL *harnessCampaignTarget;
-        extern id harnessEpoch;
-        extern BOOL harnessEpochUnavailable;
-        harnessFridaySection = YES;
-        SGRHomeContentChanged(page.feedList);
-        expectRing(page, kBlueHue, @"the first list has accepted its blue banner");
-        harnessEpochUnavailable = YES;
-        [page replaceListWithItems:@[]];
-        SGRHomeContentChanged(page.feedList);
-        drainMainQueue();
-        HARNESS_CHECK(fridayAccent(page.feed.view) == nil && !shownRing(page));
-        SGRHomeSetPageTint(UIColor.greenColor);
-        HARNESS_CHECK(tint.colors.count && CGColorEqualToColor((__bridge CGColorRef)tint.colors.firstObject, UIColor.blackColor.CGColor));
-        harnessEpochUnavailable = NO;
-        harnessFridaySection = NO;
-        answerWeekday(6);
-        HarnessFeedLayout *horizontal = [HarnessFeedLayout new];
-        horizontal.scrollDirection = UICollectionViewScrollDirectionHorizontal;
-        horizontal.minimumLineSpacing = horizontal.minimumInteritemSpacing = 0;
-        horizontal.itemSize = CGSizeMake(100, 160);
-        UICollectionView *carousel = [[UICollectionView alloc] initWithFrame:CGRectMake(0, 0, 200, 160) collectionViewLayout:horizontal];
-        [carousel registerClass:UICollectionViewCell.class forCellWithReuseIdentifier:@"cell"];
-        HarnessFeedList *innerSource = [HarnessFeedList new];
-        UIImageView *firstCover = [UIImageView new];
-        firstCover.image = picture(UIColor.greenColor);
-        UIImageView *targetCover = [UIImageView new];
-        targetCover.image = picture(UIColor.blueColor);
-        innerSource.items = @[cardShelf(@"금요일", @"다른 목록", 100, NO, firstCover),
-            cardShelf(@"금요일", @"새 음악", 100, NO, targetCover),
-            shelf(@"금요일", @"다른 음반", picture(UIColor.redColor)), shelf(@"금요일", @"다른 곡", nil)];
-        carousel.dataSource = innerSource;
-        harnessItemURIs = @[[NSURL URLWithString:@"fixture:playlist:ordinary"], [NSURL URLWithString:@"fixture:playlist:friday"],
-                            [NSURL URLWithString:@"fixture:album:another"], [NSURL URLWithString:@"fixture:track:another"]];
-        HarnessCellContent nested = ^(UIView *content) { [content addSubview:carousel]; [carousel layoutIfNeeded]; };
-        harnessEpoch = [NSObject new];
-        arrive(page, @[nested]);
-        feedLayout = (id)page.feedList.collectionViewLayout;
-        feedLayout.readingTint = horizontal.readingTint = YES;
-        expectRingNow(page, pinkHue(), @"the campaign alone does not identify the green playlist");
-        harnessCampaignTarget = [NSURL URLWithString:@"fixture:playlist:friday"];
-        NSIndexPath *harnessPlaylist = [NSIndexPath indexPathForItem:1 inSection:0];
-        harnessEpoch = [NSObject new];
-        SGRHomeContentChanged(carousel);
-        expectRing(page, kBlueHue, @"the identified second carousel playlist");
-        CAGradientLayer *musicTint = (id)((UIView *)objc_getAssociatedObject(page.feed.view, &kTintKey)).layer;
-        HARNESS_CHECK(fabs(hueOf([UIColor colorWithCGColor:(CGColorRef)musicTint.colors.firstObject]) - kGreenHue) < kHueTolerance);
-        harnessHeldTints = [NSMutableArray array];
-        UIImage *replacement = picture(UIColor.redColor);
-        targetCover.image = replacement;
-        firstCover.image = picture(UIColor.blueColor);
-        NSArray<dispatch_block_t> *late = harnessHeldTints;
-        harnessHeldTints = nil;
-        HARNESS_CHECK(late.count == 2);
-        carousel.contentOffset = CGPointMake(200, 0);
-        [carousel layoutIfNeeded];
-        HARNESS_CHECK(![carousel.indexPathsForVisibleItems containsObject:harnessPlaylist] &&
-                      ![carousel.indexPathsForVisibleItems containsObject:firstPath]);
-        UIView *reused = [carousel cellForItemAtIndexPath:[NSIndexPath indexPathForItem:2 inSection:0]].contentView;
-        [reused addSubview:targetCover];
-        for (dispatch_block_t reply in late) reply();
-        expectRingNow(page, kBlueHue, @"a rejected offscreen sample retains the accepted blue");
-        harnessEpochUnavailable = YES;
-        SGRHomeContentChanged(carousel);
-        drainMainQueue();
-        expectRingNow(page, kBlueHue, @"temporary loss of the committed epoch retains blue");
-        harnessEpochUnavailable = NO;
-        carousel.contentOffset = CGPointMake(100, 0);
-        [carousel layoutIfNeeded];
-        HARNESS_CHECK([carousel.indexPathsForVisibleItems containsObject:harnessPlaylist] &&
-                      ![carousel.indexPathsForVisibleItems containsObject:firstPath]);
-        UIView *visibleTarget = [carousel cellForItemAtIndexPath:harnessPlaylist].contentView;
-        UIView *targetHolder = SGRFindByIdentifier(visibleTarget, @"Encore.ImageView", NULL);
-        HARNESS_CHECK(targetHolder);
-        [targetHolder addSubview:targetCover];
-        HARNESS_CHECK(targetCover.image == replacement);
-        SGRHomeContentChanged(carousel);
-        expectRing(page, 0, @"the same red image is sampled when its binding returns");
-        drainMainQueue();
-        HARNESS_CHECK(fabs(hueOf([UIColor colorWithCGColor:(CGColorRef)musicTint.colors.firstObject]) - kGreenHue) < kHueTolerance);
-        targetCover.image = picture(UIColor.blueColor);
-        expectRing(page, kBlueHue, @"the verified blue cover before its slot is removed");
-        carousel.contentOffset = CGPointMake(200, 0);
-        [carousel layoutIfNeeded];
-        SGRHomeContentChanged(carousel);
-        drainMainQueue();
-        expectRingNow(page, kBlueHue, @"scrolling away does not remove the playlist");
-        harnessCampaignTarget = nil;
-        harnessEpoch = [NSObject new];
-        SGRHomeContentChanged(carousel);
-        drainMainQueue();
-        expectRingNow(page, pinkHue(), @"a new epoch without the playlist clears its color");
-        HARNESS_CHECK(carousel.dataSource == innerSource);
-        closePage(page);
-        puts("[harness] PASS Korean Home filter");
-        exit(0);
-    }
     withPage(^{ checkFriday(); });
     withPage(^{ checkFridayHomes(); });
     withPage(^{ checkFridayCoverShared(YES); });

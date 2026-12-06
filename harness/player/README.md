@@ -94,9 +94,6 @@ not rerun here.
 
 ## Simulator harness
 
-`python3 harness/player/ui-check.py lyrics-wake lyrics-wake-title lyrics-wake-plain` taps rendered lyric rows
-with UIKit touches and checks the playback position and controls in both hide modes and with untimed text.
-
 Run `/usr/bin/lockf -k /tmp/vitrine-build.lock python3 harness/player/ui-check.py preview-tap`
 for issue #36. With Full screen cover on tap off, a synthesized finger taps Spotify's
 mock lyric preview inside a selectable cover cell. While the redesigned line masks the
@@ -218,12 +215,12 @@ come late, out of order, or not at all.
   window position. The log ends with `cover checks: n of 15 right -- PASS` or `FAIL`.
 - `immersive` selects Keep the title, opens the lyrics and waits past the rest: only the bottom stack under the title row
   (progress bar, buttons, volume row, footer) fades, the lines grow down only, a touch where the buttons
-  were lands on the lines and the thumbnail takes its own. Then the tap that
+  were lands on the lines, the thumbnail takes its own, and the lines' tap is off. Then the tap that
   wakes them (fired in code), a scroll that hides them again, and another wake before the thumbnail closes the lyrics.
   Reopened with the default (Everything), a sheet keeps the controls up past the rest. Once it has
   gone, the title and thumbnail fade too and the lines grow up and down. Sing's mic still takes its own touch, and a finger held on the player (its
   touch watcher driven in code) keeps the controls up until it lifts. The log ends with
-  `immersive checks: … -- PASS` or `FAIL`.
+  `immersive checks: n of 17 right -- PASS` or `FAIL`.
 - `badge` shows the hold's 2× badge on the cover by hand, holds again while it fades out and lets go.
   The log ends with `badge checks: n of 3 right -- PASS` or `FAIL`.
 - `lyric-line` and `lyric-line-clip` switch Lyrics Line on (PlayerLyricLine.x; off in every other scenario) with

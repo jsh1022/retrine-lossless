@@ -270,16 +270,16 @@ static void runCoverChoices(void) {
     }
     reset();
     SGRPagePreview *card = show(^UIViewController *{ return SGRAlbumSettingsPage(); });
-    if (!visibleText(card, @"Your plays: 12")) HARNESS_FAIL(@"personal counts remain the default");
+    if (!visibleText(card, @"⏵︎ 12")) HARNESS_FAIL(@"personal counts remain the default");
     SGSetInt(SGRKeyAlbumPlayCountsSource, 1);
     spin(0.4);
-    if (!visibleText(card, @"Spotify plays: 12")) HARNESS_FAIL(@"row preview must name Spotify source");
+    if (!visibleText(card, @"⏵︎ 1.2K")) HARNESS_FAIL(@"row preview must show the Spotify count");
     SGSetInt(SGRKeyAlbumPlayCountsPlace, SGRAlbumPlayCountsInMenu);
     spin(0.4);
-    if (!visibleText(card, @"Spotify plays: 12")) HARNESS_FAIL(@"menu preview must name Spotify source");
+    if (!visibleText(card, @"⏵︎ 1.2K")) HARNESS_FAIL(@"menu preview must show the Spotify count");
     SGSetInt(SGRKeyAlbumPlayCountsSource, 0);
     spin(0.4);
-    if (!visibleText(card, @"Your plays: 12")) HARNESS_FAIL(@"menu preview must restore personal source");
+    if (!visibleText(card, @"⏵︎ 12")) HARNESS_FAIL(@"menu preview must restore personal source");
     HARNESS_CHECK(showsRow(tableOf(SGRAlbumSettingsPage()), @"Count source"));
     SGSetInt(SGRKeyAlbumPlayCountsPlace, SGRAlbumPlayCountsOff);
     HARNESS_CHECK(!showsRow(tableOf(SGRAlbumSettingsPage()), @"Count source"));

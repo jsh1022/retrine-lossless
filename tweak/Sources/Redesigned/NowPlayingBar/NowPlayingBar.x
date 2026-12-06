@@ -32,14 +32,12 @@
 #import "NowPlayingBar.h"
 #import "Redesigned/Kit/SGRAnimatedCovers.h"
 #import "Redesigned/Navbar/Navbar.h"
-#import "Redesigned/Navbar/TabBarLegacy.h"
 #import "Redesigned/Kit/SGRAccent.h"
 #import "Redesigned/Kit/SGRRestyle.h"
 #import "Redesigned/Player/Player.h"
 #import "Redesigned/Player/PlayerQueue.h"
 #import "Settings/SGModPage.h"
 #import "Shared/Navigation/Links.h"
-#import "Shared/Fonts/Fonts.h"
 #import "Shared/Player/PlayerState.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/LyricsTranslation/LyricsTranslation.h"
@@ -58,7 +56,7 @@ static const CGFloat kCardArtworkMax = 48, kCapsuleArtworkMax = 64;
 static char kGlassKey, kStripGlassKey, kDimKey, kRoundedKey;
 static __weak UIView *sg_card;
 static CGRect sg_stripFrame;
-static __weak UIView *sg_cardGlass;
+static __weak UIVisualEffectView *sg_cardGlass;
 static __weak UIView *sg_cardArtwork;
 // The view a music video plays in, masked to the cover's shape in its middle with these corners (maskVideoCover).
 static __weak UIView *sg_videoCover;
@@ -79,7 +77,7 @@ static BOOL sg_cardPressed;
 
 static void pressCard(BOOL pressed, BOOL animated) {
     UIView *host = sg_container.viewIfLoaded;
-    UIView *glass = sg_cardGlass;
+    UIVisualEffectView *glass = sg_cardGlass;
     if (!host) return;
     sg_cardPressed = pressed;
     CATransform3D sink = CATransform3DIdentity;
@@ -124,7 +122,7 @@ static void watchCard(UIView *host, CGRect card, CGFloat radius) {
         __weak UIView *weakHost = host;
         SGRPressWatch(host, SGRPressKindScrolling, ^BOOL(UITouch *touch) {
             UIView *view = weakHost;
-            UIView *glass = sg_cardGlass;
+            UIVisualEffectView *glass = sg_cardGlass;
             if (!view || glass.superview != view || !glass.window) return NO;
             return CGRectContainsPoint(glass.frame, [touch locationInView:view]) && !SGRPressOnSmallControl(touch, view);
         }, ^(BOOL pressed, BOOL tapped) {
@@ -141,27 +139,10 @@ static void watchCard(UIView *host, CGRect card, CGFloat radius) {
 
 CGRect SGRNowPlayingCardFrameIn(UIView *host, CGFloat *radius) {
     settleCard();
-    UIView *glass = sg_cardGlass;
+    UIVisualEffectView *glass = sg_cardGlass;
     if (!glass.superview || !glass.window || !host) return CGRectNull;
-    if (radius) *radius = sg_capsule || (SGBelowiOS26() && sg_inline) ? glass.bounds.size.height / 2 : MIN(kCardRadius, glass.bounds.size.height / 2);
+    if (radius) *radius = sg_capsule ? glass.bounds.size.height / 2 : MIN(kCardRadius, glass.bounds.size.height / 2);
     return [host convertRect:glass.bounds fromView:glass];
-}
-
-CGRect SGRLegacyNowPlayingTouchRect(UIView *host) {
-    return sg_cardGlass.window && sg_cardGlass.window == host.window ? [host convertRect:sg_cardGlass.bounds fromView:sg_cardGlass] : CGRectNull;
-}
-
-UIView *SGRInlineGlassSource(CGFloat *shift) {
-    if (!SGBelowiOS26() || !sg_inline.window || !sg_cardGlass.window) return nil;
-    if (shift) *shift = sg_inline.transform.ty;
-    return sg_cardGlass;
-}
-
-void SGRRestoreInlineGlass(void) {
-    if (!sg_inline.window) return;
-    sg_cardGlass.hidden = NO;
-    sg_cardGlass.alpha = 1;
-    [sg_container.viewIfLoaded setNeedsLayout];
 }
 
 // The square in the middle of `video`'s bounds, the cover's side.
@@ -404,26 +385,23 @@ static void restyleCardContent(UIView *card) {
 // the card's settled frame and the strip's height, not from the strip's frame: Spotify animates the strip
 // in, and a pane taken from it mid-way sat about 12pt off and cut its ⋯ button. The glass comes in and goes
 // by its effect, never by alpha (SGRGlass.h).
-static BOOL paneShown(UIView *pane) {
-    return [pane isKindOfClass:UIVisualEffectView.class] && ![pane conformsToProtocol:@protocol(SGAdaptiveGlass)] ? ((UIVisualEffectView *)pane).effect != nil : pane.alpha > 0;
-}
 static void placeStripGlass(UIView *host, UIView *strip, CGRect card, BOOL above) {
-    UIView *pane = objc_getAssociatedObject(host, &kStripGlassKey);
+    UIVisualEffectView *pane = objc_getAssociatedObject(host, &kStripGlassKey);
     if (!strip) {
-        if (paneShown(pane)) SGRAnimate(SGRMotionExit, ^{ SGRShowGlass(pane, NO); }, nil);
+        if (pane.effect) SGRAnimate(SGRMotionExit, ^{ SGRShowGlass(pane, NO); }, nil);
         return;
     }
     BOOL made = pane != nil;
     pane = SGGlassFor(host, &kStripGlassKey);
     if (!made) {
-        SGRShowGlass(pane, NO);
+        pane.effect = nil;
         pane.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     }
     CGFloat height = strip.bounds.size.height;
     CGRect frame = CGRectMake(card.origin.x, above ? CGRectGetMinY(card) - height : CGRectGetMaxY(card), card.size.width, height);
     pane.frame = CGRectInset(frame, 0, kStripInset);
     SGShapeGlass(pane, MIN(kCardRadius, pane.bounds.size.height / 2), NO);
-    if (!paneShown(pane)) SGRAnimate(SGRMotionRespond, ^{ SGRShowGlass(pane, YES); }, nil);
+    if (!pane.effect) SGRAnimate(SGRMotionRespond, ^{ SGRShowGlass(pane, YES); }, nil);
 }
 
 // The bar's left and right edges in its superview, set through the constants of the constraints that hold
@@ -963,7 +941,7 @@ static BOOL widenCapsule(UIView *bar) {
 // Grown past its page's bounds, the capsule takes the touches there through the page's hit test: the glass's frame in
 // `page`, or CGRectNull when the card is not a capsule.
 static CGRect capsuleIn(UIView *page) {
-    UIView *glass = sg_cardGlass;
+    UIVisualEffectView *glass = sg_cardGlass;
     if (!sg_capsule || !glass.window || ![glass isDescendantOfView:page]) return CGRectNull;
     return [page convertRect:glass.bounds fromView:glass];
 }
@@ -982,7 +960,6 @@ static const CGFloat kRowLinesGap = 1, kRowLinesMargin = 6;
 
 @interface SGRBarText : UIView
 @property (nonatomic, readonly) SGMarqueeLabel *title, *artists;
-@property (nonatomic, copy) NSString *titleFamily, *artistsFamily;
 @property (nonatomic) BOOL inRow;
 // The Player page's Artist under the title when minimized (SGRKeyBarInlineArtist), as placeText read it.
 @property (nonatomic) BOOL artistInRow;
@@ -997,6 +974,7 @@ static const CGFloat kRowLinesGap = 1, kRowLinesMargin = 6;
     _title.textColor = SGRPrimary();
     _artists = [SGMarqueeLabel new];
     _artists.textColor = SGRSecondary();
+    [self applyFonts];
     [self addSubview:_title];
     [self addSubview:_artists];
     __weak SGRBarText *weakSelf = self;
@@ -1021,19 +999,9 @@ static const CGFloat kRowLinesGap = 1, kRowLinesMargin = 6;
 }
 
 // Capped at Large, so a bar made at one text size and shown at another needs them made again.
-static UIFont *barFont(UIFontTextStyle style, UIFontWeight weight, NSString *family) {
-    UIFont *font = SGCategoryCappedFont(style, weight, UIContentSizeCategoryLarge);
-    if (!family.length) return font;
-    UIFontDescriptor *descriptor = [UIFontDescriptor fontDescriptorWithFontAttributes:@{
-        UIFontDescriptorFamilyAttribute: family,
-        UIFontDescriptorTraitsAttribute: @{UIFontWeightTrait: @(weight)},
-    }];
-    return [UIFont fontWithDescriptor:descriptor size:font.pointSize];
-}
-
 - (void)applyFonts {
-    _title.font = barFont(UIFontTextStyleSubheadline, UIFontWeightSemibold, _titleFamily);
-    _artists.font = barFont(UIFontTextStyleFootnote, UIFontWeightRegular, _artistsFamily);
+    _title.font = SGCategoryCappedFont(UIFontTextStyleSubheadline, UIFontWeightSemibold, UIContentSizeCategoryLarge);
+    _artists.font = SGCategoryCappedFont(UIFontTextStyleFootnote, UIFontWeightRegular, UIContentSizeCategoryLarge);
 }
 
 - (void)traitCollectionDidChange:(UITraitCollection *)previous {
@@ -1061,15 +1029,9 @@ static UIFont *barFont(UIFontTextStyle style, UIFontWeight weight, NSString *fam
 }
 @end
 
-static UILabel *marqueeLabel(UIView *marquee) {
-    for (UIView *sub in marquee.subviews) if ([sub isKindOfClass:UILabel.class]) return (UILabel *)sub;
+static NSString *marqueeText(UIView *marquee) {
+    for (UIView *sub in marquee.subviews) if ([sub isKindOfClass:UILabel.class]) return ((UILabel *)sub).text;
     return nil;
-}
-
-static NSString *marqueeFamily(UILabel *label) {
-    NSAttributedString *text = label.attributedText;
-    UIFont *font = text.length ? [text attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL] : nil;
-    return (font ?: label.font).familyName;
 }
 
 // Not hidden or faded by Spotify between the view and the unit; the unit's own children are faded by this file.
@@ -1165,22 +1127,16 @@ static void placeText(UIView *page) {
     // and a later one, hidden, holds the artists alone. Without one, the first is the title and the next one in
     // sight is the artists. A promotional line, held at no alpha, is never the artists.
     __block NSString *line = nil, *artists = nil, *shown = nil;
-    __block UILabel *titleLabel = nil, *artistsLabel = nil;
     if (unit) SGForEachView(unit, ^(UIView *v) {
         if (![v.accessibilityIdentifier isEqualToString:@"Encore.MarqueeLabel"]) return;
-        UILabel *label = marqueeLabel(v);
-        NSString *text = label.text;
+        NSString *text = marqueeText(v);
         if (!line) {
-            titleLabel = label;
             line = text;
             return;
         }
         if (!text.length) return;
         if (!artists && [line hasSuffix:[kBullet stringByAppendingString:text]]) artists = text;
-        if (!shown && inSight(v, unit)) {
-            shown = text;
-            artistsLabel = label;
-        }
+        if (!shown && inSight(v, unit)) shown = text;
     });
     if (!line.length) return;
     NSString *title = line;
@@ -1224,17 +1180,6 @@ static void placeText(UIView *page) {
         text = [SGRBarText new];
         objc_setAssociatedObject(page, &kTextKey, text, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    NSString *titleFamily = nil, *artistsFamily = nil;
-    if (SGAppFontDrawn() == SGAppFontSpotify) {
-        titleFamily = marqueeFamily(titleLabel);
-        artistsFamily = artistsLabel ? marqueeFamily(artistsLabel) : titleFamily;
-    }
-    if (made || (titleFamily != text.titleFamily && ![titleFamily isEqualToString:text.titleFamily])
-        || (artistsFamily != text.artistsFamily && ![artistsFamily isEqualToString:text.artistsFamily])) {
-        text.titleFamily = titleFamily;
-        text.artistsFamily = artistsFamily;
-        [text applyFonts];
-    }
     // Inside Spotify's unit, so the text moves and fades with it as Spotify slides a page's in and out: the page's
     // height, which the card shows whole, and a line of text wide.
     CGRect frame = CGRectMake(0, -SGFrameIn(unit, page).origin.y, unit.bounds.size.width, page.bounds.size.height);
@@ -1242,16 +1187,13 @@ static void placeText(UIView *page) {
     void (^place)(void) = ^{
         if (text.superview != unit) [unit addSubview:text];
         else if (unit.subviews.lastObject != text) [unit bringSubviewToFront:text];
-        BOOL inlineArtist = SGHidden(SGRKeyBarInlineArtist);
         if (!CGRectEqualToRect(text.frame, frame)) text.frame = frame;
-        if (![text.title.text isEqual:title] || ![text.artists.text isEqual:artists ?: @""] ||
-            text.inRow != inRow || text.artistInRow != inlineArtist) {
-            text.title.text = title;
-            text.artists.text = artists ?: @"";
-            text.inRow = inRow;
-            text.artistInRow = inlineArtist;
-            [text setNeedsLayout];
-        }
+        text.title.text = title;
+        text.artists.text = artists ?: @"";
+        // Every pass: the artists can come in after the title.
+        text.inRow = inRow;
+        text.artistInRow = SGHidden(SGRKeyBarInlineArtist);
+        [text setNeedsLayout];
         [text layoutIfNeeded];
     };
     // A new page's text is placed where it belongs, never grown from nothing inside the bar's animation.
@@ -1325,7 +1267,7 @@ BOOL SGRBarInSheet(UIView *view) {
 
 static void styleNowPlayingBar(UIViewController *container) {
     if (container.isViewLoaded && SGRBarInSheet(container.view)) {
-        UIView *pane = objc_getAssociatedObject(container.view, &kGlassKey);
+        UIVisualEffectView *pane = objc_getAssociatedObject(container.view, &kGlassKey);
         if (pane) [pane removeFromSuperview];
         return;
     }
@@ -1338,7 +1280,7 @@ static void styleNowPlayingBar(UIViewController *container) {
     // What is painted now, before it goes clear; SGRRepaint.x adds what Spotify paints later. Its size is
     // judged when the card is chosen: in a Jam the card can still be unsized here (harness/tabbar).
     SGForEachView(bar, ^(UIView *v) {
-        if (!SGKeepsColor(v) && SGIsVisibleColor(v.layer.backgroundColor) && !SGIsGlassPane(v)) [sgr_nowPlayingPainted addObject:v];
+        if (![v isKindOfClass:UIVisualEffectView.class] && !SGKeepsColor(v) && SGIsVisibleColor(v.layer.backgroundColor)) [sgr_nowPlayingPainted addObject:v];
     });
     // The card stays while it still holds the track with no strip in it, whatever Spotify paints after.
     UIView *marker = trackMarker(bar);
@@ -1368,8 +1310,6 @@ static void styleNowPlayingBar(UIViewController *container) {
     placeCapsuleButtons(bar, capsule);
     placeInline(container);
 
-    // A Jam's autoresizing host can have its new width before its constrained card has it.
-    if (card.superview != bar && [card isDescendantOfView:bar]) [card.superview layoutIfNeeded];
     CGRect frame = card ? SGFrameIn(card, container.view) : contentBounds(bar, container.view);
     if (CGRectIsNull(frame)) return;
     // The strip comes out of the card's glass from its side: all of it when the card is a view around both,
@@ -1384,23 +1324,21 @@ static void styleNowPlayingBar(UIViewController *container) {
     frame.size.height = MIN(frame.size.height, 80);
     if (frame.size.height < 30 || frame.size.width < 100) return;
 
-    BOOL roundCard = capsule || (SGBelowiOS26() && sg_inline);
-    CGFloat radius = roundCard ? frame.size.height / 2 : MIN(kCardRadius, frame.size.height / 2);
+    CGFloat radius = capsule ? frame.size.height / 2 : MIN(kCardRadius, frame.size.height / 2);
     if (card) {
         roundView(card, radius);
         restyleCardContent(card);
     }
 
     BOOL made = objc_getAssociatedObject(container.view, &kGlassKey) != nil;
-    UIView *glass = SGGlassFor(container.view, &kGlassKey);
-    if (!made && [glass isKindOfClass:UIVisualEffectView.class] && !SGBelowiOS26()) ((UIVisualEffectView *)glass).effect = SGRGlassEffect();
+    UIVisualEffectView *glass = SGGlassFor(container.view, &kGlassKey);
+    if (!made) glass.effect = SGRGlassEffect();
     // Dark whatever the system is set to: the bar is outside the navigation stacks Spotify makes dark, and
     // took the system's light glass on a phone in light mode (TabBar.x).
     if (glass.overrideUserInterfaceStyle != UIUserInterfaceStyleDark) glass.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     sg_cardGlass = glass;
     glass.frame = frame;
-    SGShapeGlass(glass, radius, roundCard);
-    SGRDarkenLegacyBarGlass(glass);
+    SGShapeGlass(glass, radius, capsule);
     placeStripGlass(container.view, strip, frame, stripAbove);
     watchCard(container.view, frame, radius);
 
@@ -1419,10 +1357,7 @@ static void styleNowPlayingBar(UIViewController *container) {
 %hook _TtC18NowPlaying_BarImpl36NowPlayingBarContainerViewController
 - (void)viewDidLayoutSubviews {
     %orig;
-    UIViewController *container = (UIViewController *)self, *child = container.childViewControllers.firstObject;
-    if (child.viewIfLoaded.superview == container.view && [child isKindOfClass:NSClassFromString(@"_TtC18NowPlaying_BarImpl27NowPlayingBarViewController")]) {
-        [child.view setNeedsLayout];
-    } else styleNowPlayingBar(container);
+    styleNowPlayingBar((UIViewController *)self);
 }
 %end
 

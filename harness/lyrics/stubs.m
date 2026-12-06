@@ -17,14 +17,12 @@ void SGRPlayFeedback(NSInteger feedback) {}
 void SGPlayFeedback(NSInteger feedback) {}   // the name it has had since Haptics moved to Shared
 // The view is the redesign's (Core/SGUIMode.h).
 BOOL SGRedesignedUI(void) { return YES; }
-BOOL SGRedesignAvailable(void) { return YES; }
 #import "../shared/lyrics-pip-disabled.m"
 // -credit names the source (Show source is -spotifyglass.lyricsCredit 1); one naming Spicy Lyrics is
 // required, so it shows either way, and links to two people, as SpicyLyrics.m's community syncs do.
 NSString *SGLyricsCreditFor(NSString *trackID) { return [NSUserDefaults.standardUserDefaults stringForKey:@"credit"] ?: @"the harness"; }
 NSNotificationName const SGLyricsSourceChosenNotification = @"spotifyglass.lyricsSourceChosen";
-// Older comparison trees do not define this helper in SongMatch.m.
-__attribute__((weak)) NSString *SGLyricsLeadArtist(NSString *artist) { return artist; }
+NSString *SGLyricsLeadArtist(NSString *artist) { return artist; }
 NSURL *SGLyricsURL(NSString *base, NSDictionary<NSString *, NSString *> *query) {
     NSURLComponents *url = [NSURLComponents componentsWithString:base];
     NSMutableArray<NSURLQueryItem *> *items = [NSMutableArray array];

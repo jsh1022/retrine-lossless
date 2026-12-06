@@ -10,16 +10,11 @@
 #import "Redesigned/Kit/SGRRepaint.h"
 #import "Redesigned/Navbar/Navbar.h"
 #import "Shared/Player/PlayerState.h"
-#import "Shared/Fonts/Fonts.h"
-
-SGAppFont sg_harnessFont = SGAppFontSystem;
-SGAppFont SGAppFontDrawn(void) { return sg_harnessFont; }
 
 __weak UIView *sgr_nowPlayingRoot;
 NSHashTable<UIView *> *sgr_nowPlayingPainted;
 
 BOOL SGRedesignedUI(void) { return NO; }
-BOOL SGRedesignAvailable(void) { return YES; }
 NSString *SGL(NSString *key, NSString *english) { return english; }
 UIColor *SGRAccentColor(void) { return nil; }
 NSInteger SGRAccentRGB(void) { return 0x1ed760; }

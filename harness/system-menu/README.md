@@ -137,17 +137,6 @@ selection or dismissal, then deliver or withhold Spotify's sheet.
   presentation hook saw no sheet. With the takeover limited to a sheet out of the window or still being presented,
   the menu never opens.
 
-`layout-live` and `layout-reverse` split Like and Hide from Spotify options in opposite directions and check
-both menus once live rows arrive. `layout-open` opens More while loading and picks a Spotify action there
-after its rows arrive. `layout-same-section` checks the exact order of cached and live Like and Hide in More
-alongside the remaining Spotify options, then picks the relocated Like and verifies Spotify receives row 18.
-`layout-missing` and `layout-failure` start with cached Like/Hide, then
-check that the title controls return when the live sheet lacks those actions or never loads rows. `layout-empty`
-checks an episode with only lyrics tools assigned to More. `icons` reopens the menu in the same process, before
-live rows arrive, to check that glyphs survive caching with icons off; `pinned-icons` covers a pinned page.
-`normalize` checks malformed and incomplete settings. To mutation-test the split, keep the relocated row
-in its Spotify group in a temporary `CONTEXT_MENU_SOURCE`; `layout-live` must report a duplicate in More.
-
 `group-check.sh` (group-check.m) runs the real `Kit/SGRGlass.m` group on the Mac, no simulator: Home's Filter menu
 and the Library's + (its menu from an anchor inside it) take the capsule and the other controls away while up; an
 alpha given to the avatar meanwhile (the scroll) is the one it comes back at, a layout pass leaves the held group
@@ -186,9 +175,9 @@ For the ownership mutation check, make a temporary copy of `ContextMenu.x`, chan
 and pass its absolute path as `CONTEXT_MENU_SOURCE` to `build.sh` with a separate temporary output
 directory. `delayed-pick` must fail because the outstanding request no longer survives menu ending.
 For presentation recognition, restore the any-non-alert predicate: `delayed-mod-panel` must fail its panel
-visibility check. Keep a lead slot when `arrangeRows:slots:` finds an enabled row in the default layout:
-`playlist` must fail. Make `fireTitle:` fire a lead item where its live rows lack the title, or omit
-`refreshPlayerMenu` when the row poll gives up: `stalecache` must fail. For the
+visibility check. For the title row items, drop the line in `leadGroup` that leaves out an item whose identifier
+is a shown row's: `playlist` must fail; make `fireTitle:` fire the first lead item that carries an identifier where
+its live rows lack the title, or drop `refreshLead` where the row poll gives up: `stalecache` must fail. For the
 iPad popover, skip moving its source into the mod's window in `adoptSheet:`: `popover` must fail; let the request
 window's timeout end with adoption again (`if (!session || sg_requesting != session) return;`): `notup` and
 `notup-stored` must fail; let `titleRowItems` offer the add button's item with Star add button on: `star` must

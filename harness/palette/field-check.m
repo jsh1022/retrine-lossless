@@ -4,7 +4,6 @@
 #import "Redesigned/Kit/SGRFlow.h"
 #import "Redesigned/Kit/SGRFluid.h"
 #import "Redesigned/Kit/SGRPalette.h"
-#import "../harness-fail.h"
 
 UIColor *SGRAccentColor(void) { return UIColor.greenColor; }
 BOOL SGRPlayerIsTransitioning(void) { return NO; }
@@ -173,16 +172,6 @@ int main(void) {
         SGRArtworkField *fluid = [[SGRArtworkField alloc] initWithFrame:CGRectMake(0, 0, 300, 500)];
         fluid.showsBackdrop = YES;
         fluid.fluid = YES;
-        SGRFluidLayer *surface = [fluid valueForKey:@"fluidLayer"];
-        fluid.frame = CGRectMake(0, 0, 358, 480);
-        fluid.backdropHeight = 480;
-        [fluid layoutIfNeeded];
-        HARNESS_CHECK(CGRectEqualToRect(surface.visibleRect, CGRectMake(0, 0, 358, 480)));
-        fluid.bounds = CGRectMake(0, 0, 358, 236);
-        fluid.backdropHeight = 0;
-        [fluid layoutIfNeeded];
-        HARNESS_CHECK(CGRectEqualToRect(surface.visibleRect, CGRectMake(0, 0, 358, 236)));
-        puts("PASS: preview and short windowless fields fit their painted bounds");
         [fluid setArtwork:image identity:@"cover" animated:NO];
         NSArray *oldFluid = takeReplies();
         fluid.fluid = NO;

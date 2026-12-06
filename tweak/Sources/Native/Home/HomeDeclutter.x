@@ -7,7 +7,6 @@
 #import "Core/SGCore.h"
 #import "Home.h"
 #import "Native/Declutter/Declutter.h"
-#import "Native/Appearance/NativePreferences.h"
 
 static const SGNativeMarkerRule sections[] = {
     {@"Home_AnchorsAndShortcutsKit", SGHideHomeShortcuts},
@@ -17,7 +16,6 @@ static const SGNativeMarkerRule sections[] = {
 };
 
 enum { kSections = sizeof(sections) / sizeof(sections[0]) };
-static unsigned sectionMask;
 
 // Whether the cell is a section of Home: its first view names the page. Spotify's cell has held it as its own
 // first subview (Redesigned/Home/HomeSections.x) and as its content view's (Native/Player/PlayerDeclutter.x).
@@ -27,11 +25,12 @@ static BOOL onHome(UICollectionViewCell *cell) {
 }
 
 static NSString *hiddenKeyFor(UICollectionViewCell *cell) {
-    if (!sectionMask || !onHome(cell)) return nil;
+    if (!SGNativeAnyMarkerHidden(sections, kSections) || !onHome(cell)) return nil;
     // A cell inside another section's list: the outer section decides.
-    BOOL nested;
-    SGNativeOuterList(cell, &nested, NULL);
-    return nested ? nil : SGNativeHiddenMarkerIn(cell, sections, kSections, sectionMask);
+    for (UIView *v = cell.superview; v; v = v.superview) {
+        if ([v isKindOfClass:cell.class]) return nil;
+    }
+    return SGNativeHiddenMarkerIn(cell, sections, kSections);
 }
 
 %hook _TtC12Element_List18CollectionViewCell
@@ -56,7 +55,6 @@ static NSString *hiddenKeyFor(UICollectionViewCell *cell) {
 
 %ctor {
     if (!SGNativeUI()) return;
-    SGObserveNativePreferences(^{ sectionMask = SGNativeMarkerMask(sections, kSections); });
     %init;
     SGRequireClasses(@[
         @"_TtC12Element_List18CollectionViewCell",

@@ -10,8 +10,6 @@
 #import "SGRAnimatedCovers.h"
 #import "Redesigned/Navigation/PageZoom.h"
 #import "Redesigned/Album/SGRCoverBeside.h"
-#import "Redesigned/ContextMenu/MenuLayout.h"
-#import "Redesigned/ContextMenu/PlayerMenuSettings.h"
 
 // The preset is read off the color stored, so the hooks keep the one key they read and a color set before
 // presets existed stays in effect: Apple Music's red reads as Apple Music, Spotify's own (-1) as Spotify, and
@@ -76,68 +74,35 @@ NSArray<SGModSection *> *SGRAppearanceSections(void) {
     SGModRow *material = SGMenuRow(SGL(@"settings.appearance.glass_material.title", @"Glass material"), materials,
         ^NSString *{ return materials[(NSUInteger)SGRStoredGlassMaterial()]; },
         ^(NSInteger index) { SGSetInt(SGRKeyGlassMaterial, index); });
-    material.subtitle = SGL(@"settings.appearance.glass_material.subtitle", @"Clear shows more through the buttons. Applies to system and Legacy Liquid Glass.");
+    material.subtitle = SGL(@"settings.appearance.glass_material.subtitle", @"Clear lets more of what is behind the buttons through. On iOS 26");
     NSArray *tints = @[SGL(@"settings.appearance.glass_tint.none", @"None"),
                        SGL(@"settings.appearance.glass_tint.light", @"Light"),
                        SGL(@"settings.appearance.glass_tint.dark", @"Dark")];
     SGModRow *tint = SGMenuRow(SGL(@"settings.appearance.glass_tint.title", @"Glass tint"), tints,
         ^NSString *{ return tints[(NSUInteger)SGRStoredGlassTint()]; },
         ^(NSInteger index) { SGSetInt(SGRKeyGlassTint, index); });
-    tint.subtitle = SGL(@"settings.appearance.glass_tint.subtitle", @"Add a light or dark shade to system or Legacy Liquid Glass.");
+    tint.subtitle = SGL(@"settings.appearance.glass_tint.subtitle", @"A light or dark shade in the glass. On iOS 26");
     SGModRow *touch = SGSwitchRow(SGL(@"settings.appearance.glass_touch.title", @"Glass touch response"),
         SGL(@"settings.appearance.glass_touch.subtitle", @"The glass gives under your finger. Its button works either way"), SGRKeyGlassInteractive);
     // Saved mark took Plain checkmark's place: nothing stored keeps that switch's choice (SGRSavedMarkFrom), and a pick
     // stores only Saved mark's own key.
     NSArray *marks = @[SGL(@"settings.appearance.saved_mark.spotify", @"Spotify's"),
                        SGL(@"settings.appearance.saved_mark.plain_checkmark", @"Plain checkmark"),
-                       SGL(@"settings.appearance.saved_mark.dot", @"Dot"),
-                       SGL(@"settings.appearance.saved_mark.heart", @"Heart")];
+                       SGL(@"settings.appearance.saved_mark.dot", @"Dot")];
     SGModRow *mark = SGMenuRow(SGL(@"settings.appearance.saved_mark.title", @"Saved mark"), marks,
         ^NSString *{ return marks[(NSUInteger)SGRSavedMarkFrom(SGInt(SGRKeySavedMark, -1), SGHidden(SGRKeyPlainCheck))]; },
         ^(NSInteger index) { SGSetInt(SGRKeySavedMark, index); });
-    mark.subtitle = SGL(@"settings.appearance.saved_mark.subtitle", @"Show Spotify's circled tick on saved songs, or a checkmark, dot, or heart in the accent color");
+    mark.subtitle = SGL(@"settings.appearance.saved_mark.subtitle", @"How a saved song shows: Spotify's circled tick, or a tick or a dot in the accent");
     SGModSection *accent = SGSection(SGL(@"settings.appearance.accent.header", @"Accent"), @[
         SGWithSymbol(SGSearchIdentified(mode, SGRKeyAccentAuto), @"paintbrush"),
         SGWithSymbol(SGSearchIdentified(menu, @"menu.redesigned.accentPreset"), @"paintpalette"),
         SGWithSymbol(SGSearchIdentified(colour, SGRKeyAccent), @"eyedropper"),
     ]);
     NSMutableArray *sections = [NSMutableArray arrayWithObject:accent];
-    NSMutableArray *glass = [NSMutableArray array];
-    BOOL choices = SGRedesignAvailable();
-    if (!choices) {
-        NSString *title = SGL(@"settings.appearance.legacy_glass.title", @"Legacy Liquid Glass");
-        BOOL running = SGRedesignedUI();
-        BOOL capable = running && SGLegacyGlassAvailable();
-        SGModRow *row;
-        if (running && !capable) {
-            row = SGStatActionRow(title, SGL(@"settings.appearance.legacy_glass.unavailable", @"Unavailable on this device. Buttons use a dark blur instead."), nil, nil);
-        } else {
-            NSString *hint = running ? SGL(@"settings.appearance.legacy_glass.subtitle", @"Approximate Liquid Glass on this version of iOS. Off uses a dark blur.")
-                                     : SGL(@"settings.appearance.legacy_glass.pending", @"Restart in Redesigned UI to check device support.");
-            row = SGOptionRow(title, hint, SGKeyLegacyGlass);
-            row.changed = ^(BOOL on) { SGOfferRestart(SGL(@"settings.appearance.legacy_glass.restart", @"Restart Spotify to apply the glass setting.")); };
-        }
-        [glass addObject:SGWithSymbol(row, @"square.stack.3d.up")];
-        choices = capable;
-    }
-    if (choices) [glass addObjectsFromArray:@[
+    if (SGRedesignAvailable()) [sections addObject:SGSection(SGL(@"settings.appearance.glass.header", @"Glass"), @[
         SGWithSymbol(SGSearchIdentified(material, SGRKeyGlassMaterial), @"cube.transparent"),
         SGWithSymbol(SGSearchIdentified(tint, SGRKeyGlassTint), @"circle.lefthalf.filled"),
         SGWithSymbol(touch, @"hand.tap"),
-    ]];
-    [sections addObject:SGSection(SGL(@"settings.appearance.glass.header", @"Glass"), glass)];
-    SGModRow *player = SGPageRow(SGL(@"menu.player", @"Player menu"), ^{ return SGRPlayerMenuSettingsPage(); });
-    player.value = ^NSString *{
-        SGRMenuLayout *layout = SGRPlayerMenuLayout();
-        return SGRPlayerMenuLayoutIsDefault(layout) ? SGL(@"menu.default", @"Default")
-            : [NSString stringWithFormat:SGL(@"menu.more_count", @"%lu in More"), (unsigned long)layout[@"more"].count];
-    };
-    player.searchKeywords = SGL(@"menu.keywords", @"reorder\nmore\nSpotify options");
-    SGModRow *icons = SGSwitchRow(SGL(@"menu.icons", @"Show menu icons"),
-        SGL(@"menu.icons_hint", @"Show icons beside menu items. Changes apply immediately."), SGRKeyMenuIcons);
-    icons.readSwitch = ^BOOL { return SGRShowMenuIcons(); };
-    [sections addObject:SGSection(SGL(@"menu.section", @"Menus"), @[
-        SGWithSymbol(SGSearchIdentified(player, SGRKeyPlayerMenuLayout), @"ellipsis.circle"), SGWithSymbol(icons, @"list.bullet")
     ])];
     SGModRow *beside = SGSwitchRow(SGL(@"settings.pages.cover_beside", @"Cover beside the title"),
         SGL(@"settings.pages.cover_beside.subtitle", @"Albums and playlists in wide iPad windows. Applies immediately."), SGRKeyCoverBeside);

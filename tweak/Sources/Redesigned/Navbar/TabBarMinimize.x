@@ -14,18 +14,10 @@
 
 static Class sg_containerClass;
 static __weak UIScrollView *sg_page;
-static __weak UIScrollView *sg_classified;
-// Raw view pointers: a parent view in -dealloc removes its scroll view and can trigger -setContentOffset:
-// while the parent is still its superview, where forming a weak reference aborts.
-static CFMutableSetRef sg_ancestors;
-static BOOL sg_inside;
+static char kInContainer;
+static NSUInteger sg_hierarchy = 2;
 static SGRMinimizeTrack sg_track;
 static BOOL sg_waitForTouch;
-
-static void clearClassified(void) {
-    sg_classified = nil;
-    if (sg_ancestors) CFSetRemoveAllValues(sg_ancestors);
-}
 
 static BOOL inContainer(UIView *view) {
     for (UIResponder *r = view.nextResponder; r; r = r.nextResponder) if ([r isKindOfClass:sg_containerClass]) return YES;
@@ -33,6 +25,7 @@ static BOOL inContainer(UIView *view) {
 }
 
 static void scrolled(UIScrollView *scrollView) {
+    if (!scrollView.isTracking && !scrollView.isDecelerating) return;
     CGFloat offset = scrollView.contentOffset.y;
     if (scrollView != sg_page) {
         sg_page = scrollView;
@@ -46,17 +39,16 @@ static void scrolled(UIScrollView *scrollView) {
     if (scrollView.isTracking) sg_waitForTouch = NO;
     UIEdgeInsets inset = scrollView.adjustedContentInset;
     CGFloat top = -inset.top, bottom = scrollView.contentSize.height + inset.bottom - scrollView.bounds.size.height;
-    BOOL legacy = SGBelowiOS26();
-    BOOL minimized = SGRMinimizeStepEx(&sg_track, offset, top, bottom, !legacy || SGHidden(SGRKeyNavbarExpandOnScrollUp));
+    BOOL minimized = SGRMinimizeStep(&sg_track, offset, top, bottom);
     if (minimized == SGRTabBarMinimized() || (minimized && !SGEnabled(SGRKeyNavbarMinimize))) return;
     if (minimized && sg_waitForTouch) return;
-    SGRSetTabBarMinimized(minimized, !legacy || !SGRLegacyNowPlayingHeld());
+    SGRSetTabBarMinimized(minimized, YES);
 }
 
 // Moving a wrapper mid-fling does not send didMoveToSuperview to its scroll view.
 %hook UIView
 - (void)didMoveToSuperview {
-    if (sg_classified && sg_ancestors && CFSetContainsValue(sg_ancestors, (__bridge const void *)self)) clearClassified();
+    sg_hierarchy += 2;
     %orig;
 }
 %end
@@ -65,26 +57,25 @@ static void scrolled(UIScrollView *scrollView) {
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)recognizer {
     BOOL begin = %orig;
     // A wrapper may have changed page without changing our window or superview.
-    if (begin && recognizer == self.panGestureRecognizer && sg_classified == self) clearClassified();
+    if (begin && recognizer == self.panGestureRecognizer)
+        objc_setAssociatedObject(self, &kInContainer, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return begin;
 }
 - (void)didMoveToWindow {
     %orig;
-    if (sg_classified == self) clearClassified();
+    objc_setAssociatedObject(self, &kInContainer, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 - (void)setContentOffset:(CGPoint)offset {
     %orig;
-    UIScrollView *scroll = (UIScrollView *)self;
-    if (sg_classified == scroll && !sg_inside) return;
-    if (!scroll.isTracking && !scroll.isDecelerating) return;
-    if (sg_classified != scroll) {
-        sg_classified = scroll;
-        sg_inside = inContainer(scroll);
-        if (!sg_ancestors) sg_ancestors = CFSetCreateMutable(NULL, 0, NULL);
-        CFSetRemoveAllValues(sg_ancestors);
-        for (UIView *view = scroll; view; view = view.superview) CFSetAddValue(sg_ancestors, (__bridge const void *)view);
+    NSNumber *inside = objc_getAssociatedObject(self, &kInContainer);
+    // Low bit: a page. Remaining bits: the hierarchy in which it was classified.
+    NSUInteger cached = inside.unsignedIntegerValue;
+    if ((cached & ~(NSUInteger)1) != sg_hierarchy) {
+        cached = sg_hierarchy | inContainer(self);
+        inside = @(cached);
+        objc_setAssociatedObject(self, &kInContainer, inside, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    if (sg_inside) scrolled(scroll);
+    if (cached & 1) scrolled(self);
 }
 %end
 
@@ -94,7 +85,5 @@ static void scrolled(UIScrollView *scrollView) {
     if (!sg_containerClass) return;
     %init;
     [NSNotificationCenter.defaultCenter addObserverForName:SGPlayerTransitionNotification object:nil queue:nil
-                                                usingBlock:^(NSNotification *note) {
-        if (!SGBelowiOS26()) SGRSetTabBarMinimized(NO, NO);
-    }];
+                                                usingBlock:^(NSNotification *note) { SGRSetTabBarMinimized(NO, NO); }];
 }

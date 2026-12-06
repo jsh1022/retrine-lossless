@@ -5,9 +5,9 @@
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/LocalFiles/LocalLyrics.h"
 #import "Shared/Player/PlayerState.h"
-#import "Shared/Player/SpeedPitch.h"
 #import "LocalLyrics.h"
 
+static const NSTimeInterval kTick = 0.25;
 static const CGFloat kSide = 24;
 // The line being sung grows this much; the rest are dimmed to gray, #808080 on black, 5.3:1.
 static const CGFloat kCurrentScale = 1.06, kOtherAlpha = 0.5;
@@ -21,11 +21,10 @@ static const CGFloat kCurrentScale = 1.06, kOtherAlpha = 0.5;
     UIScrollView *_scroll;
     UIStackView *_stack;
     NSTimer *_timer;
-    id _speedObserver;
     NSString *_uri;
     NSArray<SGKaraokeLine *> *_lines;
     NSArray<UILabel *> *_labels;
-    BOOL _timed, _presented, _inactive, _dirty;
+    BOOL _timed, _presented, _inactive;
     NSInteger _current;
     NSUInteger _loadGeneration;
 }
@@ -58,11 +57,6 @@ static UILabel *label(UIFontTextStyle style, UIFontWeight weight, CGFloat size, 
     [super viewDidLoad];
     SGAddPlayerStateObserver(self);
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
-    __weak typeof(self) weakSelf = self;
-    _speedObserver = [center addObserverForName:SGPlayerSpeedDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
-        if (NSThread.isMainThread) [weakSelf tick];
-        else dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf tick]; });
-    }];
     [center addObserver:self selector:@selector(activity:) name:UIApplicationDidBecomeActiveNotification object:nil];
     [center addObserver:self selector:@selector(activity:) name:UIApplicationWillResignActiveNotification object:nil];
     [center addObserver:self selector:@selector(tick) name:SGLyricsOffsetsDidChangeNotification object:nil];
@@ -124,7 +118,7 @@ static UILabel *label(UIFontTextStyle style, UIFontWeight weight, CGFloat size, 
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
-    UIView *glass = SGGlassFor(_close, &kCloseGlassKey);
+    UIVisualEffectView *glass = SGGlassFor(_close, &kCloseGlassKey);
     glass.frame = _close.bounds;
     SGShapeGlass(glass, _close.bounds.size.height / 2, YES);
     // Room above the first line and below the last for either to be scrolled to the middle.
@@ -148,10 +142,6 @@ static UILabel *label(UIFontTextStyle style, UIFontWeight weight, CGFloat size, 
 - (void)activity:(NSNotification *)note {
     _inactive = [note.name isEqual:UIApplicationWillResignActiveNotification];
     [self tick];
-}
-
-- (void)dealloc {
-    if (_speedObserver) [NSNotificationCenter.defaultCenter removeObserver:_speedObserver];
 }
 
 - (void)playerStateDidReport:(SPTPlayerState *)state { [self tick]; }
@@ -196,15 +186,10 @@ static UILabel *label(UIFontTextStyle style, UIFontWeight weight, CGFloat size, 
     SPTPlayerState *state = SGPlayerState();
     NSString *uri = SGURIString(state.track.URI);
     if (note.object && ![note.object isEqual:uri] && ![note.object isEqual:SGKaraokePlayingTrack()]) return;
-    _dirty = YES;
-    [self tick];
+    [self load:state uri:uri];
 }
 
 - (void)show:(SGLyricsResult *)lyrics {
-    if (!_presented || _inactive || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
-        _dirty = YES;
-        return;
-    }
     [self clearLines];
     _lines = lyrics.karaokeLines;
     _timed = SGKaraokeLinesTiming(_lines) != SGKaraokeTimingNone;
@@ -264,11 +249,7 @@ static UILabel *label(UIFontTextStyle style, UIFontWeight weight, CGFloat size, 
     if (!_presented || _inactive || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
     SPTPlayerState *state = SGPlayerState();
     NSString *uri = SGURIString(state.track.URI);
-    if (_dirty || (uri != _uri && ![uri isEqualToString:_uri])) {
-        _dirty = NO;
-        [self load:state uri:uri];
-        return;
-    }
+    if (uri != _uri && ![uri isEqualToString:_uri]) [self load:state uri:uri];
     if (!_timed || !_labels.count) return;
     NSInteger ms = (NSInteger)((state.isPaused ? state.positionAsOfTimestamp : state.position) * 1000) - SGKaraokeDelayMs();
     NSInteger current = SGKaraokeLeadLine(_lines, ms);
@@ -283,9 +264,9 @@ static UILabel *label(UIFontTextStyle style, UIFontWeight weight, CGFloat size, 
         if (end > ms) next = MIN(next, end);
     }
     if (next == NSIntegerMax) return;
+    // Speed can change between reports. Never sleep past the former quarter-second clock.
     double rate = state.playbackSpeed;
-    if (!(rate > 0)) return;
-    NSTimeInterval wait = (next - ms) / (1000.0 * rate);
+    NSTimeInterval wait = rate > 0 ? MIN(kTick, (next - ms) / (1000.0 * rate)) : kTick;
     __weak typeof(self) weakSelf = self;
     _timer = [NSTimer timerWithTimeInterval:wait repeats:NO block:^(NSTimer *timer) { [weakSelf tick]; }];
     [NSRunLoop.mainRunLoop addTimer:_timer forMode:NSRunLoopCommonModes];

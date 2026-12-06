@@ -23,7 +23,7 @@ typedef NS_ENUM(NSInteger, SGRFluidSetting) {
 typedef struct { NSInteger least, most, step, standard; } SGRFluidLimits;
 SGRFluidLimits SGRFluidLimitsOf(SGRFluidSetting setting);
 NSInteger SGRFluidValue(SGRFluidSetting setting);   // held to its limits
-// Posts the changed setting as a number; reset and renderer selection invalidate the whole configuration.
+// Stores the value and posts SGRFluidSettingsDidChangeNotification on the main thread.
 void SGRSetFluidValue(SGRFluidSetting setting, NSInteger value);
 void SGRResetFluidSettings(void);   // all six back to their standard values, one notification
 extern NSNotificationName const SGRFluidSettingsDidChangeNotification;
@@ -38,12 +38,10 @@ void SGRSetFluidRenderer(SGRFluidRenderer renderer);
 NSArray<NSString *> *SGRFluidRendererNames(void);   // in SGRFluidRenderer's order
 
 @interface SGRFluidLayer : CALayer
-@property (nonatomic, copy) void (^backdropChanged)(NSTimeInterval duration);
 // The cover, blurred off the main thread and crossfaded in. The same image again is a no-op.
 - (void)setArtwork:(UIImage *)image animated:(BOOL)animated;
 // Turning, or held still where it is. Off to begin with.
 @property (nonatomic) BOOL moving;
-@property (nonatomic, readonly) BOOL artworkMoving;
 // The part of the layer on screen, in its own coordinates: the copies turn about points in it and the
 // shade darkens its bottom, whatever the layer bleeds past it. The whole layer while empty.
 @property (nonatomic) CGRect visibleRect;

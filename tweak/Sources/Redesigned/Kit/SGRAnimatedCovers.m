@@ -92,7 +92,7 @@ static void observeScrollEnd(void) {
     __weak AVQueuePlayer *_retiring;
     __weak UIView *_barCard;
     NSHashTable<CALayer *> *_barLayers;
-    BOOL _enabled, _inactive, _scheduled, _barScheduled;
+    BOOL _enabled, _inactive, _scheduled;
     NSArray *_sources;
     NSUInteger _generation;
     SGRExtraSlot *_slot;
@@ -162,7 +162,6 @@ static void observeScrollEnd(void) {
             [_imageRows removeAllObjects];
             [_hosts removeAllObjects];
             [self bindScrolls];
-            [self detachBarSignal];
             [self bindBarLayers];
         }
         return;
@@ -404,38 +403,19 @@ static void observeScrollEnd(void) {
         if (_loop.status == AVPlayerLooperStatusFailed) _slot.missed = YES;
         [self revoke]; [self changed]; return;
     }
-    if (_layer.readyForDisplay) {
-        [CATransaction begin];
-        [CATransaction setDisableActions:YES];
-        _layer.hidden = NO;
-        [CATransaction commit];
-        [_player play];
-    }
-}
-- (void)scheduleBarBind {
-    if (_barScheduled) return;
-    _barScheduled = YES;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        self->_barScheduled = NO;
-        [self bindBar];
-    });
+    if (_layer.readyForDisplay) { _layer.hidden = NO; [_player play]; }
 }
 - (void)observeValueForKeyPath:(NSString *)key ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
     if (context == &kScroll) { onMain(^{ [self changed]; }); return; }
     if (context == &kBarTree) {
-        if (NSThread.isMainThread) [self scheduleBarBind];
-        else dispatch_async(dispatch_get_main_queue(), ^{ [self bindBar]; });
+        onMain(^{
+            if ([key isEqual:@"sublayers"] && ![self bindBarLayers]) return;
+            [self bindBar];
+        });
         return;
     }
-    if (context == &kReady || context == &kStatus) {
-        __weak typeof(self) weakSelf = self;
-        __weak id weakSource = object;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            SGRAnimatedCovers *arbiter = weakSelf;
-            id source = weakSource;
-            if (arbiter && source && (source == arbiter->_layer || source == arbiter->_loop)) [arbiter ready];
-        });
-    }
+    __weak id source = object;
+    onMain(^{ if (source && (source == self->_layer || source == self->_loop)) [self ready]; });
 }
 static void collectLayers(CALayer *layer, CALayer *except, NSHashTable *result) {
     if (!layer || layer == except) return;
@@ -443,32 +423,18 @@ static void collectLayers(CALayer *layer, CALayer *except, NSHashTable *result) 
     if (![layer isKindOfClass:AVPlayerLayer.class])
         for (CALayer *child in layer.sublayers) collectLayers(child, except, result);
 }
-static NSArray<NSString *> *barLayerKeys(CALayer *layer) {
-    return [layer isKindOfClass:AVPlayerLayer.class] ? @[@"hidden", @"opacity"] : @[@"sublayers", @"hidden", @"opacity"];
-}
-- (void)detachBarSignal {
-    UIView *card = _barCard;
-    ((SGRReleaseSignal *)objc_getAssociatedObject(card, &kBarTree)).released = nil;
-    objc_setAssociatedObject(card, &kBarTree, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-}
-- (void)bindBarLayers {
-    UIView *card = _enabled ? _barCard : nil;
-    if (card && !objc_getAssociatedObject(card, &kBarTree)) {
-        SGRReleaseSignal *signal = [SGRReleaseSignal new];
-        __weak typeof(self) weakSelf = self;
-        signal.released = ^{ [weakSelf bindBar]; };
-        objc_setAssociatedObject(card, &kBarTree, signal, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    NSHashTable *wanted = [NSHashTable hashTableWithOptions:NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality];
-    collectLayers(card.layer, _layer, wanted);
+- (BOOL)bindBarLayers {
+    NSHashTable *wanted = [NSHashTable weakObjectsHashTable];
+    if (_enabled) collectLayers(_barCard.layer, _layer, wanted);
+    if ([_barLayers isEqualToHashTable:wanted]) return NO;
     for (CALayer *layer in _barLayers) if (![wanted containsObject:layer])
-        for (NSString *key in barLayerKeys(layer)) [layer removeObserver:self forKeyPath:key context:&kBarTree];
+        for (NSString *key in @[@"sublayers", @"hidden", @"opacity"]) [layer removeObserver:self forKeyPath:key context:&kBarTree];
     for (CALayer *layer in wanted) if (![_barLayers containsObject:layer])
-        for (NSString *key in barLayerKeys(layer)) [layer addObserver:self forKeyPath:key options:0 context:&kBarTree];
+        for (NSString *key in @[@"sublayers", @"hidden", @"opacity"]) [layer addObserver:self forKeyPath:key options:0 context:&kBarTree];
     _barLayers = wanted;
+    return YES;
 }
 - (void)barCard:(UIView *)card shape:(UIView *)shape admission:(BOOL (^)(void))admission {
-    if (_barCard != card) [self detachBarSignal];
     _barCard = card;
     _barShape = shape;
     _barAdmission = admission;

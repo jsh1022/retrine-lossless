@@ -8,9 +8,7 @@
 #import "SGRRefinements.h"
 #import "SGRTokens.h"
 
-#import "SGRHeldAlpha.h"
-
-static char kPlateKey, kImageObserverKey, kLayoutObserverKey, kTextObserverKey;
+static char kPlateKey, kImageObserverKey, kLayoutObserverKey, kHeldAlphaKey, kTextObserverKey;
 
 #pragma mark - instance subclasses
 
@@ -95,7 +93,7 @@ static BOOL overrideOnClass(Class cls, SEL selector, id (^make)(IMP replaced)) {
 // Said once per class: what could not be watched at all, and what had to be watched through its class.
 static void logWatch(UIView *view, SEL selector, BOOL kept, BOOL onClass) {
     static NSMutableSet<NSString *> *logged;
-    NSString *name = @(object_getClassName(view));
+    NSString *name = NSStringFromClass(object_getClass(view));
     NSString *mark = [NSString stringWithFormat:@"%@ %s", name, sel_getName(selector)];
     if (!SGLogFirst(&logged, mark)) return;
     if (!kept) SGLog(@"redesign kit: %@ cannot be watched for %s", name, sel_getName(selector));
@@ -107,31 +105,19 @@ static void logWatch(UIView *view, SEL selector, BOOL kept, BOOL onClass) {
 // so an instance KVO observes (the player's repeat button) is held too: KVO's class passes setAlpha: on to it. Only a
 // class inside the app: a plain UILabel KVO observes answers UILabel, which must never be touched. An instance marked
 // on an earlier call is held already: callers ask on every layout pass.
-static char kDropdownPeerKey;
-static BOOL holdAlphaOnClass(UIView *view, CGFloat alpha, BOOL temporary) {
-    const void *key = temporary ? &kDropdownPeerKey : SGRHeldAlphaKey();
-    NSNumber *held = objc_getAssociatedObject(view, key);
+static BOOL holdAlphaOnClass(UIView *view, CGFloat alpha) {
+    NSNumber *held = objc_getAssociatedObject(view, &kHeldAlphaKey);
     if (held && held.doubleValue == alpha) return YES;
-    Class cls = view.class;
-    BOOL spotifys = [[NSBundle bundleForClass:cls].bundlePath hasPrefix:NSBundle.mainBundle.bundlePath];
-    if (!spotifys && temporary && adopt(view, "SGRDropdownPeer_", ^(Class sub, Class original) {})) {
-        cls = object_getClass(view);
-        spotifys = YES;
-    }
-    BOOL onClass = spotifys && overrideOnClass(cls, @selector(setAlpha:), ^id(IMP replaced) {
+    BOOL spotifys = [[NSBundle bundleForClass:view.class].bundlePath hasPrefix:NSBundle.mainBundle.bundlePath];
+    BOOL onClass = spotifys && overrideOnClass(view.class, @selector(setAlpha:), ^id(IMP replaced) {
         return ^(UIView *self, CGFloat given) {
-            NSNumber *hold = objc_getAssociatedObject(self, &kDropdownPeerKey) ?: objc_getAssociatedObject(self, SGRHeldAlphaKey());
+            NSNumber *hold = objc_getAssociatedObject(self, &kHeldAlphaKey);
             ((void (*)(id, SEL, CGFloat))replaced)(self, @selector(setAlpha:), hold ? hold.doubleValue : given);
         };
     });
-    if (onClass) objc_setAssociatedObject(view, key, @(alpha), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (onClass) objc_setAssociatedObject(view, &kHeldAlphaKey, @(alpha), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     logWatch(view, @selector(setAlpha:), onClass, onClass);
     return onClass;
-}
-
-void SGRHideDropdownPeer(UIView *view, BOOL hide) {
-    if (hide) holdAlphaOnClass(view, 0, YES);
-    else objc_setAssociatedObject(view, &kDropdownPeerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 #pragma mark - visibility through the ancestor chain
@@ -332,8 +318,7 @@ void SGRSuppress(UIView *view) {
     });
     // One of Spotify's Swift classes (an Encore button, whose state render sets its alpha back to 1) keeps it
     // through an override on the class, which only holds the instances marked here (holdAlphaOnClass).
-    if (kept) objc_setAssociatedObject(view, SGRHeldAlphaKey(), @0, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    else holdAlphaOnClass(view, 0, NO);
+    if (!kept) holdAlphaOnClass(view, 0);
     view.alpha = 0;
     view.userInteractionEnabled = NO;
     view.accessibilityElementsHidden = YES;
@@ -341,7 +326,7 @@ void SGRSuppress(UIView *view) {
 
 void SGRKeepOpaque(UIView *view) {
     if (!view) return;
-    holdAlphaOnClass(view, 1, NO);
+    holdAlphaOnClass(view, 1);
     if (view.alpha != 1) view.alpha = 1;
 }
 
@@ -860,7 +845,6 @@ static float sg_inkCells[kInkRows][kInkColumns];
 static float sg_inkRowsRGB[kInkRows][3];
 static float sg_inkCellsRGB[kInkRows][kInkColumns][3];
 static BOOL sg_inkHave;
-static BOOL sg_inkRetried;
 static NSUInteger sg_inkTicks;
 
 static CGFloat inkLuma(const uint8_t *p) {
@@ -884,12 +868,11 @@ static void notifyInk(void) {
 
 // The source drawn kInkColumns by kInkRows pixels, as the render server shows it (Metal and video layers included, which a
 // layer's own renderInContext: leaves out).
-typedef NS_ENUM(NSUInteger, InkRead) { InkSkipped, InkIncomplete, InkComplete };
-
-static InkRead readField(UIView *source, BOOL settled) {
-    if (!sourceShows(source)) return InkSkipped;
+static void readField(void) {
+    UIView *source = sg_inkSource;
+    if (!sourceShows(source)) return;
     CGSize bounds = source.bounds.size;
-    if (bounds.width < 1 || bounds.height < 1) return InkSkipped;
+    if (bounds.width < 1 || bounds.height < 1) return;
     UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat preferredFormat];
     format.scale = 1;
     format.opaque = YES;
@@ -897,18 +880,16 @@ static InkRead readField(UIView *source, BOOL settled) {
     UIImage *image = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(kInkColumns, kInkRows) format:format]
         imageWithActions:^(UIGraphicsImageRendererContext *context) {
         CGContextScaleCTM(context.CGContext, kInkColumns / bounds.width, kInkRows / bounds.height);
-        drawn = [source drawViewHierarchyInRect:source.bounds afterScreenUpdates:settled];
+        drawn = [source drawViewHierarchyInRect:source.bounds afterScreenUpdates:NO];
     }];
-    if (sg_inkSource != source) return InkSkipped;
     CGImageRef cg = image.CGImage;
-    if (!drawn || !cg) return InkIncomplete;
-    sg_inkRetried = NO;
+    if (!drawn || !cg) return;
     uint8_t pixels[kInkColumns * kInkRows * 4] = {0};
     CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     CGContextRef bitmap = CGBitmapContextCreate(pixels, kInkColumns, kInkRows, 8, kInkColumns * 4, space,
                                                 kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
     CGColorSpaceRelease(space);
-    if (!bitmap) return InkSkipped;
+    if (!bitmap) return;
     CGContextDrawImage(bitmap, CGRectMake(0, 0, kInkColumns, kInkRows), cg);
     CGContextRelease(bitmap);
     float rows[kInkRows], cells[kInkRows][kInkColumns], rowsRGB[kInkRows][3], cellsRGB[kInkRows][kInkColumns][3];
@@ -933,84 +914,64 @@ static InkRead readField(UIView *source, BOOL settled) {
             for (int c = 0; c < 3 && !moved; c++) moved = fabsf(cellsRGB[y][x][c] - sg_inkCellsRGB[y][x][c]) > kInkReportDelta;
         }
     }
-    if (!moved) return InkComplete;
+    if (!moved) return;
     memcpy(sg_inkRows, rows, sizeof rows);
     memcpy(sg_inkCells, cells, sizeof cells);
     memcpy(sg_inkRowsRGB, rowsRGB, sizeof rowsRGB);
     memcpy(sg_inkCellsRGB, cellsRGB, sizeof cellsRGB);
     sg_inkHave = YES;
     notifyInk();
-    return InkComplete;
 }
 
 // The Music app draws this ink as white added to the backdrop (plusL), which the render server works out again on
 // every frame, so its text follows a new cover's crossfade (0.8 s) as it goes. Read every kInkEvery, Retrine's ink
 // jumped in three or four steps through the same crossfade, and a dark cover giving way to a light one left the text
 // dim over the light one for up to a quarter second. While the backdrop changes the readings follow it at the
-// crossfade a little more closely: every kInkFollow up to and including its end. In Low Power Mode only the end is read.
-static const NSTimeInterval kInkFollow = kInkEvery / 2;
-static const NSTimeInterval kInkRetryDelay = 0.05;
+// crossfade a little more closely: from a change of cover (SGRBackdropInkFollow), every kInkFollow until it has ended and
+// kInkFollowSettle more. Only then: the field drifts all the time it plays, and following that would never stop. Not in
+// Low Power Mode.
+static const NSTimeInterval kInkFollow = kInkEvery / 2, kInkFollowSettle = 0.2;
 static CFTimeInterval sg_inkFollowUntil;
-static NSTimer *sg_inkFollowTimer;
+static BOOL sg_inkFollowing;
 
 static void followStep(void) {
-    NSTimeInterval left = sg_inkFollowUntil - CACurrentMediaTime();
-    NSTimeInterval interval = sg_inkRetried ? kInkRetryDelay :
-        (NSProcessInfo.processInfo.lowPowerModeEnabled ? MAX(0, left) : MIN(kInkFollow, MAX(0, left)));
-    sg_inkFollowTimer = [NSTimer timerWithTimeInterval:interval repeats:NO block:^(NSTimer *timer) {
-        sg_inkFollowTimer = nil;
-        UIView *source = sg_inkSource;
-        BOOL more = CACurrentMediaTime() < sg_inkFollowUntil;
-        BOOL settled = !more && !sg_inkTimer;
-        BOOL retry = sg_inkRetried;
-        sg_inkRetried = NO;
-        InkRead result = readField(source, settled);
-        if (!source || source != sg_inkSource || sg_inkFollowTimer) return;
-        if (more) followStep();
-        else if (settled && !sg_inkTimer && result == InkIncomplete) {
-            sg_inkRetried = YES;
-            if (!retry) followStep();
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kInkFollow * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (!sourceShows(sg_inkSource) || NSProcessInfo.processInfo.lowPowerModeEnabled || CACurrentMediaTime() > sg_inkFollowUntil) {
+            sg_inkFollowing = NO;
+            return;
         }
-    }];
-    [NSRunLoop.mainRunLoop addTimer:sg_inkFollowTimer forMode:NSRunLoopCommonModes];
+        readField();
+        followStep();
+    });
 }
 
 void SGRBackdropInkFollow(CFTimeInterval duration) {
-    if (!sg_inkSource) return;
-    sg_inkRetried = NO;
-    sg_inkFollowUntil = MAX(sg_inkFollowUntil, CACurrentMediaTime() + duration);
-    if (!sg_inkFollowTimer) followStep();
+    if (!sg_inkSource || NSProcessInfo.processInfo.lowPowerModeEnabled) return;
+    sg_inkFollowUntil = MAX(sg_inkFollowUntil, CACurrentMediaTime() + duration + kInkFollowSettle);
+    if (sg_inkFollowing) return;
+    sg_inkFollowing = YES;
+    followStep();
 }
 
 static void inkTick(void) {
-    if (!sourceShows(sg_inkSource)) { SGRBackdropInkSetSource(nil, NO); return; }
+    if (!sourceShows(sg_inkSource)) { SGRBackdropInkSetSource(nil); return; }
     sg_inkTicks++;
     if (NSProcessInfo.processInfo.lowPowerModeEnabled && sg_inkTicks % 4) return;
-    if (sg_inkFollowTimer) return;
-    readField(sg_inkSource, NO);
+    if (sg_inkFollowing) return;
+    readField();
 }
 
 static void scheduleInkTree(void);
 
-void SGRBackdropInkSetSource(UIView *source, BOOL moving) {
-    moving = source && moving;
-    if (source && source == sg_inkSource && moving == sg_inkTimer.valid) {
-        if (sg_inkRetried && !sg_inkFollowTimer) SGRBackdropInkFollow(0);
-        return;
-    }
-    if (!source || sg_inkSource != source) {
-        [sg_inkFollowTimer invalidate];
-        sg_inkFollowTimer = nil;
-        sg_inkFollowUntil = 0;
-        sg_inkRetried = NO;
-        sg_inkHave = NO;
-        sg_inkSource = source;
-        if (source) scheduleInkTree();
-    }
+void SGRBackdropInkSetSource(UIView *source) {
+    if (source == sg_inkSource && (source ? sg_inkTimer.valid : !sg_inkTimer)) return;
+    if (source) scheduleInkTree();
+    sg_inkSource = source;
+    sg_inkHave = NO;
+    sg_inkFollowUntil = 0;
     [sg_inkTimer invalidate];
     sg_inkTimer = nil;
-    SGRBackdropInkFollow(0);
-    if (!moving) return;
+    if (!source) return;
     sg_inkTimer = [NSTimer timerWithTimeInterval:kInkEvery repeats:YES block:^(NSTimer *timer) { inkTick(); }];
     sg_inkTimer.tolerance = kInkEvery / 2;
     [NSRunLoop.mainRunLoop addTimer:sg_inkTimer forMode:NSRunLoopCommonModes];

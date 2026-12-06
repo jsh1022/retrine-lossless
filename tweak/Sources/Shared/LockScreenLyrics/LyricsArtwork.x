@@ -23,7 +23,7 @@
 #import "Shared/Fonts/Fonts.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 #import "Shared/AnimatedArtwork/SGAlbumCovers.h"
-#import "Shared/Lyrics/KaraokeTiming.h"
+#import "Shared/Lyrics/Lyrics.h"
 #import "Shared/LyricsTranslation/LyricsTranslation.h"
 #import "Shared/Player/NowPlayingExtras.h"
 #import "Shared/Player/PlayerState.h"
@@ -596,7 +596,7 @@ static NSTimeInterval update(void) {
         if (!lines) SGKaraokeRequestLyrics(trackID);
         // Plain text has no line being sung, nor has a song whose lines are not in yet: the lock screen keeps the cover,
         // or under Moving artwork with lyrics shows the moving artwork plain (LockScreenMotion.x, which has it).
-        if (!lines.count || SGKaraokePublishedTiming(lines) == SGKaraokeTimingNone) {
+        if (!lines.count || SGKaraokeLinesTiming(lines) == SGKaraokeTimingNone) {
             static NSString *told;
             if (lines && ![told isEqualToString:trackID]) {
                 told = trackID;
@@ -609,8 +609,7 @@ static NSTimeInterval update(void) {
         NSInteger position = SGKaraokePositionMs();
         if (position < 0) return -1;
         position -= SGKaraokeDelayMs();
-        NSInteger ms;
-        NSInteger index = SGKaraokePublishedLead(lines, position, &ms);
+        NSInteger index = SGKaraokeLeadLine(lines, position);
         BOOL translationOn = SGFlag(SGKeyLockScreenTranslation, NO);
         // Translations wanted here: the switch on and the lines on the lock screen at all. Asked once a track and
         // language, not every tick; the call syncs saved ones first and de-duplicates one already running.
@@ -632,6 +631,7 @@ static NSTimeInterval update(void) {
                 }, ^{ sg_readingTag = nil; tick(); });
             }
         }
+        NSInteger ms = SGKaraokeMsToChange(lines, position, -1);
         // A ms on, past the truncation of the position.
         NSTimeInterval wait = ms > 0 ? (ms + 1) / 1000.0 : -1;
         BOOL nextFarOff = index + 1 == (NSInteger)lines.count || lines[index + 1].start - position > SGKaraokeBreakMs;
@@ -697,11 +697,7 @@ static NSTimeInterval update(void) {
         NSString *backgroundID = [NSString stringWithFormat:@"%@-%gx%g", SGLyricsBackgroundIdentity(background), size.width, size.height];
         // The pronunciation's choice changes the words of every line drawn, the ones before and after included.
         NSString *tag = SGLyricsShownLineTag();
-        static NSString *subtitleTag, *subtitleSource;
-        static NSInteger subtitleIndex;
-        static BOOL subtitleRest, subtitleEnabled;
         if (![tag isEqual:sg_readingTag]) {
-            subtitleTag = nil;
             sg_readingTag = tag;
             NSString *key = readingKey(tag, trackID, lines);
             if (![key isEqual:sg_readingKey]) invalidateRenders();
@@ -709,13 +705,8 @@ static NSTimeInterval update(void) {
         }
         NSString *reading = sg_readingKey;
         NSString *coverToken = motion ? @"motion" : sg_coverKey;
-        NSString *raw = index >= 0 ? lines[index].translation : nil;
-        if (!subtitleTag || subtitleSource != raw || subtitleIndex != index || subtitleRest != resting || subtitleEnabled != translationOn) {
-            subtitleSource = raw; subtitleIndex = index; subtitleRest = resting; subtitleEnabled = translationOn;
-            subtitleTag = translationTag(translationAt(lines, index, resting));
-        }
         NSString *artworkID = [NSString stringWithFormat:@"%@-%ld%@%@%@-%@-%@-%@-%@", trackID, (long)index, resting ? @"r" : @"",
-                               subtitleTag, reading, sg_lyricsKey, coverToken, backgroundID, look];
+                               translationTag(translationAt(lines, index, resting)), reading, sg_lyricsKey, coverToken, backgroundID, look];
         if ([artworkID isEqualToString:sg_shownID] && !sg_widgetCoverChanged) return wait;
         sg_widgetCoverChanged = NO;
         if (![sg_shownID hasPrefix:trackID]) SGLog(@"lock lyrics: lines offered for %@", trackID);

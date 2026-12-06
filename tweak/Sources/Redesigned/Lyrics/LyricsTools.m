@@ -543,7 +543,7 @@ UIAction *SGRLyricsSearchAction(NSString *trackID) {
     if (!trackID.length) return nil;
     NSString *track = [trackID copy];
     UIAction *action = [UIAction actionWithTitle:SGL(@"settings.lyricstools.player.search", @"Search Lyrics") image:[UIImage systemImageNamed:@"text.magnifyingglass"]
-                                      identifier:@"lyricsSearch" handler:^(UIAction *action) { SGRShowLyricsSearch(track); }];
+                                      identifier:nil handler:^(UIAction *action) { SGRShowLyricsSearch(track); }];
     action.subtitle = SGLyricsPinnedID(track) ? SGL(@"settings.lyricstools.menu.search.pinned", @"Picked by hand")
                     : !SGKaraokeLinesForTrack(track) ? SGL(@"settings.lyricstools.player.search.none", @"None found yet, from LRCLIB") : nil;
     return action;

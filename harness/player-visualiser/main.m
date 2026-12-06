@@ -52,9 +52,6 @@ static void (^gBeforeAnimate)(void);
 
 NSNotificationName const SGKaraokeLinesKeptNotification = @"harness.linesKept";
 NSNotificationName const SGRNowPlayingArtworkDidChangeNotification = @"harness.artwork";
-NSNotificationName const SGRPlayerVisibilityDidChangeNotification = @"harness.visibility";
-static UIWindow *coveredWindow;
-BOOL SGRPlayerLandscapeCovers(UIWindow *window) { return window && window == coveredWindow; }
 const NSTimeInterval SGRCrossfade = 0.35;
 
 NSString *SGL(NSString *key, NSString *english) { return english; }
@@ -74,8 +71,7 @@ NSInteger SGKaraokePositionMs(void) { return gPositionMs; }
 NSInteger SGKaraokeDelayMs(void) { return 0; }
 NSArray<SGKaraokeLine *> *SGRLyricsSampleLines(void) { return nil; }
 NSInteger SGRLyricsSampleLength(void) { return 1; }
-static SGAudioOutputReader outputReader;
-void SGAudioSetOutputReader(SGAudioOutputReader reader) { outputReader = reader; }
+void SGAudioSetOutputReader(SGAudioOutputReader reader) {}
 void SGAddPlayerStateObserver(id<SGPlayerStateObserver> observer) {}
 // The playing track's URI, whatever is asked: the artwork below is always the playing track's own.
 NSString *SGURIString(id uri) { return gTrack; }
@@ -88,13 +84,7 @@ UIImage *SGRNowPlayingArtwork(NSString **trackURI, NSString **identity) {
     return gArtwork;
 }
 SGRPlayerBackgroundKind SGRPlayerBackground(void) { return SGRPlayerBackgroundVisualiser; }
-@interface HarnessInkField : UIView
-@property (nonatomic, copy) void (^backdropChanged)(NSTimeInterval);
-@end
-@implementation HarnessInkField
-@end
-static HarnessInkField *inkField;
-SGRArtworkField *SGRPlayerField(void) { return (id)inkField; }
+SGRArtworkField *SGRPlayerField(void) { return nil; }
 void SGRPlayerHoldField(void) {}
 BOOL SGRPlayerLyricsOpen(void) { return NO; }
 BOOL SGRPlayerPageOpen(void) { return NO; }
@@ -148,8 +138,6 @@ SPTPlayerState *SGPlayerState(void) {
 - (void)setMoving:(BOOL)moving;
 - (void)setBlurred:(BOOL)blurred animated:(BOOL)animated;
 - (void)readLine;
-- (void)playerStateDidReport:(id)state;
-- (void)stopRendering;
 - (void)showCover;
 @end
 
@@ -377,37 +365,6 @@ int main(void) {
         HARNESS_CHECK([shownWords(view) isEqualToString:@"hold me close"]);
 
         // The link asks for the rate the view draws at, its maximum the screen's.
-        inkField = [HarnessInkField new];
-        [inkField addSubview:view];
-        gWindow = window;
-        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
-        [center postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
-        HARNESS_CHECK([view valueForKey:@"_link"] && outputReader);
-        coveredWindow = (UIWindow *)window;
-        [center postNotificationName:SGRPlayerVisibilityDidChangeNotification object:nil];
-        HARNESS_CHECK(![view valueForKey:@"_link"] && !outputReader);
-        gPositionMs = -1;
-        [(id<Probe>)view playerStateDidReport:nil];
-        HARNESS_CHECK([shownWords(view) isEqual:@"hold me close"]);
-        [center postNotificationName:UIApplicationWillResignActiveNotification object:nil];
-        [center postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
-        HARNESS_CHECK(![view valueForKey:@"_link"] && !outputReader);
-        coveredWindow = nil;
-        [center postNotificationName:SGRPlayerVisibilityDidChangeNotification object:nil];
-        HARNESS_CHECK([view valueForKey:@"_link"] && outputReader);
-        HARNESS_CHECK(shownWords(view) == nil);
-        gPositionMs = 1000;
-        [(id<Probe>)view setMoving:NO];
-        __block NSTimeInterval followed = 0;
-        inkField.backdropChanged = ^(NSTimeInterval duration) { followed += duration; };
-        [(id<Probe>)view playerStateDidReport:nil];
-        HARNESS_CHECK([shownWords(view) isEqual:@"hold me close"] && near(followed, SGRCrossfade));
-        [(id<Probe>)view playerStateDidReport:nil];
-        HARNESS_CHECK(near(followed, SGRCrossfade));
-        inkField.backdropChanged = nil;
-        gWindow = nil;
-        [view removeFromSuperview];
-        inkField = nil;
         gWindow = window;
         HARNESS_CHECK(window.screen.maximumFramesPerSecond == 120);
         id<Probe> probe = (id<Probe>)view;
@@ -792,16 +749,6 @@ int main(void) {
         HARNESS_CHECK([bigWord.text isEqualToString:@"the"] && near(CGRectGetMaxY(fieldOf()), 208));
         HARNESS_CHECK(!caption.hidden && CGRectGetMinY(caption.frame) >= CGRectGetMaxY(bigWord.frame));
         HARNESS_CHECK(CGRectGetMinY(bigWord.frame) >= 60 && CGRectGetMaxY(caption.frame) <= 208);
-        gWindow = window;
-        [(id<Probe>)v setMoving:NO];
-        gPositionMs = 2000;
-        [(id<Probe>)v playerStateDidReport:nil];
-        HARNESS_CHECK([bigWord.text isEqual:@"under"]);
-        [(id<Probe>)v stopRendering];
-        gPositionMs = 2300;
-        [(id<Probe>)v playerStateDidReport:nil];
-        HARNESS_CHECK([bigWord.text isEqual:@"under"]);
-        gWindow = nil;
         gArea = gPlayerLine = CGRectNull;
         [defaults removeObjectForKey:SGRKeyVisualiserParams];
         [defaults removeObjectForKey:SGRKeyVisualiserStyle];

@@ -18,10 +18,6 @@ hooks, the tab bar's composition and Mod Settings. iOS 27 ends an app with no sc
 launch, so the harness has one.
 
 For issue #72, `bar-check.sh` also builds with `HARNESS_COMPOSED=1` to link the real `Navbar.x`.
-`sh harness/tabbar/legacy-check.sh` runs the composed capsule, mini-player and routing checks on iOS 26.5
-with only the OS/mode boundary replaced. It includes material-on and blur, light appearance, one/three/five
-tabs, compact and regular widths, a competing recognizer on the detached tab, and stored multi-split order.
-It is not evidence of physical iOS 16 graphics support.
 The `launch` case begins with an unplaced Queue, hidden Create, and unpainted Home and Search.
 It checks the first mirror's order and selection, sends 60 layout passes before the first glyph retry,
 and inspects the image views UIKit displays after the stock URIs arrive. `launch late-ink` paints the
@@ -206,8 +202,8 @@ nothing, so after each flip the check lays the bar out the way Navbar.x's does. 
 switch off and `symbols show on` with it on, and `symbols page` (`on`, and `list` scrolled to the tabs) the page over it,
 for a screenshot.
 `edges` (after `none`, `split`, `split2` or `jam`, with
-`regular` or `rtl`) asserts the card's sides: above the bar 21 pt from each edge on an iPhone 17 Pro, even with
-just `three` tabs or `one` narrowing the platter; minimized
+`regular` or `rtl`) asserts the card's sides: above the bar at the expanded platters' outer edges as UIKit drew
+them (with Search split the main platter is centered narrower than its bar, x 27 on an iPhone 17 Pro), minimized
 in the row 8 pt from the circles, back after a minimize turned back mid-spring, above the bar while a Jam's strip
 is up, and Spotify's 8 pt in a regular width and right to left.
 

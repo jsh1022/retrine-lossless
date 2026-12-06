@@ -38,7 +38,6 @@ void SGRSuppress(UIView *view);
 // SGRSuppress uses (only the instances asked for are held); elsewhere it is only set on each call and a log line says so.
 // For a header the redesign keeps solid where Spotify fades it as the page scrolls (Album/AlbumHeader.x).
 void SGRKeepOpaque(UIView *view);
-void SGRHideDropdownPeer(UIView *view, BOOL hide);
 
 // Alpha 0, no touches, hidden from accessibility, set again on every call: for Spotify's Swift views,
 // which SGRSuppress cannot keep.

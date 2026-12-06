@@ -36,6 +36,8 @@ NSUInteger SGRAlbumPlayCount(NSString *album, NSString *title) {
     if (SGRAlbumUsesSpotifyCounts()) HARNESS_FAIL(@"personal title matching reached from a Spotify-count page");
     return [album isEqualToString:@"Hurry Up Tomorrow"] && [title isEqualToString:@"Cry For Me"] ? sg_count : 0;
 }
+NSArray<NSNumber *> *SGRLocalCountsForAlbum(NSString *album) { return sg_count ? @[@(sg_count)] : @[]; }
+
 
 // The existing model bridge's boundary: identity is carried by the page controller, never the labels.
 @interface SGAlbumQueuePage : NSObject
@@ -198,10 +200,103 @@ static void waitFor(BOOL (^ready)(void)) {
     expect(ready(), @"Spotify fixture completed before its deadline");
 }
 static BOOL showsSpotifyCount(UIView *view) {
-    if ([view isKindOfClass:UILabel.class] && [((UILabel *)view).text isEqual:@"Spotify plays: 12,345"]) return YES;
+    if ([view isKindOfClass:UILabel.class] && [((UILabel *)view).text isEqual:@"⏵︎ 12.3K"]) return YES;
     for (UIView *child in view.subviews) if (showsSpotifyCount(child)) return YES;
     return NO;
 }
+@interface SGRCountLayoutProbe : UIView
+@property (nonatomic) BOOL requestedLayout;
+@end
+@implementation SGRCountLayoutProbe
+- (void)setNeedsLayout {
+    [super setNeedsLayout];
+    self.requestedLayout = YES;
+}
+@end
+
+static void checkCountAlignment(BOOL rtl, BOOL playlist) {
+    void (*drawCount)(UIView *, UIView *, UILabel *, UIView *, UIView *, NSString *, CGFloat) =
+        playlist ? SGRDrawPlaylistTrackCount : SGRDrawTrackCount;
+    SGRCountLayoutProbe *row = [[SGRCountLayoutProbe alloc] initWithFrame:CGRectMake(0, 0, 400, 56)];
+    row.semanticContentAttribute = rtl ? UISemanticContentAttributeForceRightToLeft : UISemanticContentAttributeForceLeftToRight;
+    UIView *stack = [[UIView alloc] initWithFrame:CGRectMake(rtl ? 12 : 292, 4, 96, 48)];
+    stack.accessibilityIdentifier = @"Encore.StackView";
+    stack.clipsToBounds = YES;
+    [row addSubview:stack];
+    UIControl *menu = [[UIControl alloc] initWithFrame:CGRectMake(rtl ? 0 : 48, 0, 48, 48)];
+    UIButton *save = [[UIButton alloc] initWithFrame:CGRectMake(rtl ? 48 : 0, 0, 48, 48)];
+    save.accessibilityIdentifier = @"Components.UI.AddToButton";
+    [stack addSubview:save];
+    [stack addSubview:menu];
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(rtl ? 72 : 16, 8, 310, 20)];
+    title.text = @"A track with a long title";
+    [row addSubview:title];
+    NSString *text = @"⏵︎ 12.3K";
+    CGFloat columnWidth = SGRTrackCountTextWidth(text);
+    CGPoint original = save.center;
+    save.alpha = 0;
+    drawCount(row, row, title, nil, menu, text, columnWidth);
+    UILabel *count = (UILabel *)row.subviews.lastObject;
+    expect([count isKindOfClass:UILabel.class] && [count.text isEqualToString:text], @"the unliked row has a count");
+    expect(fabs(count.font.pointSize - 10) < 0.01, @"the count uses a ten-point font");
+    CGRect fixed = count.frame;
+    CGRect menuFrame = [row convertRect:menu.bounds fromView:menu];
+    CGFloat gap = rtl ? CGRectGetMinX(fixed) - CGRectGetMaxX(menuFrame) : CGRectGetMinX(menuFrame) - CGRectGetMaxX(fixed);
+    expect(fabs(gap - (playlist ? 0 : -1)) < 0.01, @"the count uses the menu gap for its page");
+    if (playlist) {
+        row.requestedLayout = NO;
+        save.selected = YES;
+        [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
+        expect(row.requestedLayout, @"saving a track requests a fresh layout of the open playlist row");
+    }
+    SGRRestoreTrackCount(row);
+    save.alpha = 1;
+    drawCount(row, row, title, nil, menu, text, columnWidth);
+    expect(count.superview == row && CGRectEqualToRect(fixed, count.frame), @"liking does not move the count");
+    if (playlist) save.center = original; // A later native stack pass can reset the center.
+    CGRect saveFrame = [row convertRect:save.bounds fromView:save];
+    CGFloat inset = rtl ? CGRectGetMaxX(fixed) - CGRectGetMinX(saveFrame) : CGRectGetMaxX(saveFrame) - CGRectGetMinX(fixed);
+    expect(fabs(inset - (playlist ? 0 : 2)) < 0.01, @"the check uses the count gap for its page");
+    CGPoint target = CGPointMake(CGRectGetMidX(saveFrame), CGRectGetMidY(saveFrame));
+    expect([row hitTest:target withEvent:nil] == save, @"the original check is tappable in its new position");
+    SGRRestoreTrackCount(row);
+    drawCount(row, row, title, nil, menu, @"⏵︎ 5", columnWidth);
+    expect(CGRectEqualToRect(fixed, count.frame) && CGRectEqualToRect(saveFrame, [row convertRect:save.bounds fromView:save]),
+           @"shorter counts use the same column and check position");
+    expect(count.textAlignment == (rtl ? NSTextAlignmentLeft : NSTextAlignmentRight), @"the number aligns to the menu edge");
+    SGRRestoreTrackCount(row);
+    expect(CGPointEqualToPoint(save.center, original) && stack.clipsToBounds, @"row reuse restores the check and stack");
+    save.alpha = 0;
+    drawCount(row, row, title, nil, menu, text, columnWidth);
+    expect(count.superview == row && CGRectEqualToRect(fixed, count.frame), @"unliking does not move the count");
+}
+
+static void checkPlaylistTitleLimit(void) {
+    UIView *row = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 398, 64)];
+    UIView *holder = [[UIView alloc] initWithFrame:CGRectMake(85, 8, 290, 24)];
+    [row addSubview:holder];
+    UILabel *title = [[UILabel alloc] initWithFrame:holder.bounds];
+    title.font = [UIFont systemFontOfSize:18];
+    title.numberOfLines = 1;
+    title.lineBreakMode = NSLineBreakByTruncatingTail;
+    title.text = @"A playlist track with a long title that would extend into the play count";
+    [holder addSubview:title];
+    UIControl *menu = [[UIControl alloc] initWithFrame:CGRectMake(342, 8, 48, 48)];
+    [row addSubview:menu];
+    NSString *plays = @"⏵︎ 2490만";
+    SGRDrawPlaylistTrackCount(row, row, title, nil, menu, plays, SGRTrackCountTextWidth(plays));
+    UIView *count = row.subviews.lastObject;
+
+    // Spotify's nested title layout can expand its label after the cell's pass.
+    title.frame = holder.bounds;
+    CGRect text = [title textRectForBounds:title.bounds limitedToNumberOfLines:1];
+    expect(CGRectGetMaxX([row convertRect:text fromView:title]) < CGRectGetMinX(count.frame),
+           @"the playlist title is measured within its column even after the native label expands");
+    SGRRestoreTrackCount(row);
+    CGRect restored = [title textRectForBounds:title.bounds limitedToNumberOfLines:1];
+    expect(CGRectGetWidth(restored) > CGRectGetWidth(text), @"restoring the row clears the playlist text limit");
+}
+
 static void deliverSpotifyCount(void) {
     const uint8_t count[] = {0x18, 0xb9, 0x60};
     NSData *any = SGPBSerialize(@[SGPBString(1, @"fixture.PlayCount"), SGPBBytes(2, [NSData dataWithBytes:count length:sizeof(count)])]);
@@ -215,6 +310,17 @@ static void deliverSpotifyCount(void) {
 static void runSpotifyChecks(UIWindow *window, UIViewController *host, UIView *page, UIView *cell,
                              UILabel *title, UIControl *more, dispatch_block_t layoutCell) {
     BOOL inRow = SGRAlbumPlayCountsWhere() == SGRAlbumPlayCountsInRow;
+    if (inRow) {
+        expect([SGRAlbumSpotifyPlaysText(@1500) isEqualToString:@"⏵︎ 1.5K"], @"smaller counts keep one decimal");
+        expect([SGRAlbumSpotifyPlaysText(@150500) isEqualToString:@"⏵︎ 151K"], @"large counts round half a unit up");
+        expect([SGRAlbumSpotifyPlaysText(@120600000) isEqualToString:@"⏵︎ 120.6M"], @"counts between 100 million and one billion keep one decimal");
+        expect([SGRAlbumSpotifyPlaysText(@1000600000) isEqualToString:@"⏵︎ 1B"], @"counts above one billion use whole units");
+        checkCountAlignment(NO, NO);
+        checkCountAlignment(YES, NO);
+        checkCountAlignment(NO, YES);
+        checkCountAlignment(YES, YES);
+        checkPlaylistTitleLimit();
+    }
     waitFor(^BOOL{ return sg_pendingMetadataReply != nil; });
     expect(!showsSpotifyCount(cell), @"loading Spotify count is unavailable on the row");
     _TtC24ContextMenu_InternalImpl25ContextMenuViewController *sheet;
@@ -228,7 +334,7 @@ static void runSpotifyChecks(UIWindow *window, UIViewController *host, UIView *p
     deliverSpotifyCount();
     waitFor(^BOOL{
         if (inRow) { layoutCell(); return showsSpotifyCount(cell); }
-        return [header(sheet).accessibilityLabel isEqual:@"Spotify plays: 12,345"];
+        return [header(sheet).accessibilityLabel isEqual:@"⏵︎ 12.3K"];
     });
     expect(inRow || !showsSpotifyCount(cell), @"menu placement does not also put counts on the row");
     window.rootViewController = host;
@@ -237,7 +343,7 @@ static void runSpotifyChecks(UIWindow *window, UIViewController *host, UIView *p
     if (inRow) expect(showsSpotifyCount(cell), @"Spotify row count follows URI after title changes");
     else {
         [more sendActionsForControlEvents:UIControlEventTouchUpInside];
-        expect([lineOfNewSheet(window) isEqual:@"Spotify plays: 12,345"], @"Spotify menu count follows the tapped row URI");
+        expect([lineOfNewSheet(window) isEqual:@"⏵︎ 12.3K"], @"Spotify menu count follows the tapped row URI");
     }
     window.rootViewController = host;
     more.accessibilityIdentifier = @"Components.UI.ContextMenuButton-0000000000000000000002";
@@ -311,7 +417,7 @@ static void runActionChecks(UIWindow *window) {
     // The album row's ⋯: its action marks the track for the sheet it opens.
     [more sendActionsForControlEvents:UIControlEventTouchUpInside];
     expect(spotify.fired == 1, @"Spotify's own action still runs");
-    expect([lineOfNewSheet(window) isEqualToString:@"Your plays: 1,234"], @"the album row's ⋯ marks its track from its action");
+    expect([lineOfNewSheet(window) isEqualToString:@"⏵︎ 1.2K"], @"the album row's ⋯ marks its track from its action");
 
     // The cell is reused for a row of no album, its title another: its old ⋯ marks nothing, before and after the
     // reused cell's layout, and the mark there was stays.
@@ -323,7 +429,7 @@ static void runActionChecks(UIWindow *window) {
     [more sendActionsForControlEvents:UIControlEventTouchUpInside];
     layOutCell();
     [more sendActionsForControlEvents:UIControlEventTouchUpInside];
-    expect([lineOfNewSheet(window) isEqualToString:@"Your plays: 1,234"], @"a ⋯ reused out of an album leaves the mark alone");
+    expect([lineOfNewSheet(window) isEqualToString:@"⏵︎ 1.2K"], @"a ⋯ reused out of an album leaves the mark alone");
 
     // An album's track row again, then moved off the album page with no pass of its own since: the action checks
     // the row again rather than trusting its flag.
@@ -335,13 +441,13 @@ static void runActionChecks(UIWindow *window) {
     title.text = @"Other";
     SGRAlbumPlaysMarkMenu(@"Hurry Up Tomorrow", @"Cry For Me");
     [more sendActionsForControlEvents:UIControlEventTouchUpInside];
-    expect([lineOfNewSheet(window) isEqualToString:@"Your plays: 1,234"], @"a ⋯ no longer on an album page leaves the mark alone");
+    expect([lineOfNewSheet(window) isEqualToString:@"⏵︎ 1.2K"], @"a ⋯ no longer on an album page leaves the mark alone");
 
     // Any other control's action leaves the mark as it was.
     window.rootViewController = host;
     SGRAlbumPlaysMarkMenu(@"Hurry Up Tomorrow", @"Cry For Me");
     [other sendActionsForControlEvents:UIControlEventTouchUpInside];
-    expect([lineOfNewSheet(window) isEqualToString:@"Your plays: 1,234"], @"an unflagged control leaves the mark alone");
+    expect([lineOfNewSheet(window) isEqualToString:@"⏵︎ 1.2K"], @"an unflagged control leaves the mark alone");
 }
 
 static void run(UIWindow *window) {
@@ -369,7 +475,7 @@ static void run(UIWindow *window) {
     // The counts arrive after the sheet's last pass: the notification alone brings the line.
     countsChanged(1234);
     UIView *line = header(sheet);
-    expect([line.accessibilityLabel isEqualToString:@"Your plays: 1,234"], [NSString stringWithFormat:@"the line comes with the counts, got %@ %@", line.class, line.accessibilityLabel]);
+    expect([line.accessibilityLabel isEqualToString:@"⏵︎ 1.2K"], [NSString stringWithFormat:@"the line comes with the counts, got %@ %@", line.class, line.accessibilityLabel]);
     expect(!line.userInteractionEnabled && (line.accessibilityTraits & UIAccessibilityTraitStaticText) && !(line.accessibilityTraits & UIAccessibilityTraitButton),
            @"the line is static text, not a button");
     expect([labelIn(line).textColor isEqual:UIColor.secondaryLabelColor], @"the line's text is the secondary label color");
@@ -385,7 +491,7 @@ static void run(UIWindow *window) {
     countsChanged(0);
     expect(header(sheet) == nil, @"the line goes with the count");
     countsChanged(5);
-    expect([header(sheet).accessibilityLabel isEqualToString:@"Your plays: 5"], @"the line comes back with a count");
+    expect([header(sheet).accessibilityLabel isEqualToString:@"⏵︎ 5"], @"the line comes back with a count");
 
     // Spotify puts a view of its own in the header: the line gives way, on the next pass and on the next change.
     UIView *spotify = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 300, 40)];

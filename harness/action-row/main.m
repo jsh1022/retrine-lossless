@@ -14,7 +14,6 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import "../harness-fail.h"
-#import "../tabbar/touch.h"
 #import "../download-mock.h"
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRHeaderInfo.h"
@@ -360,37 +359,6 @@ static void checkHold(UIWindow *window) {
 
 - (void)run {
     UIWindow *window = self.window;
-    if ([NSUserDefaults.standardUserDefaults boolForKey:@"pinnedGlassCheck"]) {
-        UIView *page = window.rootViewController.view;
-        UIButton *source = [UIButton new];
-        SGRMirrorButton *more = SGRPinnedMore(page, @selector(run), source);
-        [more layoutIfNeeded];
-        CGPoint point = [more convertPoint:CGPointMake(CGRectGetMidX(more.bounds), CGRectGetMidY(more.bounds)) toView:window];
-        HARNESS_CHECK([window hitTest:point withEvent:nil] == more);
-        UITouch *finger = SGHarnessTouchDown(window, point);
-        HARNESS_CHECK(!CATransform3DIsIdentity(more.layer.sublayerTransform));
-        SGHarnessTouchUp(finger, point);
-        UIView *circle = more.subviews.firstObject;
-        circle.hidden = YES;
-        finger = SGHarnessTouchDown(window, point);
-        HARNESS_CHECK(CATransform3DIsIdentity(more.layer.sublayerTransform));
-        SGHarnessTouchUp(finger, point);
-        circle.hidden = NO;
-        SGRPinnedDownload(page, @selector(download), source);
-        [more layoutIfNeeded];
-        UIImageView *glyph = nil;
-        for (UIView *view in more.subviews)
-            if ([view isKindOfClass:UIImageView.class] && !view.hidden) glyph = (UIImageView *)view;
-        CGFloat restingWidth = CGRectGetWidth(glyph.frame);
-        HARNESS_CHECK(glyph.image && restingWidth > 0);
-        finger = SGHarnessTouchDown(window, point);
-        HARNESS_CHECK(CGAffineTransformIsIdentity(more.transform) && CATransform3DIsIdentity(more.layer.sublayerTransform));
-        HARNESS_CHECK(CGRectGetWidth(glyph.frame) < restingWidth);
-        SGHarnessTouchUp(finger, point);
-        HARNESS_CHECK(CGRectGetWidth(glyph.frame) == restingWidth);
-        puts("PASS pinned-glass");
-        exit(0);
-    }
     if (!SGRSpotifyControlWords()[@"AccessibilityPause"].count) HARNESS_FAIL(@"Spotify's words: none read from SPTStrings.bundle");
     NSLog(@"[harness] language %@: Play %@, Pause %@", sg_language, SGRSpotifyControlWords()[@"AccessibilityPlay"], SGRSpotifyControlWords()[@"AccessibilityPause"]);
     sg_header = [[UIView alloc] initWithFrame:CGRectMake(0, 120, window.bounds.size.width, 300)];

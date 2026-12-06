@@ -5,7 +5,6 @@ OUT=${MORPH_OUT:-$(mktemp -d "${TMPDIR:-/tmp}/retrine-morph.XXXXXX")}
 mkdir -p "$OUT/gen" "$OUT/MorphHarness.app"
 "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "${MORPH_SOURCE:-$SRC/Redesigned/Player/PlayerMorph.x}" > "$OUT/gen/PlayerMorph.m"
 "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/Redesigned/Player/PlayerCoverSlot.x" > "$OUT/gen/PlayerCoverSlot.m"
-"${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/Redesigned/NowPlayingBar/BarTransition.x" > "$OUT/gen/BarTransition.m"
 SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
 xcrun swiftc -target $(uname -m)-apple-ios17.0-simulator -sdk "$SDK" -parse-as-library -emit-object \
     "$SRC/Shared/AlbumQueue/AlbumPage.swift" -o "$OUT/gen/fields.o"
@@ -13,8 +12,6 @@ xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fo
     -DMORPH_UNSUPPORTED_OWNER=${MORPH_UNSUPPORTED_OWNER:-0} \
     -I"$SRC" -I"$SRC/Redesigned/Player" -isysroot "$SDK" -Wno-deprecated-declarations \
     "$(dirname "$0")/main.m" "$OUT/gen/PlayerMorph.m" "$OUT/gen/PlayerCoverSlot.m" "$OUT/gen/fields.o" \
-    "$SRC/Redesigned/Player/PlayerCoverCD.m" "$OUT/gen/BarTransition.m" -I"$SRC/Redesigned/NowPlayingBar" \
-    "$SRC"/Core/SG*Glass*.m "$SRC/Core/SGLog.m" \
     -L"$(dirname "$(xcrun --find swiftc)")/../lib/swift/iphonesimulator" -L"$SDK/usr/lib/swift" \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework Foundation -framework AVFoundation \
     -o "$OUT/MorphHarness.app/MorphHarness"

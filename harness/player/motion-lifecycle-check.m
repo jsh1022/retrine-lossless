@@ -9,24 +9,14 @@
 #import "Redesigned/Kit/SGRAnimatedCovers.h"
 #import "Shared/Player/PlayerState.h"
 #import "Core/SGPrefs.h"
-#import "harness-wait.h"
+#import "harness-fail.h"
 
 NSString *const SGPlayerTransitionEndedNotification = @"spotifyglass.playerTransitionEnded";
 static UIApplicationState harnessAppState = UIApplicationStateActive;
 BOOL SGFlag(NSString *key, BOOL fallback) { return fallback; }
 SPTPlayerState *SGPlayerState(void) { return nil; }
-static UIView *inkSource;
-static UIWindow *coveredWindow;
-static BOOL inkMoving, clipMoving, visualiserMoving;
-static void SGRBackdropInkSetSource(UIView *source, BOOL moving) { inkSource = source; inkMoving = moving; }
-static void SGRBackdropInkFollow(NSTimeInterval duration) {}
-static BOOL SGRPlayerMotionMoving(void) { return clipMoving; }
-static BOOL SGRPlayerVisualiserMoving(void) { return visualiserMoving; }
-static BOOL SGRPlayerLandscapeCovers(UIWindow *window) { return window && window == coveredWindow; }
-static void resumeCoverAccent(void) {}
-BOOL SGRPlayerTrackHasNoClip(void);
-void SGRPlayerHoldField(void);
-static BOOL fieldHeld(BOOL withoutClip) { return NO; }
+static void SGRBackdropInkSetSource(UIView *source) {}
+static BOOL SGRPlayerLandscapeCovers(UIWindow *window) { return NO; }
 #include "kinds.inc"
 static SGRPlayerBackgroundKind storedNoClip = SGRPlayerBackgroundColours;
 static BOOL stillOn, visualiserOn;
@@ -41,8 +31,7 @@ static BOOL inScreen;   // set once the hierarchy is built: UIKit's own addSubvi
 // Each change of what the field draws (flows, fluid) is counted: one is a blur or palette read again.
 static int redraws;
 @interface SGRArtworkField : UIView
-@property (nonatomic) BOOL offscreen, motionHeld;
-@property (nonatomic) BOOL artworkMoving, backdropCovered;
+@property (nonatomic) BOOL offscreen;
 @property (nonatomic) BOOL flows, fluid;
 @end
 @implementation SGRArtworkField
@@ -65,12 +54,11 @@ static int redraws;
 #define SGLog(...) do {} while (0)
 static const CGFloat kSquareAspect = 1.05;
 
-@interface SGRPlayerMotionView : UIView
+@interface SGRPlayerMotionView : NSObject
 - (void)playFile:(NSURL *)file poster:(UIImage *)poster;
 - (void)handover;
 @end
 @implementation SGRPlayerMotionView
-- (UIWindow *)window { return (UIWindow *)screen; }
 - (void)playFile:(NSURL *)file poster:(UIImage *)poster {}
 - (void)handover {}
 @end
@@ -129,16 +117,17 @@ static NSString *sg_noClip;
 static const NSTimeInterval kHandOver = 0.4;
 static int visualiserUpdates;
 static BOOL harnessClipWanted = YES;
-static BOOL holdPoster;
-static void (^pendingPoster)(UIImage *);
+BOOL SGRPlayerTrackHasNoClip(void);
 static BOOL clipWanted(void) { return harnessClipWanted; }
+static BOOL seen(SGRPlayerMotionView *view) { return view && harnessAppState == UIApplicationStateActive; }
 static BOOL showStill(void) { return NO; }
 static void SGRPlayerVisualiserUpdate(void) { visualiserUpdates++; }
+// PlayerField.x's, as far as what the field draws: configured for the playing track's answer.
+static void SGRPlayerHoldField(void) { SGRPlayerConfigureField(sg_field, SGRPlayerTrackHasNoClip()); }
 
 static void SGMotionPoster(NSURL *file, void (^done)(UIImage *poster)) {
     posterReads++;
-    if (holdPoster) pendingPoster = [done copy];
-    else done(tallPoster);
+    done(tallPoster);
 }
 
 static void showInCover(NSString *track, NSURL *file, UIImage *poster) {
@@ -351,39 +340,6 @@ static void closeEnds(void) {
     puts("motion lifecycle: a close that ends lets the clip go at once");
 }
 
-static void coveredInk(void) {
-    seat();
-    HARNESS_CHECK(inkSource == sg_field);
-    HARNESS_CHECK(!inkMoving);
-    clipMoving = YES;
-    SGRPlayerHoldField();
-    HARNESS_CHECK(inkMoving);
-    clipMoving = NO;
-    visualiserMoving = YES;
-    SGRPlayerHoldField();
-    HARNESS_CHECK(inkMoving);
-    visualiserMoving = NO;
-    sg_field.artworkMoving = YES;
-    SGRPlayerHoldField();
-    HARNESS_CHECK(inkMoving);
-    sg_field.artworkMoving = NO;
-    SGRPlayerHoldField();
-    HARNESS_CHECK(!inkMoving);
-    coveredWindow = sg_field.window;
-    post(SGRPlayerVisibilityDidChangeNotification);
-    HARNESS_CHECK(posts == 1 && !inkSource && sg_field.offscreen);
-    post(UIApplicationWillResignActiveNotification);
-    post(UIApplicationDidBecomeActiveNotification);
-    __block BOOL activeDelivered = NO;
-    dispatch_async(dispatch_get_main_queue(), ^{ activeDelivered = YES; });
-    HARNESS_AWAIT(activeDelivered);
-    HARNESS_CHECK(!inkSource);
-    coveredWindow = nil;
-    post(SGRPlayerVisibilityDidChangeNotification);
-    HARNESS_CHECK(posts == 2 && inkSource == sg_field && !sg_field.offscreen);
-    puts("backdrop ink: landscape holds sampling across activation and releases it without a second notification");
-}
-
 static void closeEndedByCoordinator(void) {
     seat();
     field_viewWillDisappear();
@@ -392,30 +348,6 @@ static void closeEndedByCoordinator(void) {
     post(SGPlayerTransitionEndedNotification);   // no didDisappear: the coordinator's end alone
     HARNESS_CHECK(clears == 1 && !lastClearAnimated && !sg_motion);
     puts("motion lifecycle: a close the coordinator ended lets the clip go");
-}
-
-static void coveredSkip(void) {
-    seat();
-    coveredWindow = sg_field.window;
-    post(SGRPlayerVisibilityDidChangeNotification);
-    harnessPlayingURI = @"spotify:track:covered-skip";
-    HARNESS_CHECK(!beginTrack(harnessPlayingURI));
-    sg_follower.walks = YES;
-    coveredWindow = nil;
-    int before = sg_follower.restarts;
-    post(SGRPlayerVisibilityDidChangeNotification);
-    HARNESS_CHECK(sg_follower.lookup && sg_follower.restarts == before + 1);
-    holdPoster = YES;
-    motion_found(harnessPlayingURI, fileB);
-    HARNESS_CHECK(pendingPoster);
-    post(SGRPlayerVisibilityDidChangeNotification); // the fade finished during the poster read
-    HARNESS_CHECK(sg_follower.restarts == before + 1);
-    pendingPoster(tallPoster);
-    HARNESS_CHECK([sg_shown isEqualToString:harnessPlayingURI] && [sg_motionFile isEqual:fileB]);
-    pendingPoster = nil;
-    holdPoster = sg_follower.walks = NO;
-    harnessPlayingURI = nil;
-    puts("motion lifecycle: both dismissal notifications share one lookup and the covered skip's poster survives");
 }
 
 static void notificationCenter(SGRPlayerMotionView *(^put)(void)) {
@@ -513,8 +445,6 @@ int main(void) { @autoreleasepool {
     field_observe();
     motion_observe();
 
-    coveredInk();
-    coveredSkip();
     dragLetGoBack();
     closeEnds();
     closeEndedByCoordinator();

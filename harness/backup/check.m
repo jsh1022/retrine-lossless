@@ -340,19 +340,6 @@ static void runChecks(void) {
         }
         NSString *suite = [@"retrine.backup.check." stringByAppendingString:NSUUID.UUID.UUIDString];
         NSUserDefaults *store = [[NSUserDefaults alloc] initWithSuiteName:suite];
-        NSDictionary *optedIn = @{SGKeyRedesign:@YES, SGKeyRedesignUntested:@YES, SGKeyRedesignStarting:@"active", SGKeyLegacyGlass:@YES};
-        NSDictionary *portableGlass = exportSettings(optedIn);
-        HARNESS_CHECK(([portableGlass isEqual:@{SGKeyRedesign:@YES, SGKeyLegacyGlass:@YES}]));
-        for (NSDictionary *settings in @[@{}, @{SGKeyRedesign:@NO}, @{SGKeyRedesign:@[]}]) {
-            [store setPersistentDomain:optedIn forName:suite];
-            importSettings(settings, store, optedIn);
-            BOOL invalid = [settings[SGKeyRedesign] isKindOfClass:NSArray.class];
-            HARNESS_CHECK([store boolForKey:SGKeyRedesign] == invalid && [store boolForKey:SGKeyRedesignUntested] == invalid);
-            HARNESS_CHECK([[store objectForKey:SGKeyRedesignStarting] isEqual:@"active"]);
-        }
-        [store removePersistentDomainForName:suite];
-        importSettings(portableGlass, store, @{});
-        HARNESS_CHECK([store boolForKey:SGKeyRedesign] && [store boolForKey:SGKeyLegacyGlass] && ![store objectForKey:SGKeyRedesignUntested]);
         NSString *main = @"spotifyglass.redesign.navbar.layout", *apart = @"spotifyglass.redesign.navbar.apart";
         NSString *legacy = @"spotifyglass.redesign.navbar.split", *stock = @"spotifyglass.redesign.navbar.stock";
         NSDictionary *home = @{@"id":@"Home", @"hidden":@YES};

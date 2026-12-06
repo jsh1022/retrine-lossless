@@ -1,3 +1,13 @@
+# Retrine Lossless
+
+Retrine `v1.0.1-beta.11`을 기반으로 만든 별도 로컬 프로젝트입니다.
+기존 `vitrine-clean`의 무손실·애드온·정렬 기능과 Spotify 대기열 기록을 이식합니다.
+Apple Music 대기열은 Retrine의 기존 동작을 유지합니다.
+
+범위와 검증 결과: [이식 문서](docs/retrine-lossless-migration.ko.md)
+
+---
+
 <p align="right"><b>한국어</b> · <a href="README.en.md">English</a></p>
 
 <p align="center"><img src="docs/icon.png" width="128" alt="Retrine 앱 아이콘"></p>

@@ -214,7 +214,7 @@ static NSDictionary *noActions(void) {
     UIVisualEffectView *_lyricsBlur;
     CADisplayLink *_link;
     NSTimer *_wakeTimer; // no display link while silent; only checks for newly published sound
-    BOOL _reading, _idle, _inactive, _stopped, _presented;
+    BOOL _reading, _idle, _inactive, _stopped;
     float _front[kBands], _back[kBands], _peak, _pulse;
     uint64_t _generation;
     CFTimeInterval _fresh, _last;
@@ -342,7 +342,6 @@ static UIColor *lit(UIColor *color, CGFloat luminance, CGFloat saturationFloor) 
     [center addObserver:self selector:@selector(resignActive) name:UIApplicationWillResignActiveNotification object:nil];
     [center addObserver:self selector:@selector(tellCover) name:UIApplicationDidEnterBackgroundNotification object:nil];
     [center addObserver:self selector:@selector(becomeActive) name:UIApplicationDidBecomeActiveNotification object:nil];
-    [center addObserver:self selector:@selector(updateMotion) name:SGRPlayerVisibilityDidChangeNotification object:nil];
     [center addObserver:self selector:@selector(artworkChanged) name:SGRNowPlayingArtworkDidChangeNotification object:nil];
     [center addObserver:self selector:@selector(styleChanged) name:SGRVisualiserStyleDidChangeNotification object:nil];
     [center addObserver:self selector:@selector(nebulaParamsChanged) name:SGRVisualiserParamsDidChangeNotification object:nil];
@@ -621,13 +620,10 @@ static UIColor *lit(UIColor *color, CGFloat luminance, CGFloat saturationFloor) 
     return index;
 }
 
-- (void)followSettledLyricInk {
-    if (_link || _sample || ![self presentationEligible]) return;
-    SGRArtworkField *field = SGRPlayerField();
-    if (self.superview == field && field.backdropChanged) field.backdropChanged(SGRCrossfade);
-}
-
-// The Lyrics labels trade places only when the line changes. Poster and Cut also paint word changes.
+// Reads the line for the clock and, only when the line index changed, hands the new text to the label that is
+// not in front and fades it over the old one, rising in. Nothing is allocated from frame to frame: the line's
+// text is built only when the index moves.
+// Poster and Cut hand the line and the clock to their stage, which compares them with what it shows.
 - (void)readLine {
     if (!readsLyrics(_style)) return;
     NSArray<SGKaraokeLine *> *lines = [self lyricLines];
@@ -639,7 +635,7 @@ static UIColor *lit(UIColor *color, CGFloat luminance, CGFloat saturationFloor) 
             _lineIndex = index;
             [self layOutStage];
         }
-        if ([_stage showLine:index of:lines at:ms]) [self followSettledLyricInk];
+        [_stage showLine:index of:lines at:ms];
         [self tellCover];
         return;
     }
@@ -659,7 +655,6 @@ static UIColor *lit(UIColor *color, CGFloat luminance, CGFloat saturationFloor) 
     next.transform = still || !text ? CGAffineTransformIdentity : CGAffineTransformMakeTranslation(0, kLyricRise);
     [self layoutLyrics];
     [CATransaction commit];
-    if (text || old.alpha > 0) [self followSettledLyricInk];
     if (!text) {
         SGRAnimate(SGRMotionFade, ^{ old.alpha = 0; next.alpha = 0; }, nil);
         _lyricFront = next;
@@ -814,11 +809,14 @@ static UIColor *lit(UIColor *color, CGFloat luminance, CGFloat saturationFloor) 
 - (void)playerStateDidReport:(SPTPlayerState *)state {
     // Off the screen nothing is read: the Player page's preview is kept between taps and held by nothing once
     // the page is gone, and a report there would only advance its sample's lines and measure its labels.
-    if (readsLyrics(_style) && (!_link || _sample) && [self presentationEligible]) [self readLine];
+    if (!self.window || self.hidden) return;
+    if (readsLyrics(_style) && (!_link || _sample)) [self readLine];
 }
 
 - (void)didMoveToWindow {
     [super didMoveToWindow];
+    // Back on a window, the line the reports read while it was off is read once more.
+    if (self.window && readsLyrics(_style)) [self readLine];
     // Off a window the cover is given back; back on one the line just read takes it again.
     [self tellCover];
     [self updateMotion];
@@ -827,6 +825,8 @@ static UIColor *lit(UIColor *color, CGFloat luminance, CGFloat saturationFloor) 
 - (void)setHidden:(BOOL)hidden {
     if (self.hidden == hidden) return;
     [super setHidden:hidden];
+    // Shown again, the line the reports skipped while it was hidden is read once more.
+    if (!hidden && self.window && readsLyrics(_style)) [self readLine];
     [self updateMotion];
 }
 
@@ -843,6 +843,8 @@ static UIColor *lit(UIColor *color, CGFloat luminance, CGFloat saturationFloor) 
 
 - (void)becomeActive {
     _inactive = NO;
+    // The stage's line read again, which takes the cover again while one shows.
+    if (_stage) [self readLine];
     [self updateMotion];
 }
 
@@ -855,29 +857,14 @@ static UIColor *lit(UIColor *color, CGFloat luminance, CGFloat saturationFloor) 
     return YES;
 }
 
-- (BOOL)presentationEligible {
-    if (_stopped || _inactive || !self.window || UIApplication.sharedApplication.applicationState != UIApplicationStateActive ||
-        SGRPlayerLandscapeCovers(self.window)) return NO;
-    for (UIView *view = self; view; view = view.superview)
-        if (view.hidden || view.alpha <= 0.01) return NO;
-    return YES;
-}
-
-- (BOOL)powerAllowsRendering {
-    return !NSProcessInfo.processInfo.lowPowerModeEnabled
-        && !SGRVisualiserStandsDownFor(NSProcessInfo.processInfo.thermalState);
-}
-
 // Moving while it may and there is something to show: the song playing, or the hills still settling after it
 // stopped. While the player animates, it comes back once the animation is expected to be over.
 - (void)updateMotion {
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(updateMotion) object:nil];
     if (_stopped) return;
-    BOOL presented = [self presentationEligible];
-    BOOL revealed = presented && !_presented;
-    _presented = presented;
-    if (revealed && readsLyrics(_style)) [self readLine];
-    BOOL may = presented && [self powerAllowsRendering];
+    BOOL front = !_inactive && UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
+    BOOL may = self.window && !self.hidden && front && !NSProcessInfo.processInfo.lowPowerModeEnabled
+        && !SGRVisualiserStandsDownFor(NSProcessInfo.processInfo.thermalState);
     NSTimeInterval wait = SGPlayerTransitionEnds() - CACurrentMediaTime();
     if (may && (wait > 0 || SGRPlayerIsTransitioning())) {
         may = NO;
@@ -888,11 +875,11 @@ static UIColor *lit(UIColor *color, CGFloat luminance, CGFloat saturationFloor) 
     BOOL playing = state && !state.isPaused;
     // The settings card's sample has no track to play: its clock steps the lines for as long as it is on screen.
     BOOL sampleTicking = _sample && readsLyrics(_style);
-    // Reattaching the reader resets the idle clock before deciding whether to draw.
-    [self setReading:may && playing];
     // The lyric styles keep their clock while the song plays even through a quiet passage, since the next line
     // must come in then; the other styles may stop once the hills have settled.
     BOOL moving = sampleTicking || (readsLyrics(_style) && playing) || (playing && !_idle) || !self.settled;
+    // The card's preview reads the same sound as the player's, so its hills move there too.
+    [self setReading:may && playing];
     [self setMoving:may && moving];
     BOOL waiting = may && playing && _idle && !moving;
     if (waiting && !_wakeTimer) {
@@ -938,7 +925,6 @@ static UIColor *lit(UIColor *color, CGFloat luminance, CGFloat saturationFloor) 
 }
 
 - (void)setMoving:(BOOL)moving {
-    BOOL changed = moving != (_link != nil);
     if (moving) {
         if (!_link) {
             _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick:)];
@@ -955,10 +941,7 @@ static UIColor *lit(UIColor *color, CGFloat luminance, CGFloat saturationFloor) 
         _link = nil;
         _last = 0;
     }
-    if (changed && self.superview == SGRPlayerField()) SGRPlayerHoldField();
 }
-
-- (BOOL)inkMoving { return _link != nil; }
 
 // How many times a second the hills draw: calmer behind the lyrics, whose own link runs at the display's rate,
 // and calmest with Reduce Motion. Bars and Halo may use ProMotion, a target ceiling rather than a measured
@@ -976,7 +959,9 @@ static float ease(float value, float target, double dt, double up, double down) 
 
 - (void)tick:(CADisplayLink *)link {
     // Notifications normally stop us first; this also covers a power/thermal change queued behind this tick.
-    if (![self presentationEligible] || ![self powerAllowsRendering] || SGRPlayerIsTransitioning() || SGPlayerTransitionEnds() > CACurrentMediaTime()) {
+    if (!self.window || self.hidden || _inactive || UIApplication.sharedApplication.applicationState != UIApplicationStateActive
+        || NSProcessInfo.processInfo.lowPowerModeEnabled || SGRVisualiserStandsDownFor(NSProcessInfo.processInfo.thermalState)
+        || SGRPlayerIsTransitioning() || SGPlayerTransitionEnds() > CACurrentMediaTime()) {
         [self updateMotion];
         return;
     }
@@ -1190,7 +1175,6 @@ static void shape(CAShapeLayer *layer, const float *bands, CGFloat width, CGFloa
 #pragma mark - in the player
 
 static SGRVisualiserView *sg_view;
-BOOL SGRPlayerVisualiserMoving(void) { return [sg_view inkMoving]; }
 
 BOOL SGRPlayerVisualiserShowing(void) {
     return SGRPlayerBackground() == SGRPlayerBackgroundVisualiser
@@ -1329,7 +1313,6 @@ void SGRPlayerVisualiserUpdate(void) {
         sg_view = nil;
         old.ownsCover = NO;
         [old stopRendering];
-        if (old.window && field.backdropChanged) field.backdropChanged(SGRCrossfade);
         if (old.window) [old disappear:^{ [old removeFromSuperview]; }];
         else [old removeFromSuperview];
         // The hills were what held the field still (PlayerField.x).
@@ -1345,7 +1328,6 @@ void SGRPlayerVisualiserUpdate(void) {
         sg_view.ownsCover = YES;
         [sg_view setBlurred:SGRPlayerPageOpen() animated:NO];
         [sg_view appear:field.window != nil];
-        if (field.backdropChanged) field.backdropChanged(SGRCrossfade);
         SGRPlayerHoldField();
         SGLog(@"redesign player: visualizer on the field");
         [sg_shuffle viewMade];

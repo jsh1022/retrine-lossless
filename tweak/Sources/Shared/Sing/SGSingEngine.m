@@ -35,7 +35,8 @@ static const uint64_t kReturn = kSGSingEngineHop;
 static const uint64_t kBudget = kSGSingRate * 8;
 // The loudness the Sing page draws: per tenth of a second of the song, kept for the last kLevelSlots of them.
 enum { kLevelBlock = kSGSingRate / 10, kLevelSlots = 128 };
-static const double kMinWindowWaitSeconds = 0.060, kMaxWindowWaitSeconds = 0.120;
+// While active, how often the worker looks for a new window. Off, absent a separator or held, it parks.
+static const useconds_t kPoll = 10000;
 // Spatial voice: at 90 degrees the pan goes this far of the way to one ear, the far ear hears the voice this
 // many frames late (0.65 ms, sound's way around a head) and through a one-pole low-pass of this coefficient
 // (about 3 kHz); the angle glides to where it is set over this long.
@@ -406,6 +407,16 @@ static void setError(SGSingEngine *engine, NSString *error) {
     pthread_mutex_unlock(&engine->lock);
 }
 
+static SGSingSeparator *waitForSeparator(SGSingEngine *engine) {
+    pthread_mutex_lock(&engine->lock);
+    while (atomic_load(&engine->alive) && (!engine->separator || !atomic_load(&engine->on) || atomic_load(&engine->paused) || engine->playbackPaused)) {
+        pthread_cond_wait(&engine->wake, &engine->lock);
+    }
+    SGSingSeparator *separator = (__bridge SGSingSeparator *)engine->separator;
+    pthread_mutex_unlock(&engine->lock);
+    return separator;
+}
+
 // The lead that keeps the vocals in ahead of what plays: a window, then the model's time and some spare.
 static void updateTarget(SGSingEngine *engine, double modelSeconds) {
     double lead = kSGSingWindowFrames + (modelSeconds * kLeadPerModelTime + kLeadSpare) * kSGSingRate;
@@ -439,39 +450,26 @@ static void *work(void *argument) {
     pthread_setname_np("spotifyglass.sing");
     unsigned generation = UINT_MAX;
     uint64_t start = 0, previousEnd = 0;
-    for (;;) {
-        pthread_mutex_lock(&engine->lock);
-        SGSingSeparator *separator;
-        for (;;) {
-            if (!atomic_load(&engine->alive)) {
-                pthread_mutex_unlock(&engine->lock);
-                return NULL;
-            }
-            if (!engine->separator || !atomic_load(&engine->on) || atomic_load(&engine->paused) || engine->playbackPaused) {
-                pthread_cond_wait(&engine->wake, &engine->lock);
-                continue;
-            }
-            unsigned now = atomic_load(&engine->generation);
-            if (now != generation) {
-                generation = now;
-                start = previousEnd = atomic_load(&engine->base);
-                engine->nextLevel = (start + kLevelBlock - 1) / kLevelBlock;
-                atomic_store_explicit(&engine->ready, start, memory_order_release);
-            }
-            uint64_t written = atomic_load_explicit(&engine->written, memory_order_acquire);
-            uint64_t played = atomic_load_explicit(&engine->played, memory_order_relaxed);
-            if (start < played) start = previousEnd = played;
-            if (written >= start + kSGSingWindowFrames) {
-                separator = (__bridge SGSingSeparator *)engine->separator;
-                break;
-            }
-            // The mixer can supply twice the played frames while building lead. Render never signals.
-            uint64_t missing = start + kSGSingWindowFrames - written;
-            double seconds = fmin(kMaxWindowWaitSeconds, fmax(kMinWindowWaitSeconds, missing / (2.0 * kSGSingRate)));
-            struct timespec delay = {.tv_nsec = (long)(seconds * 1e9)};
-            pthread_cond_timedwait_relative_np(&engine->wake, &engine->lock, &delay);
+    while (atomic_load(&engine->alive)) {
+        SGSingSeparator *separator = waitForSeparator(engine);
+        if (!atomic_load(&engine->alive)) break;
+        unsigned now = atomic_load(&engine->generation);
+        if (now != generation) {
+            generation = now;
+            start = previousEnd = atomic_load(&engine->base);
+            engine->nextLevel = (start + kLevelBlock - 1) / kLevelBlock;
+            atomic_store_explicit(&engine->ready, start, memory_order_release);
         }
-        pthread_mutex_unlock(&engine->lock);
+        uint64_t written = atomic_load_explicit(&engine->written, memory_order_acquire);
+        uint64_t played = atomic_load_explicit(&engine->played, memory_order_relaxed);
+        if (!atomic_load(&engine->on) || atomic_load(&engine->paused)) continue;
+        if (written < start + kSGSingWindowFrames) {
+            usleep(kPoll);
+            continue;
+        }
+        // Fallen behind what plays: the next window starts where the sound is, with nothing to crossfade with.
+        if (start < played) start = previousEnd = played;
+        if (written < start + kSGSingWindowFrames) continue;
         for (int c = 0; c < 2; c++) {
             const float *ring = c ? engine->right : engine->left;
             uint64_t index = start % kRing, run = MIN((uint64_t)kSGSingWindowFrames, kRing - index);
@@ -517,6 +515,7 @@ static void *work(void *argument) {
         previousEnd = start + kSGSingWindowFrames;
         start += kSGSingEngineHop;
     }
+    return NULL;
 }
 
 #pragma mark - any thread
@@ -600,7 +599,7 @@ void SGSingEngineSetSeparator(SGSingEngine *engine, SGSingSeparator *separator) 
     void *old = engine->separator;
     engine->separator = retained;
     atomic_store(&engine->hasSeparator, retained != NULL);
-    if (old != retained) pthread_cond_signal(&engine->wake);
+    pthread_cond_signal(&engine->wake);
     pthread_mutex_unlock(&engine->lock);
     // Released outside the lock; the worker holds its own reference while it runs one.
     if (old) CFRelease(old);
@@ -609,13 +608,12 @@ void SGSingEngineSetSeparator(SGSingEngine *engine, SGSingSeparator *separator) 
 void SGSingEngineSetOn(SGSingEngine *engine, bool on) {
     pthread_mutex_lock(&engine->lock);
     // Switched on again, it tries again with a full budget.
-    if (atomic_exchange(&engine->on, on) != on) {
-        if (on) {
-            atomic_store(&engine->freshBudget, true);
-            atomic_store(&engine->gaveUp, false);
-        }
-        pthread_cond_signal(&engine->wake);
+    if (on && !atomic_exchange(&engine->on, true)) {
+        atomic_store(&engine->freshBudget, true);
+        atomic_store(&engine->gaveUp, false);
     }
+    atomic_store(&engine->on, on);
+    pthread_cond_signal(&engine->wake);
     pthread_mutex_unlock(&engine->lock);
 }
 
@@ -652,16 +650,16 @@ void SGSingEngineSetVoiceAngle(SGSingEngine *engine, float radians) {
 
 void SGSingEngineSetPaused(SGSingEngine *engine, bool paused) {
     pthread_mutex_lock(&engine->lock);
-    if (atomic_exchange(&engine->paused, paused) != paused) pthread_cond_signal(&engine->wake);
+    atomic_store(&engine->paused, paused);
+    pthread_cond_signal(&engine->wake);
     pthread_mutex_unlock(&engine->lock);
 }
 
 void SGSingEngineSetPlaybackPaused(SGSingEngine *engine, bool paused) {
     pthread_mutex_lock(&engine->lock);
-    if (engine->playbackPaused != paused) {
-        engine->playbackPaused = paused;
-        pthread_cond_signal(&engine->wake);
-    }
+    bool resume = engine->playbackPaused && !paused;
+    engine->playbackPaused = paused;
+    if (resume) pthread_cond_signal(&engine->wake);
     pthread_mutex_unlock(&engine->lock);
 }
 

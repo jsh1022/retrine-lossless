@@ -475,6 +475,10 @@ static UIScrollView *coverPagerOf(UIView *view) {
 
 UIView *SGRPlayerCoverList(void) { return coverPagerOf(showingTilt()); }
 
+NSArray<UIView *> *SGRPlayerArtworkSurfaces(void) {
+    return sg_tilts.allObjects ?: @[];
+}
+
 UIView *SGRPlayerShowingCover(void) {
     return coverIn(showingTilt());
 }
@@ -613,18 +617,6 @@ CGRect SGRPlayerCoverFrameIn(UIView *host) {
     UIView *cover = coverIn(tilt);
     // The cover's own transform is the paused shrink, which is what the eye sees it at.
     return cover && host ? [host convertRect:cover.bounds fromView:cover] : CGRectNull;
-}
-
-CGRect SGRPlayerCoverCDFrameIn(UIView *host, CFTimeInterval *phase) {
-    if (!sg_cdEnabled || !host) return CGRectNull;
-    SGRPlayerCoverCDView *cd = sg_lease.disc;
-    if (!cd.superview || cd.hidden || SGRPlayerReplacedCoverList(sg_lease.pager)) {
-        UIView *tilt = showingTilt();
-        cd = cdIn(tilt);
-        if (!cd.superview || cd.hidden || SGRPlayerReplacedCoverList(coverPagerOf(tilt))) return CGRectNull;
-    }
-    if (phase) *phase = cd.rotationPhase;
-    return [host convertRect:cd.bounds fromView:cd];
 }
 
 CGFloat SGRPlayerCoverScale(void) {

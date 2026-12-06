@@ -1,4 +1,4 @@
-# Retrine
+# Retrine Lossless
 
 A Theos tweak (Objective-C + Logos) injected into the decrypted Spotify iOS app. The full guide is
 `docs/tweaks.md`; read it before changing code.
@@ -27,7 +27,7 @@ redesign runs only after a warning that it is untested there (`SGKeyRedesignUnte
 the native look with both switches off. All supported Spotify IPAs require iOS 16.1, the native look's
 floor. Retrine supports Spotify 9.1.90, 9.2.0 and 9.2.2; 9.2.2 is the release base (`SGSpotifyMadeFor`).
 Pixie admits all three; 9.2.2's profile (Eevee `8c08046`) was checked on a phone.
-Spotify 9.2.4 is listed as likely working, not supported; Pixie is unverified on it, while WireGuard admits 9.2.4 and passed foreground playback/diagnostics on a phone (lock-screen playback and Native UI remain untested).
+Spotify 9.2.4 is listed as likely working, not supported; Pixie and WireGuard are unverified on it.
 Other versions get the generic install warning, not a launch block. A new version goes in one of the two lists
 in `App/Onboarding/Onboarding.h` (`SGSpotifySupportedVersions`, `SGSpotifyLikelyWorksVersions`), and the warning's text
 and About follow. The IPA build reads
@@ -64,10 +64,10 @@ Rules:
 - Simulator/GUI harness apps report failures through `harness/harness-fail.h` (log + nonzero exit), never `assert`, `abort`, `NSAssert`/`NSCAssert` or `__builtin_trap`, so failed checks do not raise crash dialogs or crash reports.
 
 - Lossless (`Shared/Lossless/`, `SGLossless.h`; off unless `spotifyglass.lossless` is set): a local FLAC or ALAC of
-  the same recording plays in place of Spotify's sound. The anchor comes from cross-correlating 4 s of Spotify's
-  output with the file, never from Spotify's position reports, and every seek, skip, pause or route change drops it
-  (`SGSourceEvents.x`). Spotify still streams its own copy, so the switch lowers its quality only while the next song
-  has a file. Sources (providers, downloads) are a design only: `docs/lossless-sources.md`. Do not take Sing's
+  the same recording plays in place of Spotify's sound. The anchor comes from cross-correlating 3 s of Spotify's
+  output with the file, never from Spotify's position reports, and discontinuities revoke the current render anchor
+  (`SGSourceEvents.x`); same-track alignment may be reused only after its source contract is revalidated. Spotify still streams its own copy, so the switch lowers its quality only while the next song
+  has a file. Addons and downloads live in `Shared/AudioSources/`; see `docs/retrine-lossless-migration.ko.md`. Do not take Sing's
   `SGPlayerSetStage` slot. After audio edits, run the handoff harness (`harness/lossless/handoff-build.sh`).
 
 - Build: `make install` (signs and pushes to the phone; the phone keeps Pixie's downloads), `make quick` (a tweak-only change, in seconds), `make release` (IPA only). IPA builds include Pixie by default; `PIXIE=0` excludes it. Tweak only:

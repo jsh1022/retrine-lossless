@@ -28,7 +28,7 @@ def one(pattern, source, what):
 
 # The visibility state, up to the morph's coverage hooks (Logos).
 start = field.index("static __weak SGRArtworkField *sg_field;")
-end = field.index("\n}", field.index("SGRArtworkField *SGRPlayerField(void)")) + 2
+end = field.index("SGRArtworkField *SGRPlayerField(void)")
 region = field[start:end]
 for needed in ("BOOL SGRPlayerClosePending(void)", "static void visibilityChanged(void)"):
     if needed not in region:
@@ -47,24 +47,21 @@ for name in ("viewWillAppear", "viewDidAppear", "viewWillDisappear", "viewDidDis
     hooks.append(f"- (void){name}:(BOOL)animated {{\n{body}\n}}\n")
     calls.append(f"static void field_{name}(void) {{ [fieldController {name}:YES]; }}")
 hooks += ["@end\nstatic FixtureFieldController *fieldController;", *calls]
-observers = [one(r"^    \[NSNotificationCenter\.defaultCenter addObserverForName:" + name + r" .*?^    \}\];\n",
-                 field, name) for name in ("SGPlayerTransitionEndedNotification", "SGRPlayerVisibilityDidChangeNotification",
-                                          "UIApplicationWillResignActiveNotification", "UIApplicationDidBecomeActiveNotification")]
-hooks.append("static void field_observe(void) {\n" + "".join(observers) + "}\n")
+ended = one(r"^    \[NSNotificationCenter\.defaultCenter addObserverForName:SGPlayerTransitionEndedNotification .*?^    \}\];\n",
+            field, "transition-end observer")
+hooks.append("static void field_observe(void) {\n" + ended + "}\n")
 # What the field draws for a song without a clip, and the background kinds it is drawn from (Player.h).
 configure = one(r"^static SGRPlayerBackgroundKind noClipFieldKind\(void\) \{\n.*?^\}\n\nvoid SGRPlayerConfigureField\(.*?^\}\n",
                 field, "noClipFieldKind and SGRPlayerConfigureField")
 header = pathlib.Path(sys.argv[1]).with_name("Player.h").read_text()
 kinds = one(r"^typedef NS_ENUM\(NSInteger, SGRPlayerBackgroundKind\) \{\n.*?^\};\n", header, "SGRPlayerBackgroundKind")
 (out / "kinds.inc").write_text(kinds)
-hold = one(r"^void SGRPlayerHoldField\(void\) \{\n.*?^\}\n", field, "SGRPlayerHoldField")
-(out / "field.inc").write_text((region + "\n" + "\n".join(hooks) + "\n" + configure + hold).replace(STATE, "harnessAppState"))
+(out / "field.inc").write_text((region + "\n" + "\n".join(hooks) + "\n" + configure).replace(STATE, "harnessAppState"))
 
 parts = []
 parts.append(one(r"^static BOOL sg_stageTakesCover;.*?^BOOL SGRPlayerCoverHidden\(void\) \{\n.*?^\}\n",
                  motion, "cover visibility policy"))
 for pattern, what in (
-        (r"^static BOOL seen\(UIView \*view\) \{\n.*?^\}\n", "seen"),
         (r"^static BOOL consumerVisible\(void\) \{\n.*?^\}\n", "consumerVisible"),
         (r"^static BOOL brieflyUnseen\(void\) \{\n.*?^\}\n", "brieflyUnseen"),
         (r"^static BOOL alreadyShowing\(NSString \*track, NSURL \*file\) \{\n.*?^\}\n", "alreadyShowing"),

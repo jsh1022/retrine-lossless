@@ -83,12 +83,3 @@ Require a final `RESULT failures=0`, not just successful launch. The app has a 3
 The default decoder probe above and its `check.py` remain separate; they use a different log format.
 The handoff checks do not run actual Spotify or Sing's ML/look-ahead engine. The production source
 selector has no automatic registration or settings switch.
-
-## Local replacement regression checks
-
-`sh harness/lossless/capture-race.sh` runs the real anchor engine under Catalyst/ASan against
-generated 44.1 and 96 kHz FLACs. The harness controls capture, decoder faults, writer deadlines
-and control-queue barriers; it does not depend on the simulator audio device.
-`sh harness/lossless/coordinator.sh` drives the coordinator and quality hook with a controlled
-player, preferences object, queues and clock. `sh harness/lossless/tag-cache.sh` uses real
-filesystem notifications and file tags in a temporary directory.

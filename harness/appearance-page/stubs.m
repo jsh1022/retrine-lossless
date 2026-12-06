@@ -6,8 +6,7 @@
 #import "Redesigned/Kit/SGRTokens.h"
 #import "Shared/Fonts/Fonts.h"
 
-BOOL harnessSolidGlass;
-BOOL SGRReduceTransparency(void) { return harnessSolidGlass || UIAccessibilityIsReduceTransparencyEnabled(); }
+BOOL SGRReduceTransparency(void) { return UIAccessibilityIsReduceTransparencyEnabled(); }
 BOOL SGRReduceMotion(void) { return UIAccessibilityIsReduceMotionEnabled(); }
 UIColor *SGRSolidGlassFill(void) { return [UIColor colorWithWhite:1 alpha:0.16]; }
 

@@ -12,6 +12,10 @@ dispatch_block_t SGSpotifyMetadataRequest(NSString *path, NSData *body, SGSpotif
 dispatch_block_t SGSpotifyMetadataRequestAllowConstrained(NSString *path, NSData *body, BOOL allowConstrained,
                                                           SGSpotifyMetadataReply done);
 
+// A 429 completes as soon as its response arrives. retryAfter is in seconds (-1 if unavailable).
+typedef void (^SGSpotifyMetadataRateReply)(NSData *data, NSInteger status, NSError *error, NSTimeInterval retryAfter);
+dispatch_block_t SGSpotifyMetadataRequestWithRetryAfter(NSString *path, NSData *body, SGSpotifyMetadataRateReply done);
+
 // The common BatchedEntityRequest wire shape. Inline so Foundation-only consumers of the
 // codec (including the existing haptics harness) need not link the authenticated transport.
 static inline NSData *SGSpotifyExtensionRequest(NSArray<NSString *> *uris, NSArray<NSNumber *> *kinds) {

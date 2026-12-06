@@ -280,14 +280,6 @@ static NSString *qqPayload(NSString *text, BOOL zipped) {
     return [data base64EncodedStringWithOptions:0];
 }
 
-static NSDictionary *qqList(NSString *section, NSArray *items) {
-    return @{@"code": @0, @"subcode": @0, @"data": @{section: @{@"itemlist": items}}};
-}
-
-static NSDictionary *qqReply(NSString *key, NSDictionary *data) {
-    return @{@"code": @0, key: @{@"code": @0, @"data": data}};
-}
-
 static void checkQQWordsAndArtists(void) {
     // Invented text, unequal absolute millisecond clocks, and a gap that must not be interpolated.
     NSString *qrc = @"<QrcInfos><LyricInfo><Lyric_1 LyricContent=\"[ar:Fixture]\n"
@@ -346,18 +338,19 @@ static void checkQQWordsAndArtists(void) {
     query.seconds = 200;
     __block NSUInteger lyricRequests = 0;
     __block BOOL fallback = NO;
-    __block NSString *fallbackPayload = @"9BCD223398A0FF7E";
+    __block NSString *fallbackPayload = @"invalid";
     sg_answer = ^id(NSURL *url, NSDictionary *body) {
         CHECK(NSThread.isMainThread);
-        if (!body) return qqList(@"song", @[@{@"id": @"2", @"name": @"Fixture", @"singer": @"IU"}]);
-        if (body[@"req"]) return qqReply(@"req", @{@"tracks": @[
-            @{@"id": @2, @"title": @"Fixture", @"interval": @200, @"singer": @[@{@"name": @"IU"}]}]});
+        if (body[@"req"]) return @{@"req": @{@"data": @{@"body": @{@"song": @{@"list": @[
+            @{@"id": @1, @"title": @"Fixture", @"interval": @200, @"singer": @[@{@"name": @"MIURA"}]},
+            @{@"id": @2, @"title": @"Fixture", @"interval": @200, @"singer": @[@{@"name": @"IU"}]}
+        ]}}}}};
         NSDictionary *params = body[@"music.musichallSong.PlayLyricInfo.GetPlayLyricInfo"][@"param"];
         CHECK([params[@"songID"] isEqual:@2] && [params[@"crypt"] isEqual:@0]);
         lyricRequests++;
         NSString *payload = fallback ? ([params[@"qrc"] boolValue] ? fallbackPayload :
             qqPayload(@"[00:01.234]fallback", NO)) : qqPayload(qrc, YES);
-        return qqReply(@"music.musichallSong.PlayLyricInfo.GetPlayLyricInfo", @{@"lyric": payload});
+        return @{@"music.musichallSong.PlayLyricInfo.GetPlayLyricInfo": @{@"data": @{@"lyric": payload}}};
     };
     CHECK(sourceAnswer(SGQQMusicAsk, query).wordTimed && lyricRequests == 1);
     fallback = YES;
@@ -401,37 +394,6 @@ static NSString *param(NSURL *url, NSString *name) {
 
 static NSArray<SGKaraokeWord *> *piecesOf(NSString *text) {
     return SGKaraokeStaticLines(@[text]).firstObject.words;
-}
-
-static void checkQQNamesakeRetry(void) {
-    SGLyricsQuery *query = [SGLyricsQuery new];
-    query.title = @"Lemon"; query.artist = @"Kenshi Yonezu"; query.seconds = 256;
-    for (NSNumber *code in @[@0, @2001]) {
-        query.requestContext = [SGLyricsRequestContext new];
-        sg_answer = ^id(NSURL *url, NSDictionary *body) {
-            NSDictionary *cover = @{@"name": @"Lemon", @"id": @"11", @"singer": @"Cover Band"};
-            if (!body) {
-                NSString *key = param(url, @"key");
-                if ([key isEqual:@"Lemon"]) return qqList(@"song", @[cover]);
-                if ([key isEqual:@"Kenshi Yonezu"]) return qqList(@"singer", @[@{@"id": @"42", @"name": @"米津玄師"}]);
-                CHECK(!code.integerValue && [key isEqual:@"Lemon 米津玄師"]);
-                return qqList(@"song", @[cover, @{@"name": @"Lemon", @"id": @"12", @"singer": @"米津玄師"}]);
-            }
-            if (body[@"req"]) {
-                NSArray *ids = body[@"req"][@"param"][@"ids"];
-                if ([ids isEqual:@[@11]]) return @{@"code": @0, @"req": @{@"code": code, @"data": @{@"tracks": @[
-                    @{@"id": @11, @"name": @"Lemon", @"interval": @256, @"singer": @[@{@"name": @"Cover Band", @"id": @7}]}]}}};
-                CHECK([ids isEqual:@[@12]]);
-                return qqReply(@"req", @{@"tracks": @[
-                    @{@"id": @12, @"name": @"Lemon", @"interval": @256, @"singer": @[@{@"name": @"米津玄師", @"id": @42}]}]});
-            }
-            CHECK([body[@"music.musichallSong.PlayLyricInfo.GetPlayLyricInfo"][@"param"][@"songID"] isEqual:@12]);
-            return qqReply(@"music.musichallSong.PlayLyricInfo.GetPlayLyricInfo", @{@"lyric": qqPayload(@"[00:01]Original", NO)});
-        };
-        SGLyricsResult *result = sourceAnswer(SGQQMusicAsk, query);
-        if (code.integerValue) CHECK(!result && query.requestContext.failed);
-        else CHECK([result.texts.firstObject isEqual:@"Original"] && !query.requestContext.failed);
-    }
 }
 
 // The words of an unspaced token come back flush, so the line reads as it was written.
@@ -514,10 +476,9 @@ static void checkMalformedPayloads(void) {
         query.requestContext = [SGLyricsRequestContext new];
         sg_answer = ^id(NSURL *url, NSDictionary *body) {
             if (qq.boolValue) {
-                if (!body) return qqList(@"song", @[@{@"id": @"1", @"name": @"Fixture", @"singer": @"Singer"}]);
-                if (body[@"req"]) return qqReply(@"req", @{@"tracks": @[
-                    @{@"id": @1, @"title": @"Fixture", @"interval": @200, @"singer": @[@{@"name": @"Singer"}]}]});
-                return qqReply(@"music.musichallSong.PlayLyricInfo.GetPlayLyricInfo", @{@"lyric": payload});
+                if (body[@"req"]) return @{@"req": @{@"data": @{@"body": @{@"song": @{@"list": @[
+                    @{@"id": @1, @"title": @"Fixture", @"interval": @200, @"singer": @[@{@"name": @"Singer"}]}]}}}}};
+                return @{@"music.musichallSong.PlayLyricInfo.GetPlayLyricInfo": @{@"data": @{@"lyric": payload}}};
             }
             if ([url.host isEqual:@"krcs.kugou.com"]) return @{@"status": @200, @"candidates": @[
                 @{@"id": @"1", @"accesskey": @"k", @"song": @"Fixture", @"singer": @"Singer", @"duration": @200000}]};
@@ -1155,48 +1116,31 @@ int main(int argc, char **argv) {
         got = sourceAnswer(SGKuGouAsk, query);
         CHECK(!got && !tried.count);
 
-        // The combined query finds namesakes. Only the closest recording by the resolved singer wins.
+        // QQ Music: the first result with the title, a singer and the length is taken, and its LRC read.
         NSString *lrc = @"[ti:x]\n[ar:y]\n[00:01.00]第一行\n[00:03.50]第二行\n";
         __block NSDictionary *asked = nil;
         sg_answer = ^id(NSURL *url, NSDictionary *body) {
-            if (!body) {
-                CHECK([url.host isEqual:@"c.y.qq.com"] && [url.path isEqual:@"/splcloud/fcgi-bin/smartbox_new.fcg"]);
-                CHECK([param(url, @"format") isEqual:@"json"]);
-                NSString *key = param(url, @"key");
-                if ([key isEqual:@"Jay Chou"]) return qqList(@"singer", @[
-                    @{@"id": @"45", @"name": @"JAY CHOU"}, @{@"id": @"89", @"name": @"Someone Else"}]);
-                if ([key isEqual:@"晴天"]) return qqList(@"song", @[@{@"name": @"雨天"}]);
-                CHECK([key isEqual:@"晴天 Jay Chou"]);
-                return qqList(@"song", @[
-                    @{@"name": @"晴天", @"singer": @"周杰伦", @"id": @"1"}, @{@"name": @"晴天", @"singer": @"周杰伦", @"id": @"2"},
-                    @{@"name": @"晴天", @"singer": @"周杰伦", @"id": @"3"}, @{@"name": @"晴天", @"singer": @"周杰伦", @"id": @"97773"}]);
-            }
-            if (body[@"req"]) {
-                CHECK([body[@"req"][@"method"] isEqual:@"CgiGetTrackInfo"]);
-                CHECK(([body[@"req"][@"param"][@"ids"] isEqual:@[@1,@2,@3,@97773]]));
-                return qqReply(@"req", @{@"tracks": @[
-                    @{@"title": @"晴天", @"interval": @269, @"singer": @[@{@"name": @"Someone Else", @"id": @89}], @"id": @1},
-                    @{@"title": @"晴天", @"interval": @275, @"singer": @[@{@"id": @45}], @"id": @2},
-                    @{@"title": @"雨天", @"interval": @269, @"singer": @[@{@"id": @45}], @"id": @3},
-                    @{@"name": @"晴天", @"interval": @270, @"singer": @[@{@"name": @"周杰伦", @"id": @45}], @"id": @97773}]});
-            }
+            if (body[@"req"]) return @{@"req": @{@"data": @{@"body": @{@"song": @{@"list": @[
+                @{@"title": @"晴天", @"interval": @269, @"singer": @[@{@"name": @"Someone Else"}], @"id": @1},
+                @{@"title": @"晴天", @"interval": @300, @"singer": @[@{@"name": @"周杰伦"}], @"id": @2},
+                @{@"title": @"雨天", @"interval": @269, @"singer": @[@{@"name": @"周杰伦"}], @"id": @3},
+                @{@"songname": @"晴天", @"interval": @270, @"singer": @[@{@"name": @"x"}, @{@"name": @"周杰伦"}], @"id": @97773},
+            ]}}}}};
             asked = body[@"music.musichallSong.PlayLyricInfo.GetPlayLyricInfo"][@"param"];
             NSString *encoded = [[lrc dataUsingEncoding:NSUTF8StringEncoding] base64EncodedStringWithOptions:0];
-            return qqReply(@"music.musichallSong.PlayLyricInfo.GetPlayLyricInfo", @{@"lyric": encoded});
+            return @{@"music.musichallSong.PlayLyricInfo.GetPlayLyricInfo": @{@"data": @{@"lyric": encoded}}};
         };
-        query.artist = @"Jay Chou";
+        query.artist = @"周杰伦";
         got = nil;
         got = sourceAnswer(SGQQMusicAsk, query);
         CHECK([asked[@"songID"] isEqual:@97773] && [asked[@"qrc"] isEqual:@1] && [asked[@"crypt"] isEqual:@0]);
         CHECK(got.synced && !got.wordTimed && got.karaokeLines.count == 2 && got.karaokeLines[1].start == 3500);
-        query.seconds = 263;   // nearest verified recording is seven seconds away
-        query.requestContext = [SGLyricsRequestContext new];
+        query.seconds = 200;   // no recording that long: nothing asked for lyrics
         asked = nil;
         got = [SGLyricsResult new];
         got = sourceAnswer(SGQQMusicAsk, query);
-        CHECK(!got && !asked && !query.requestContext.failed);
+        CHECK(!got && !asked);
 
-        checkQQNamesakeRetry();
         checkMalformedPayloads();
         checkNewSources();
         checkDeezerKeychain();

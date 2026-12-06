@@ -43,7 +43,6 @@ static NSMutableArray<NSMutableDictionary *> *navbarEntries(void) {
     }
     for (NSString *ident in stock) {
         if ([seen containsObject:ident]) continue;
-        [seen addObject:ident];
         [entries addObject:[@{SGNavbarID: ident, SGNavbarTitle: ident} mutableCopy]];
     }
     return entries;

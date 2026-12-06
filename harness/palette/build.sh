@@ -11,6 +11,5 @@ xcrun clang -fobjc-arc -O0 -g -target $(uname -m)-apple-ios17.0-macabi -isysroot
     -I"$SRC" check.m "$SRC"/Redesigned/Kit/SGRPalette.m "$SRC"/Redesigned/Kit/SGRTokens.m "$SRC"/Core/SGLog.m "$SRC"/Core/SGPrefs.m \
     "$SRC"/Settings/SGPageStyle.m "$SRC"/Core/SGLocalize.m \
     "$SRC"/Core/SGViewTree.m "$SRC"/Core/SGUIMode.m "$SRC"/Core/SGFlagForce.m "$SRC"/Core/SGGlass.m \
-    "$SRC/Core/SGLegacyGlass.m" "$SRC/Core/SGGlassTouch.m" \
     -framework UIKit -framework CoreImage -framework CoreGraphics -framework QuartzCore -o "$OUT"
 echo "built $OUT"
