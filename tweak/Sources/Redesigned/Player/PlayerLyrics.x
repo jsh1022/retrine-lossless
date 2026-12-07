@@ -973,6 +973,7 @@ static void forgetPreview(void) {
 @end
 
 static BOOL shouldWakeForPoint(CGPoint point, UIView *touchView) {
+    (void)point;
     if (!sg_alone) return NO;
     UIView *host = sg_host;
     if (!host) return NO;
@@ -981,11 +982,8 @@ static BOOL shouldWakeForPoint(CGPoint point, UIView *touchView) {
     }
     SGRPlayerLyricsOverlay *overlay = objc_getAssociatedObject(host, &kOverlayKey);
     if (!overlay.superview || sg_queuePage) return NO;
-    if (overlay.lines.untimed) return YES;
-    if (sg_flickedAlone) return NO;
-    SGRLyricsLayout l = layoutIn(host, sg_wide);
-    NSNumber *bottom = l.ok ? @(CGRectGetMaxY(l.stage)) : objc_getAssociatedObject(host, &kControlsUpBottomKey);
-    if (bottom && point.y <= bottom.doubleValue) return NO;
+    // With the lyrics alone on screen, a tap anywhere on the page restores the player controls.
+    // Do this before SGRKaraokeView handles the same tap as a seek to a lyric line.
     return YES;
 }
 
