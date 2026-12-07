@@ -2884,6 +2884,8 @@
 "settings.player.lyrics_line.title" = "Lyrics line";
 "settings.player.mini_player.footer" = "Apple Music style moves the mini player between two tabs as you scroll down.";
 "settings.player.mini_player.header" = "Mini player";
+"settings.player.model.forget" = "Don't Specify";
+"settings.player.model.title" = "Model of %@";
 "settings.player.motion_low_data.subtitle" = "Up to about 7 MB a song. Applies to animated artwork throughout Retrine.";
 "settings.player.motion_low_data.title" = "Download in Low Data Mode";
 "settings.player.music_close.subtitle" = "Tap to close into the mini player in stages. If you drag down, the player follows your finger. Restart Spotify to apply.";

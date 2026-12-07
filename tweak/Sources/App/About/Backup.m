@@ -19,7 +19,8 @@
 // Install-local state must survive replacement as well as stay out of the exported document.
 static BOOL isSetting(NSString *key) {
     if (![key hasPrefix:@"spotifyglass."]) return NO;
-    if ([key isEqual:SGKeyDJQueueSession] || [key isEqual:SGKeySearchRecents] || [key isEqual:SGKeySeenNew]) return NO;
+    if ([key isEqual:SGKeyDJQueueSession] || [key isEqual:SGKeySearchRecents] || [key isEqual:SGKeySeenNew] ||
+        [key isEqual:SGRKeyPlayerBluetoothProducts]) return NO;
     if (SGPrivatePreferenceKey(key) || [key isEqual:SGKeySponsorBlockServer] || [key isEqual:SGKeyLyricsOpenAIBaseURL] ||
         [key isEqual:@"spotifyglass.wireguard"] || [key isEqual:SGKeyRedesignUntested] ||
         ([key hasPrefix:@"spotifyglass.dsp."] && [key hasSuffix:@".file"])) return NO;

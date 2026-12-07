@@ -5,6 +5,7 @@
 // It sits in Spotify's bottom stack, outside its arranged views, between the controls and the footer row, so the
 // lyrics fade it with the rest of the stack (PlayerLyrics.x) and its touches stay inside the stack. The footer's
 // lowerRow (PlayerFooter.x) places it after the moves, and keeps the controls where Spotify put them to make the room.
+#import <AVFoundation/AVFoundation.h>
 #import <MediaPlayer/MediaPlayer.h>
 #import <objc/runtime.h>
 #import "Core/SGCore.h"
@@ -18,6 +19,8 @@ static const CGFloat kRowHeight = 34, kGlyphSize = 13, kGlyphGap = 4;
 // The Music app's volume row reaches this far past the player's side margins: its speaker glyphs stand at 34 pt and
 // its track runs from 57 to 336 pt on a 402 pt screen.
 static const CGFloat kRowOut = 5;
+// MPVolumeView also keeps its slider back for a moment as the player opens: the row locks only once that has lasted.
+static const NSTimeInterval kLockDelay = 0.5;
 // The speaker glyphs' ink: plain white 0.6 over a dark backdrop, which is the Music app's added white (0.46) there.
 static const CGFloat kGlyphInkAlpha = 0.6, kGlyphInkAdd = 0.46;
 // Half the footer glyphs' height: the row stops this far above their middle.
@@ -33,7 +36,18 @@ static const CGFloat kGlyphsHalf = 14;
 @interface SGRVolumeView : MPVolumeView
 @end
 
+@interface MPVolumeView (SGRSlider)
+- (void)_setShowsVolumeSlider:(BOOL)shows;
+@end
+
 @implementation SGRVolumeView
+
+// Where the route keeps its own volume (CarPlay), MPVolumeView takes its slider out and shows the route's name instead.
+// Kept, the slider turns itself off: its filled part and thumb go and the bar reads empty at full opacity, as the Music
+// app's player shows it, on the same bar rather than one swapped in.
+- (void)_setShowsVolumeSlider:(BOOL)shows {
+    if ([MPVolumeView instancesRespondToSelector:_cmd]) [super _setShowsVolumeSlider:YES];
+}
 
 - (void)layoutSubviews {
     [super layoutSubviews];
@@ -63,6 +77,8 @@ static const CGFloat kGlyphsHalf = 14;
     // lets go, so it is kept here past the drag's end, for the layouts and repaints in between.
     NSHashTable<UISlider *> *_railed;
     BOOL _inkObserved;
+    id _routeObserver;
+    CFTimeInterval _lockSince;          // when the row was first found without a slider of its own, 0 while it has one
     UIColor *_paintedFill, *_paintedTrack;  // the colors the tracks' images were last drawn in
 }
 
@@ -109,24 +125,69 @@ static UIImageView *glyph(NSString *symbol) {
     [self addGestureRecognizer:_pan];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refreshVolume)
         name:SGRConnectVolumeChangedNotification object:nil];
+    // Posted off the main thread (AGENTS.md): queue nil, then main. A new route (CarPlay) may hide or bring back
+    // MPVolumeView's slider.
+    __weak SGRVolumeRow *weak = self;
+    _routeObserver = [NSNotificationCenter.defaultCenter addObserverForName:AVAudioSessionRouteChangeNotification
+        object:nil queue:nil usingBlock:^(NSNotification *note) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                SGRVolumeRow *row = weak;
+                if (!row) return;
+                [row->_volume setNeedsLayout];
+                [row setNeedsLayout];
+            });
+        }];
     [self refreshVolume];
     return self;
+}
+
+- (void)dealloc {
+    if (_routeObserver) [NSNotificationCenter.defaultCenter removeObserver:_routeObserver];
+}
+
+// MPVolumeView takes its slider out where the route keeps its own volume (CarPlay), unless SGRVolumeView keeps it:
+// then the Connect slider stands in, empty.
+- (BOOL)localSliderShown {
+    for (UISlider *slider in _volume.subviews) {
+        if ([slider isKindOfClass:UISlider.class]) return !slider.hidden && slider.alpha > 0.01;
+    }
+    return NO;
 }
 
 - (void)refreshVolume {
     double value;
     BOOL remote = SGRConnectReadVolume(&value);
-    _remote.hidden = !remote;
-    _volume.hidden = remote;
+    // Without a slider of its own (SGRVolumeView keeps it, so only where that fails) the row stays, empty, and takes no drag.
+    BOOL bare = !remote && ![self localSliderShown];
+    CFTimeInterval now = CACurrentMediaTime();
+    if (!bare) {
+        _lockSince = 0;
+    } else if (!_lockSince) {
+        _lockSince = now;
+        __weak SGRVolumeRow *weak = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kLockDelay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            [weak refreshVolume];
+        });
+    }
+    BOOL locked = bare && now - _lockSince >= kLockDelay - 0.01;
+    if (locked == _remote.enabled && self.window) SGLog(@"redesign player: volume row %@", locked ? @"locked" : @"unlocked");
+    _remote.hidden = !remote && !locked;
+    _remote.enabled = !locked;
+    // Locked, MPVolumeView may show the route's name where its slider was: it goes, and its layout still runs.
+    _volume.hidden = remote || locked;
+    if (locked) _remote.value = _remote.minimumValue;
     // A level the Connect device reports during a drag of the row shows too: the drag goes on from it (panned:).
-    if (remote && !_remote.tracking) _remote.value = value;
+    else if (remote && !_remote.tracking) _remote.value = value;
     SGRPlayerHeldVolumeBarMoved(_remote);
-    // The other slider now shows: the drag ends without touching it.
-    if (_panSlider && _panSlider != [self shownSlider]) [self cancelDrag];
+    // The other slider now shows, or this one locked: the drag ends without touching it.
+    if (_panSlider && ![self canDrag:_panSlider]) [self cancelDrag];
 }
 
-// The recognizer goes to cancelled and says so to panned:, which ends the drag's look on its slider.
 - (void)cancelDrag {
+    UISlider *slider = _panSlider;
+    _panSlider = nil;
+    _panOwn = nil;
+    [slider sendActionsForControlEvents:UIControlEventTouchCancel];
     _pan.enabled = NO;
     _pan.enabled = YES;
 }
@@ -138,6 +199,11 @@ static UIImageView *glyph(NSString *symbol) {
         if ([slider isKindOfClass:UISlider.class]) return slider;
     }
     return nil;
+}
+
+- (BOOL)canDrag:(UISlider *)slider {
+    return slider && slider == [self shownSlider] && !slider.hidden && slider.alpha > 0.01 &&
+        !(slider == _remote ? _remote.hidden : _volume.hidden) && slider.enabled;
 }
 
 // A touch that starts across the slider's width. The drag counts from where it went down, not from where the pan
@@ -156,7 +222,7 @@ static UIImageView *glyph(NSString *symbol) {
     if (recognizer != _pan) return [super gestureRecognizerShouldBegin:recognizer];
     UISlider *slider = [self shownSlider];
     CGPoint velocity = [_pan velocityInView:self];
-    return slider.enabled && !slider.tracking && fabs(velocity.x) > fabs(velocity.y);
+    return [self canDrag:slider] && !slider.tracking && fabs(velocity.x) > fabs(velocity.y);
 }
 
 // The slider has gestures of its own from iOS 26 on, which see every drag across it and move it only from its thumb;
@@ -177,6 +243,7 @@ static UIImageView *glyph(NSString *symbol) {
     UIGestureRecognizerState state = pan.state;
     if (state == UIGestureRecognizerStateBegan) {
         _panSlider = [self shownSlider];
+        if (![self canDrag:_panSlider]) { _panSlider = nil; return; }
         _panStart = _panSlider.value;
         _panAt = _panFrom;
         _panOwn = [NSMutableSet setWithObject:@(_panStart)];
@@ -184,12 +251,9 @@ static UIImageView *glyph(NSString *symbol) {
     }
     UISlider *slider = _panSlider;
     BOOL moving = state == UIGestureRecognizerStateBegan || state == UIGestureRecognizerStateChanged;
-    BOOL stays = slider == [self shownSlider];
-    if (moving && !stays) {
-        [self cancelDrag];
-        return;
-    }
-    if (stays && (moving || state == UIGestureRecognizerStateEnded)) {
+    if (!slider) return;
+    if (moving || state == UIGestureRecognizerStateEnded) {
+        if (![self canDrag:slider]) { [self cancelDrag]; return; }
         float now = slider.value;
         if (![_panOwn containsObject:@(now)]) {
             _panStart = now;
@@ -200,6 +264,7 @@ static UIImageView *glyph(NSString *symbol) {
         _panAt = x;
         [_panOwn addObject:@(slider.value)];
         if (slider.value != now) [slider sendActionsForControlEvents:UIControlEventValueChanged];
+        if (_panSlider != slider) return;
     }
     if (moving) return;
     [slider sendActionsForControlEvents:state == UIGestureRecognizerStateEnded ? UIControlEventTouchUpInside : UIControlEventTouchCancel];
@@ -300,6 +365,9 @@ static UIImageView *glyph(NSString *symbol) {
     CGFloat sliderHeight = MIN(side, [_volume sizeThatFits:CGSizeMake(MAX(0, right - left), side)].height ?: side);
     _volume.frame = CGRectMake(left, round(middle - sliderHeight / 2), MAX(0, right - left), sliderHeight);
     _remote.frame = _volume.frame;
+    // Its slider is made or hidden in its own layout: settled first, the locked row never shows for a frame over it.
+    [_volume layoutIfNeeded];
+    [self refreshVolume];
     // MPVolumeView places its slider off its own middle (8pt above it on iOS 26, issue #86) and the track is centered
     // in the slider, so the glyphs stand on the slider's middle.
     CGFloat glyphs = middle;

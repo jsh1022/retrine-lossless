@@ -937,7 +937,7 @@ NSArray<UIImageView *> *SGRCreatorFaces(UIView *root) {
     [CATransaction commit];
 }
 
-- (CGFloat)sgr_contentHeightForTextWidth:(CGFloat)text {
+- (CGFloat)sgr_textAboveRow:(CGFloat)text {
     CGFloat height = 0;
     UILabel *previous = nil;
     for (UILabel *label in @[_title, _creator, _length]) {
@@ -947,13 +947,33 @@ NSArray<UIImageView *> *SGRCreatorFaces(UIView *root) {
         previous = label;
     }
     if (previous) height += kRowAbove;
-    height += [self sgr_rowHeight];
-    if (!_about.hidden) height += kAboutAbove + ceil([self sgr_sizeOf:_about width:text].height);
     return height;
 }
 
+- (CGFloat)sgr_heightFromRow:(CGFloat)text {
+    return [self sgr_rowHeight] + (_about.hidden ? 0 : kAboutAbove + ceil([self sgr_sizeOf:_about width:text].height));
+}
+
+- (CGFloat)sgr_contentHeightForTextWidth:(CGFloat)text {
+    return [self sgr_textAboveRow:text] + [self sgr_heightFromRow:text];
+}
+
+static CGFloat stackedTextWidth(CGFloat width) { return MAX(0, width - 2 * kSide); }
+
+- (SGRHeaderPlacement)stackedPlacementForSize:(CGSize)size pinnedTop:(CGFloat)pinnedTop {
+    CGFloat text = stackedTextWidth(size.width);
+    CGFloat above = [self sgr_textAboveRow:text], content = above + [self sgr_heightFromRow:text];
+    CGFloat top = round(pinnedTop > 0 && pinnedTop + content <= size.height
+                        ? pinnedTop : size.height - SGRHeaderInfoBottom - content);
+    return (SGRHeaderPlacement){top, top + above};
+}
+
 - (CGFloat)contentHeightForWidth:(CGFloat)width {
-    return [self sgr_contentHeightForTextWidth:MAX(0, width - 2 * (_beside ? 0 : kSide))];
+    return _beside ? [self sgr_contentHeightForTextWidth:MAX(0, width)] : [self stackedContentHeightForWidth:width];
+}
+
+- (CGFloat)stackedContentHeightForWidth:(CGFloat)width {
+    return [self sgr_contentHeightForTextWidth:stackedTextWidth(width)];
 }
 
 - (CGFloat)titleHeightForWidth:(CGFloat)width {
@@ -1000,10 +1020,8 @@ NSArray<UIImageView *> *SGRCreatorFaces(UIView *root) {
     NSTextAlignment leading = rtl ? NSTextAlignmentRight : NSTextAlignmentLeft;
     // Only the column beside the cover is laid out from the leading edge; stacked, the artist's large name is centred too.
     BOOL atLeading = _beside;
-    CGFloat content = [self contentHeightForWidth:width];
-    CGFloat y = round(self.bounds.size.height - SGRHeaderInfoBottom - content);
-    if (self.pinnedTop > 0 && self.pinnedTop + content <= self.bounds.size.height) y = round(self.pinnedTop);
-    if (_beside) y = round((self.bounds.size.height - content) / 2);
+    CGFloat y = _beside ? round((self.bounds.size.height - [self contentHeightForWidth:width]) / 2)
+                        : [self stackedPlacementForSize:self.bounds.size pinnedTop:_pinnedTop].titleTop;
     _contentTop = y;
     // No name, no picture: it belongs to the line.
     _picture.hidden = !_picture.image || _creator.hidden;

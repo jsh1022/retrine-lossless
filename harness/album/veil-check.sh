@@ -38,8 +38,10 @@ run() {
 
 VEIL="-spotifyglass.redesign.hero.scrollVeil YES"
 for page in album playlist artist; do
+    full=""
+    if [ "$page" = album ]; then full="-spotifyglass.redesign.album.fullCover YES"; fi
     # shellcheck disable=SC2086
-    run "com.vojta.${page}harness" "PASS $page veil:" veil $VEIL
+    run "com.vojta.${page}harness" "PASS $page veil:" veil $VEIL $full
     run "com.vojta.${page}harness" "PASS $page veil off" veil-off
 done
 # Square covers; the album's without its animated cover, which fills the whole hero over a square as well.

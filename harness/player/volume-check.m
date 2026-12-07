@@ -23,13 +23,18 @@ BOOL SGRPlayerVolumeOn(void) { return YES; }
 @implementation Aggregator
 @end
 @interface _TtC18Connect_VolumeImpl10VolumeImpl : NSObject
-@property double connectVolume;
+@property(nonatomic) double connectVolume;
+@property(copy) dispatch_block_t duringRead;
 @property NSMutableArray *writes;
 @property id<HarnessVolumeObserver> listener;
 - (void)add:(id)listener;
 - (void)setVolume:(double)value reason:(NSString *)reason;
 @end
 @implementation _TtC18Connect_VolumeImpl10VolumeImpl
+- (double)connectVolume {
+    if (_duringRead) _duringRead();
+    return _connectVolume;
+}
 - (void)add:(id)listener { self.listener = listener; }
 - (void)setVolume:(double)value reason:(NSString *)reason {
     [self.writes addObject:@(value)];
@@ -122,6 +127,21 @@ int main(void) {
         [events aggregator:aggregator didUpdateActiveConnectEntity:device];
         double value;
         CHECK(SGRConnectReadVolume(&value) && value == 0.25, @"Spotify remote state not selected");
+        Aggregator *local = [Aggregator new];
+        dispatch_group_t handoff = dispatch_group_create();
+        __block BOOL accepted = NO;
+        volume.duringRead = ^{
+            dispatch_group_async(handoff, dispatch_get_global_queue(QOS_CLASS_DEFAULT, 0), ^{
+                provider.aggregator = local;
+                [provider provideConnectAggregatorLegacyAPI];
+            });
+            accepted = !dispatch_group_wait(handoff, dispatch_time(DISPATCH_TIME_NOW, 2*NSEC_PER_SEC));
+        };
+        CHECK(!SGRConnectSetVolume(0.75) && accepted && volume.writes.count == 0,
+              @"volume write survived local provider acceptance inside connectVolume");
+        volume.duringRead = nil;
+        provider.aggregator = aggregator;
+        [provider provideConnectAggregatorLegacyAPI];
         CHECK(SGRConnectSetVolume(0.75) && volume.connectVolume == 0.75, @"slider not sent to Connect API");
         // An unlabelled old-device callback must not replace the current service's value.
         device.connectStateIdentifier = @"speaker-b";

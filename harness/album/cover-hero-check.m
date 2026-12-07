@@ -57,6 +57,9 @@ static const CGFloat kWidth = 402, kHeroHeight = 430;
 @interface UIView (SGRAlbumHero)
 - (void)followCover:(UIImageView *)source;
 - (void)playMotionForArtist:(NSString *)artist album:(NSString *)album;
+- (void)showMotion:(NSURL *)file;
+- (void)sgr_dropMotion;
+- (CGRect)sgr_coverArea;
 @end
 
 #import "../harness-wait.h"
@@ -276,7 +279,35 @@ void SGRAlbumTestIdentifierCover(NSString *uri, NSString *artist, NSString *albu
     self.ready(YES, YES);
 }
 @end
-Class SGRAlbumTestClipClass(void) { return stillTest() ? CoverReadyClip.class : SGRHeaderClip.class; }
+#if !SGR_COVER_BASELINE
+static BOOL tallPageTest(void) { return [NSProcessInfo.processInfo.arguments containsObject:@"tall-page"]; }
+@interface WindowedTallClip : CoverReadyClip @end
+@implementation WindowedTallClip
+- (CGSize)videoSize { return CGSizeMake(96, 128); }
+@end
+@interface PageClip : SGRHeaderClip
+- (void)playInFixture;
+- (void)pauseInFixture;
+- (void)leaveFixture;
+@end
+@implementation PageClip
+// The command-line page has no scene. Its viewport and foreground events come from the fixture.
+- (void)updateVisible:(BOOL)visible active:(BOOL)active mayPlay:(BOOL)mayPlay {}
+- (void)playInFixture {
+    [super updateVisible:YES active:YES mayPlay:YES];
+    HARNESS_AWAIT(((AVPlayerLayer *)[self valueForKey:@"video"]).opacity == 1 && [self valueForKey:@"video"]);
+}
+- (void)pauseInFixture { [super updateVisible:YES active:YES mayPlay:NO]; }
+- (void)leaveFixture { [super updateVisible:NO active:NO mayPlay:NO]; }
+@end
+#endif
+Class SGRAlbumTestClipClass(void) {
+#if !SGR_COVER_BASELINE
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"tall-window"]) return WindowedTallClip.class;
+    if (tallPageTest()) return PageClip.class;
+#endif
+    return stillTest() ? CoverReadyClip.class : SGRHeaderClip.class;
+}
 #endif
 
 AVPlayerLayer *SGRAlbumTestPlayerLayer(AVPlayer *player) {
@@ -618,6 +649,9 @@ static void checkMotionRow(void) {
 }
 
 void SGRAlbumTestPoster(NSURL *file, void (^done)(UIImage *)) {
+#if !SGR_COVER_BASELINE
+    if (tallPageTest()) { done(solidRedCover()); return; }
+#endif
     // Each real showMotion: asks for its clip's poster when adaptive cover is on.
     if (!stillTest()) { SGMotionPoster(file, done); return; }
     [posters addObject:[done copy]];
@@ -960,6 +994,144 @@ static void checkRebuiltUndersized(void) {
 #endif
 }
 
+#if !SGR_COVER_BASELINE
+static NSURL *writeBandedMovie(NSURL *url, size_t width, size_t height, CGAffineTransform transform, BOOL sideways) {
+    [NSFileManager.defaultManager removeItemAtURL:url error:nil];
+    NSError *error = nil;
+    AVAssetWriter *writer = [AVAssetWriter assetWriterWithURL:url fileType:AVFileTypeMPEG4 error:&error];
+    HARNESS_CHECK(writer && !error);
+    AVAssetWriterInput *input = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:@{
+        AVVideoCodecKey: AVVideoCodecTypeH264,
+        AVVideoWidthKey: @(width),
+        AVVideoHeightKey: @(height),
+    }];
+    input.transform = transform;
+    AVAssetWriterInputPixelBufferAdaptor *adaptor = [AVAssetWriterInputPixelBufferAdaptor
+        assetWriterInputPixelBufferAdaptorWithAssetWriterInput:input sourcePixelBufferAttributes:@{
+            (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
+            (id)kCVPixelBufferWidthKey: @(width),
+            (id)kCVPixelBufferHeightKey: @(height),
+        }];
+    [writer addInput:input];
+    HARNESS_CHECK([writer startWriting]);
+    [writer startSessionAtSourceTime:kCMTimeZero];
+    for (int f = 0; f < 6; f++) {
+        CVPixelBufferRef buf = NULL;
+        HARNESS_CHECK(CVPixelBufferCreate(kCFAllocatorDefault, width, height, kCVPixelFormatType_32BGRA, NULL, &buf) == kCVReturnSuccess);
+        HARNESS_CHECK(CVPixelBufferLockBaseAddress(buf, 0) == kCVReturnSuccess);
+        uint8_t *base = CVPixelBufferGetBaseAddress(buf);
+        size_t stride = CVPixelBufferGetBytesPerRow(buf);
+        for (size_t y = 0; y < height; y++) {
+            uint8_t *row = base + y * stride;
+            for (size_t x = 0; x < width; x++) {
+                // In display coordinates (96x128): top 24px red, middle 72px green, bottom 32px blue.
+                // When rotated 90° clockwise (b=1, c=-1), display y maps to stored x.
+                size_t dy = sideways ? x : y;
+                uint8_t b = dy >= 96 ? 230 : 20;
+                uint8_t g = (dy >= 24 && dy < 96) ? 210 : 20;
+                uint8_t r = dy < 24 ? 230 : 20;
+                row[x * 4 + 0] = b; row[x * 4 + 1] = g; row[x * 4 + 2] = r; row[x * 4 + 3] = 255;
+            }
+        }
+        CVPixelBufferUnlockBaseAddress(buf, 0);
+        HARNESS_CHECK(HarnessRunUntil(^BOOL { return input.readyForMoreMediaData; }));
+        HARNESS_CHECK([adaptor appendPixelBuffer:buf withPresentationTime:CMTimeMake(f, 12)]);
+        CVPixelBufferRelease(buf);
+    }
+    [input markAsFinished];
+    __block BOOL done = NO;
+    [writer finishWritingWithCompletionHandler:^{ done = YES; }];
+    HARNESS_CHECK(HarnessRunUntil(^BOOL { return done; }));
+    HARNESS_CHECK(writer.status == AVAssetWriterStatusCompleted);
+    return url;
+}
+
+static void checkMotionAlign(void) {
+    NSURL *dir = [SGDataRoot(NSCachesDirectory) URLByAppendingPathComponent:@"align-movies" isDirectory:YES];
+    HARNESS_CHECK([NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nil]);
+    NSURL *tall = writeBandedMovie([dir URLByAppendingPathComponent:@"tall.mp4"], 96, 128, CGAffineTransformIdentity, NO);
+    NSURL *rotated = writeBandedMovie([dir URLByAppendingPathComponent:@"rotated.mp4"], 128, 96, CGAffineTransformMakeRotation(M_PI_2), YES);
+
+    // 1. SGRAlbumHero enables top-alignment for 3:4 tall animated covers instead of center-cropping their top off.
+    Page p = makePage(solidDarkCover());
+    p.hero.frame = CGRectMake(0, 0, 360, 360);
+    [p.hero setValue:@(360) forKey:@"restHeight"];
+    [p.hero layoutIfNeeded];
+    [p.hero showMotion:tall];
+    SGRHeaderClip *clip = [p.hero valueForKey:@"clip"];
+    HARNESS_CHECK(clip && clip.alignTop);
+    [clip updateVisible:YES active:YES mayPlay:YES];
+    HARNESS_AWAIT([clip valueForKey:@"video"] && ((AVPlayerLayer *)[clip valueForKey:@"video"]).readyForDisplay && clip.layer.opacity == 1);
+    AVPlayerLayer *video = [clip valueForKey:@"video"];
+    // 96x128 (3:4) in 360x360 must fill 360x480 anchored at y=0, not centered 360x360 (-60pt top crop).
+    if (fabs(video.frame.origin.y) > 0.5 || fabs(video.frame.size.width - 360) > 0.5 || fabs(video.frame.size.height - 480) > 0.5)
+        HARNESS_FAIL(@"album tall clip video frame %@ (expected {0, 0, 360, 480})", NSStringFromCGRect(video.frame));
+
+    // Freeze while visible -> offscreen: frozen backing still must keep the exact same top-aligned crop.
+    HARNESS_AWAIT([((AVPlayerItemVideoOutput *)[clip valueForKey:@"output"]) hasNewPixelBufferForItemTime:((AVPlayer *)[clip valueForKey:@"player"]).currentItem.currentTime]);
+    [clip updateVisible:NO active:YES mayPlay:NO];
+    HARNESS_CHECK(clip.layer.contents != nil);
+    CGRect cr = clip.layer.contentsRect;
+    if (fabs(cr.origin.y) > 0.001 || fabs(cr.size.height - 0.75) > 0.001)
+        HARNESS_FAIL(@"album tall frozen contentsRect %@ (expected {0, 0, 1, 0.75})", NSStringFromCGRect(cr));
+
+    // Render the frozen layer and verify the top red band reaches y=80pt (not shifted up to y=20pt by center-crop)
+    // and the bottom blue band (y>=360pt) is clipped off below the hero.
+    NSMutableData *rendered = pixels(360, 360, 1, ^(CGContextRef c) { [clip.layer renderInContext:c]; });
+    const uint8_t *px = rendered.bytes;
+    const uint8_t *topRed = px + (70 * 360 + 180) * 4;
+    const uint8_t *midGreen = px + (200 * 360 + 180) * 4;
+    const uint8_t *botGreen = px + (350 * 360 + 180) * 4;
+    if (!(topRed[0] > 150 && topRed[1] < 80))
+        HARNESS_FAIL(@"top band at y=70pt was cropped upward: rgb=%u,%u,%u", topRed[0], topRed[1], topRed[2]);
+    if (!(midGreen[1] > 140 && midGreen[0] < 80))
+        HARNESS_FAIL(@"middle band at y=200pt not green: rgb=%u,%u,%u", midGreen[0], midGreen[1], midGreen[2]);
+    if (!(botGreen[1] > 140 && botGreen[2] < 80))
+        HARNESS_FAIL(@"bottom edge at y=350pt leaked blue bottom band: rgb=%u,%u,%u", botGreen[0], botGreen[1], botGreen[2]);
+
+    // Resizing while frozen updates contentsRect; growing taller than 3:4 resets to full height.
+    [clip setFrame:CGRectMake(0, 0, 360, 420)];
+    HARNESS_CHECK(fabs(clip.layer.contentsRect.size.height - 420.0 / 480.0) < 0.001);
+    [clip setFrame:CGRectMake(0, 0, 360, 520)];
+    HARNESS_CHECK(fabs(clip.layer.contentsRect.size.height - 1.0) < 0.001);
+    [clip setFrame:CGRectMake(0, 0, 360, 360)];
+    HARNESS_CHECK(fabs(clip.layer.contentsRect.size.height - 0.75) < 0.001);
+
+    // Restoring live playback preserves top-aligned video frame immediately.
+    [clip updateVisible:YES active:YES mayPlay:YES];
+    HARNESS_AWAIT([clip valueForKey:@"video"] && ((AVPlayerLayer *)[clip valueForKey:@"video"]).readyForDisplay);
+    video = [clip valueForKey:@"video"];
+    HARNESS_CHECK(fabs(video.frame.origin.y) < 0.5 && fabs(video.frame.size.height - 480) < 0.5);
+
+    // 2. Rotated 3:4 video (stored 128x96 with 90° preferredTransform -> display 96x128) aligns using display size.
+    [p.hero showMotion:rotated];
+    SGRHeaderClip *rotClip = [p.hero valueForKey:@"clip"];
+    HARNESS_CHECK(rotClip && rotClip.alignTop);
+    [rotClip updateVisible:YES active:YES mayPlay:YES];
+    HARNESS_AWAIT([rotClip valueForKey:@"video"] && ((AVPlayerLayer *)[rotClip valueForKey:@"video"]).readyForDisplay && rotClip.layer.opacity == 1);
+    AVPlayerLayer *rotVideo = [rotClip valueForKey:@"video"];
+    if (fabs(rotVideo.frame.origin.y) > 0.5 || fabs(rotVideo.frame.size.height - 480) > 0.5)
+        HARNESS_FAIL(@"rotated tall clip video frame %@ (expected {0, 0, 360, 480})", NSStringFromCGRect(rotVideo.frame));
+    [rotClip invalidate];
+
+    // 3. Default SGRHeaderClip (alignTop == NO, e.g. artist header) keeps standard centered bounds.
+    SGRHeaderClip *centered = [[SGRHeaderClip alloc] initWithFile:tall appearance:^(BOOL shown, BOOL entrance) {}];
+    [centered setFrame:CGRectMake(0, 0, 360, 360)];
+    [centered updateVisible:YES active:YES mayPlay:YES];
+    HARNESS_AWAIT([centered valueForKey:@"video"] && ((AVPlayerLayer *)[centered valueForKey:@"video"]).readyForDisplay);
+    AVPlayerLayer *centeredVideo = [centered valueForKey:@"video"];
+    HARNESS_CHECK(!centered.alignTop && CGRectEqualToRect(centeredVideo.frame, CGRectMake(0, 0, 360, 360)) &&
+                  CGRectEqualToRect(centered.layer.contentsRect, CGRectMake(0, 0, 1, 1)));
+    [centered invalidate];
+
+    NSLog(@"[harness] PASS album animated cover top-aligned framing (live, frozen, resized, rotated, default centered)");
+}
+#endif
+
+#if !SGR_COVER_BASELINE
+#import "tall-page-check.h"
+#endif
+
 int main(int argc, char *argv[]) {
     @autoreleasepool {
         NSString *mode = argc > 1 ? @(argv[1]) : @"";
@@ -1026,6 +1198,9 @@ int main(int argc, char *argv[]) {
         if ([mode isEqualToString:@"still-swap"]) { checkStillOwnership(); return 0; }
         if ([mode isEqualToString:@"motion-row"]) { checkMotionRow(); return 0; }
 #if !SGR_COVER_BASELINE
+        if ([mode isEqual:@"motion-align"]) { checkMotionAlign(); return 0; }
+        if ([mode isEqual:@"tall-page"]) { checkTallPage(nil, NO); return 0; }
+        if ([mode isEqual:@"tall-window"]) return UIApplicationMain(argc, argv, nil, NSStringFromClass(TallPageHost.class));
         if ([mode isEqual:@"motion-verified"]) { checkVerifiedEdition(); return 0; }
         if ([mode isEqual:@"nav-appearance"]) { checkNavigationAppearance(); return 0; }
         if ([mode isEqual:@"row-settle"]) { checkRowSettle(); return 0; }

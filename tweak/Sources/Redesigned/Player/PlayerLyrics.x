@@ -72,10 +72,10 @@ static const NSTimeInterval kLyricsGrace = 3;
 static const CGFloat kLivingHeight = 200;
 // The lines on their own: the controls under them fade after this long without a touch.
 static const NSTimeInterval kRest = 4, kRestSinging = 5;
-// Keeping the title, the lines alone the way the Music app's are (its player on an iPhone 17 Pro, 2026-11-25): the
-// cover, the title row and its ⋯ rise 22 pt together, the title then 12 pt from the cover rather than kThumbGap, and
-// the lines start 16 pt under them and run down the whole safe area, its mic gone with the controls.
-static const CGFloat kAloneRise = 22, kAloneTitleGap = 12, kAloneLinesTop = 16;
+// Keeping the title, the lines alone the way the Music app's are: the cover, the title row and its ⋯ stay where they
+// were (the Music app moves none of them), and the lines start 16 pt under them and run down the whole safe area, its
+// mic gone with the controls.
+static const CGFloat kAloneLinesTop = 16;
 // There the sung line's view stands this far from the top of the player (its first line's capitals 246 pt down on
 // the Music app's), where the lines would otherwise rest at a share of their height, well lower.
 static const CGFloat kAloneLineTop = 238;
@@ -407,8 +407,7 @@ static BOOL keepsTitle(void) {
 }
 
 - (void)sgr_thumbTapped {
-    // Left on screen while the lines are alone (keepsTitle), a tap on it only wakes the controls (SGRPlayerWake). In the
-    // two columns it is the player's cover, and the player is already all there.
+    // The kept title's cover doesn't close the lyrics while the controls are hidden. In two columns the player is already visible.
     if (sg_open && !sg_moving && !sg_alone && !sg_wide) {
         forgetPreview();
         setOpen(NO, YES);
@@ -505,6 +504,8 @@ typedef struct {
     CGFloat clear;    // how far up the thumbnail and title can go before a live header row's bottom; CGFLOAT_MAX with none
 } SGRLyricsLayout;
 
+static char kControlsUpBottomKey;
+
 // What a view's frame would be with the translation this file put on it left out.
 static CGRect untransformed(UIView *view, UIView *host) {
     CGRect frame = SGFrameIn(view, host);
@@ -573,15 +574,7 @@ static SGRLyricsLayout layoutIn(UIView *host, BOOL wide) {
     // The Music app's content (its lyrics, its queue) starts at the collapsed artwork's bottom. The lines fade
     // in under it on their own (SGRKaraokeView's edge fade); the queue's toggles stand kQueueTop under it.
     CGFloat lines = MAX(CGRectGetMaxY(l.thumb), top + row.size.height) + (sg_queuePage ? kQueueTop : 0);
-    if (sg_alone && keepsTitle()) {
-        // The header stays with the title, so the rise stops under a live row.
-        CGFloat rise = MAX(0, MIN(kAloneRise, CGRectGetMinY(l.thumb) - underRow));
-        l.thumb.origin.y -= rise;
-        top -= rise;
-        l.lift = top - CGRectGetMinY(row);
-        if (title) l.shift = (rtl ? -1 : 1) * (kThumbSide + kAloneTitleGap);
-        lines = MAX(CGRectGetMaxY(l.thumb), top + row.size.height) + kAloneLinesTop;
-    }
+    if (sg_alone && keepsTitle()) lines = MAX(CGRectGetMaxY(l.thumb), top + row.size.height) + kAloneLinesTop;
     l.clear = rowBottom == -CGFLOAT_MAX ? CGFLOAT_MAX : MIN(CGRectGetMinY(l.thumb), top) - rowBottom;
     // The artwork band belongs to a paging cell: on a skip its x can still be between pages.
     // Only its vertical room belongs to the lyrics. The lyric viewport and its controls belong
@@ -602,7 +595,14 @@ static SGRLyricsLayout layoutIn(UIView *host, BOOL wide) {
         bottom = CGRectGetMinY(drawn) - duration.transform.ty - kLyricsOverBar;
     }
     l.stage = CGRectMake(CGRectGetMinX(host.bounds), stageTop, host.bounds.size.width, bottom - stageTop);
-    l.ok = l.stage.size.height - l.head > kLivingHeight / 2 && l.lift < 0;
+    CGFloat room = l.stage.size.height - l.head;
+    // Alone, the lines start kAloneLinesTop lower and then run down the whole safe area (aloneStage): judged on the room
+    // they had under the controls, so the move is measured wherever going alone was.
+    if (sg_alone && keepsTitle()) room += kAloneLinesTop;
+    l.ok = room > kLivingHeight / 2 && l.lift < 0;
+    // A rebuilt artwork cell can leave the previous lyric stage on screen between valid measurements.
+    if (l.ok && !sg_queuePage)
+        objc_setAssociatedObject(host, &kControlsUpBottomKey, @(CGRectGetMaxY(l.stage)), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return l;
 }
 
@@ -735,8 +735,8 @@ static CGFloat thumbRadius(SGRLyricsLayout l, BOOL open) {
 // After kRest without a touch while the song plays (kRestSinging while Sing is on), everything but the lines fades
 // -- the header row, the thumbnail, the title row and the controls -- and the lines grow up and down into the whole
 // safe area, the way the Music app leaves its lyrics alone. What brings it back or sends it away is as in the Music
-// app: a tap on a line seeks there and changes
-// nothing; a tap under the lines, where the controls were, brings it all back; a scroll decides as the finger lifts,
+// app: a tap where the controls were brings them back instead of seeking; a tap on a line above seeks there.
+// A scroll decides as the finger lifts,
 // a flick on toward the lines to come sending the controls away at once and a flick back bringing them back, while
 // a scroll that stops dead changes nothing. A pause brings it back and keeps it; VoiceOver, a sheet over the
 // player and the app in the background keep it up.
@@ -744,8 +744,7 @@ static CGFloat thumbRadius(SGRLyricsLayout l, BOOL open) {
 //
 // The tap is a recognizer on the player that recognizes with any other, and a button takes its own tap:
 // UIKit gives a control its tap over a tap recognizer above it. A faded view takes no touch (UIKit's hit
-// test skips it), so taps on the lines or on the space left by the controls wake the player. The lines' seek tap
-// is disabled in this state. A drag or a second finger fails the wake tap.
+// test skips it), so a tap where a button was only wakes. A drag or a second finger fails it.
 
 // What fades: every view of Spotify's bottom stack but the chips (gone while the lines are up), which is the
 // title row, the progress bar, the buttons, the footer and a volume row where the phone has one; the header
@@ -822,13 +821,6 @@ static CGRect aloneStage(UIView *host, SGRLyricsLayout l) {
     CGRect safe = UIEdgeInsetsInsetRect(host.bounds, host.safeAreaInsets);
     CGFloat top = keepsTitle() ? CGRectGetMinY(l.stage) : CGRectGetMinY(safe) + kLyricsBottom;
     return CGRectMake(CGRectGetMinX(l.stage), top, l.stage.size.width, CGRectGetMaxY(safe) - kLyricsBottom - top);
-}
-
-// Disable the lyrics tap while SGRPlayerWake owns taps. Scrolling remains available.
-static void letLinesSeek(SGRPlayerLyricsOverlay *overlay, BOOL seek) {
-    for (UIGestureRecognizer *recognizer in overlay.lyrics.gestureRecognizers) {
-        if ([recognizer isKindOfClass:UITapGestureRecognizer.class]) recognizer.enabled = seek;
-    }
 }
 
 static void setAlone(BOOL alone, BOOL animated);
@@ -980,6 +972,23 @@ static void forgetPreview(void) {
 }
 @end
 
+static BOOL shouldWakeForTouch(UITouch *touch) {
+    if (!sg_alone) return NO;
+    UIView *host = sg_host;
+    if (!host) return NO;
+    for (UIView *v = touch.view; v; v = v.superview) {
+        if ([v isKindOfClass:SGRSingButton.class]) return NO;
+    }
+    SGRPlayerLyricsOverlay *overlay = objc_getAssociatedObject(host, &kOverlayKey);
+    if (!overlay.superview || sg_queuePage) return NO;
+    if (overlay.lines.untimed) return YES;
+    if (sg_flickedAlone) return NO;
+    SGRLyricsLayout l = layoutIn(host, sg_wide);
+    NSNumber *bottom = l.ok ? @(CGRectGetMaxY(l.stage)) : objc_getAssociatedObject(host, &kControlsUpBottomKey);
+    if (bottom && [touch locationInView:host].y <= bottom.doubleValue) return NO;
+    return YES;
+}
+
 @interface SGRPlayerWake : UITapGestureRecognizer <UIGestureRecognizerDelegate>
 @end
 
@@ -997,14 +1006,8 @@ static void forgetPreview(void) {
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
     return YES;
 }
-// A tap in the lyrics-only view brings the controls back. Sing keeps its own touches.
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)recognizer shouldReceiveTouch:(UITouch *)touch {
-    UIView *host = sg_host;
-    if (!sg_alone || !host) return NO;
-    for (UIView *v = touch.view; v && v != host; v = v.superview) {
-        if ([v isKindOfClass:SGRSingButton.class]) return NO;
-    }
-    return YES;
+    return shouldWakeForTouch(touch);
 }
 - (void)sgr_woke {
     sg_flickedAlone = NO;
@@ -1019,8 +1022,7 @@ static void setAlone(BOOL alone, BOOL animated) {
     if (alone && sg_wide) return;
     if (alone == sg_alone || !host || (alone && (!sg_open || sg_queuePage))) return;
     SGRLyricsLayout l = layoutIn(host, sg_wide);
-    // Going alone needs somewhere to put the lines. Coming back never waits for it: the controls and the
-    // lines' tap are given back even when the player can no longer be measured.
+    // Going alone needs somewhere to put the lines. Restoring the controls never waits for a measurement.
     if (alone && !l.ok) return;
     static NSUInteger fadeGeneration;
     NSUInteger generation = ++fadeGeneration;
@@ -1058,14 +1060,6 @@ static void setAlone(BOOL alone, BOOL animated) {
         fadeControls(alone);
     };
     sg_wake.enabled = alone;
-    if (alone || !animated) {
-        letLinesSeek(overlay, !alone);
-    } else {
-        // Restore seeking after UIKit finishes dispatching the tap that woke the controls.
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (generation == fadeGeneration && !sg_alone) letLinesSeek(overlay, YES);
-        });
-    }
     if (animated) {
         SGRAnimateLayout(host, move, nil);
         // Going, the controls take their time, since nobody waits on them; coming back at a touch, they answer at
@@ -1105,12 +1099,12 @@ static UIViewController *queuePageOf(SGRPlayerLyricsOverlay *overlay) {
 }
 
 // The lines' handlers, set each time they come into the stage: a scroll decides by its flick as the finger lifts
-// (linesFlicked); a tap can also bring the controls back while the lines are alone.
+// (linesFlicked); once the lines follow the song again, a tap under them can bring the controls back.
 static void armLines(SGRPlayerLyricsOverlay *overlay) {
     sg_flickedAlone = NO;
-    letLinesSeek(overlay, !sg_alone);
     SGRKaraokeView *lines = overlay.lines;
     lines.browsingBegan = nil;
+    lines.tapYieldsToHost = ^BOOL(UITouch *touch) { return shouldWakeForTouch(touch); };
     lines.browsingFlicked = ^(CGFloat velocity) { linesFlicked(velocity); };
     lines.browsingEnded = ^{ sg_flickedAlone = NO; };
 }
@@ -1365,6 +1359,7 @@ static void setOpen(BOOL open, BOOL animated) {
     // Closing from a scrolled queue page, the thumbnail flies home from where the list carried it.
     CGFloat riding = pageShift();
     stopRiding();
+    sg_moving = YES;
     sg_open = open;
     SGRPlayerLyricsChanged();
 
@@ -1432,7 +1427,6 @@ static void setOpen(BOOL open, BOOL animated) {
         show();
         settled(YES);
     } else {
-        sg_moving = YES;
         // Settled once both the layout transition and the fade are done.
         __block NSInteger running = 2;
         void (^done)(BOOL) = ^(BOOL finished) {

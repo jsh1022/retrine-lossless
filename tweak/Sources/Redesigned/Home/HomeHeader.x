@@ -24,6 +24,7 @@
 #import "Redesigned/Kit/SGRMotionBudget.h"
 #import "Redesigned/Player/Player.h"
 #import "Home.h"
+#import "Redesigned/ContextMenu/SGRDropdownController.h"
 
 // Tries at finding the tab's name before settling for the English one: a miss walks the window.
 static const NSUInteger kTitleTries = 8;
@@ -77,9 +78,10 @@ static const CGFloat kTintHeight = 480;
 static NSString *sg_tabName;
 
 static NSString *tabName(UIWindow *window) {
-    if (sg_tabName || !window) return sg_tabName ?: @"Home";
+    NSString *fallback = SGL(@"settings.tabbar.tab.home", @"Home");
+    if (sg_tabName || !window) return sg_tabName ?: fallback;
     static NSUInteger tries;
-    if (tries >= kTitleTries) return @"Home";
+    if (tries >= kTitleTries) return fallback;
     tries++;
     UIView *item = SGRFindByIdentifier(window, @"TabBar.Item.Home", &kTabKey);
     __block NSString *name = nil;
@@ -88,7 +90,7 @@ static NSString *tabName(UIWindow *window) {
     });
     if (!name) {
         if (tries == kTitleTries) SGLog(@"redesign home: the Home tab's name not found, the title stays English");
-        return @"Home";
+        return fallback;
     }
     sg_tabName = [name copy];
     SGLog(@"redesign home: title \"%@\" from the tab bar", sg_tabName);
@@ -121,9 +123,44 @@ static BOOL chosen(UIControl *chip) {
     if (chip.selected) return YES;
     __block BOOL solid = NO;
     SGForEachView(chip, ^(UIView *v) {
-        if ([NSStringFromClass(v.class) containsString:@"ChipGlassView"] && v.hidden) solid = YES;
+        if ([v isKindOfClass:NSClassFromString(@"_TtCO22Reprise_LiquidGlassKit11LiquidGlass13ChipGlassView")] && v.hidden) solid = YES;
     });
     return solid;
+}
+
+static UIColor *chipAccent(UIView *v) {
+    UIColor *color = v.backgroundColor;
+    if (!color && v.layer.backgroundColor) color = [UIColor colorWithCGColor:v.layer.backgroundColor];
+    CGFloat saturation, brightness, alpha;
+    return [color getHue:NULL saturation:&saturation brightness:&brightness alpha:&alpha] &&
+        saturation > 0.16 && brightness > 0.32 && alpha > 0.4 ? color : nil;
+}
+
+static UIControl *selectedChip(UIStackView *stack, NSArray<UIControl *> *available, UIColor **accent) {
+    if (SGBelowiOS26() && SGUseLegacyGlass()) {
+        __block NSString *identifier = nil;
+        __block UIColor *painted = nil;
+        __block BOOL ambiguous = NO;
+        Class pill = NSClassFromString(@"_TtC14Home_PillUIKit8PillView");
+        SGForEachView(stack, ^(UIView *v) {
+            if (![v isKindOfClass:pill] || ![v.accessibilityIdentifier hasPrefix:@"home-feed-"]) return;
+            UIColor *color = chipAccent(v);
+            if (!color) return;
+            if (identifier && ![identifier isEqual:v.accessibilityIdentifier]) ambiguous = YES;
+            identifier = v.accessibilityIdentifier;
+            painted = color;
+        });
+        if (!ambiguous && identifier) for (UIControl *chip in available) {
+            if (![chip.accessibilityIdentifier isEqual:identifier]) continue;
+            if (accent) *accent = painted;
+            return chip;
+        }
+    }
+    for (UIControl *chip in available) if (chosen(chip)) {
+        if (accent) *accent = chipAccent(chip);
+        return chip;
+    }
+    return nil;
 }
 
 #pragma mark - podcasts and audiobooks
@@ -174,13 +211,15 @@ static NSArray<UIMenuElement *> *menuElements(void) {
     NSMutableArray<UIMenuElement *> *elements = [NSMutableArray array];
     NSMutableArray<UIMenuElement *> *filters = [NSMutableArray array];
     BOOL hidePodcasts = SGHidden(SGRKeyHomeHidePodcasts);
-    for (UIControl *chip in chips(sg_stack)) {
+    NSArray *available = chips(sg_stack);
+    UIControl *selected = SGBelowiOS26() ? selectedChip(sg_stack, available, NULL) : nil;
+    for (UIControl *chip in available) {
         if (hidePodcasts && isPodcastChip(chip)) continue;
         __weak UIControl *weakChip = chip;
         UIAction *action = [UIAction actionWithTitle:chip.accessibilityLabel ?: @"" image:nil identifier:nil handler:^(UIAction *a) {
             if (weakChip) SGRActivate(weakChip);
         }];
-        action.state = chosen(chip) ? UIMenuElementStateOn : UIMenuElementStateOff;
+        action.state = (SGBelowiOS26() ? chip == selected : chosen(chip)) ? UIMenuElementStateOn : UIMenuElementStateOff;
         [filters addObject:action];
     }
     if (filters.count) [elements addObject:[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:filters]];
@@ -232,6 +271,7 @@ static SGRHomePillButtons *buttonsIn(UIView *header) {
     if (!buttons) {
         buttons = [SGRHomePillButtons new];
         buttons.filter = pillButton(@"line.3.horizontal.decrease", SGL(@"settings.home.filter", @"Filter Home"));
+        buttons.filter.accessibilityIdentifier = SGRHomeFilterAnchorID;
         buttons.filter.menu = [UIMenu menuWithChildren:@[[UIDeferredMenuElement elementWithUncachedProvider:^(void (^completion)(NSArray<UIMenuElement *> *)) {
             completion(menuElements());
         }]]];
@@ -330,16 +370,39 @@ static const CGFloat kFridayDeepBrightnessShare = 0.74, kFridayDeepMinBrightness
 @interface SGRHomeFridayPicture : NSObject
 @property (nonatomic, weak) UIImageView *view;
 @property (nonatomic, weak) UIImage *image;
+@property (nonatomic, weak) UIImage *sampling;
+@property (nonatomic, strong) id request;
 @property (nonatomic, strong) UIColor *color;
 @end
 @implementation SGRHomeFridayPicture
+- (void)dealloc {
+    if (_view) SGRObserveImageForKey(_view, (__bridge const void *)self, nil);
+}
+@end
+
+@interface SGRBannerBacking : NSObject
+@property (nonatomic, weak) UIView *view;
+@property (nonatomic, strong) UIColor *color;
+@property BOOL opaque;
+- (void)restore;
+@end
+@implementation SGRBannerBacking
+- (void)restore {
+    if (_color && !_view.layer.backgroundColor) _view.backgroundColor = _color;
+    if (_opaque && !_view.opaque) _view.opaque = YES;
+    _view = nil;
+}
+- (void)dealloc { [self restore]; }
 @end
 
 // A page's New Music Friday artwork on the Friday it was read, and the card its cover is in.
 @interface SGRHomeFridayArt : NSObject
 @property (nonatomic, strong) NSDate *day;
-@property (nonatomic, strong) SGRHomeFridayPicture *banner, *cover;
+@property (nonatomic, weak) UICollectionView *list;
+@property (nonatomic, strong) SGRHomeFridayPicture *banner, *cover, *music;
 @property (nonatomic, weak) UIView *card;
+@property (nonatomic, strong) id generation;
+@property (nonatomic, strong) NSMutableArray<SGRBannerBacking *> *backings;
 @end
 @implementation SGRHomeFridayArt
 @end
@@ -361,6 +424,27 @@ static BOOL isFriday(void) {
     return [NSCalendar.currentCalendar component:NSCalendarUnitWeekday fromDate:NSDate.date] == kFriday;
 }
 
+static BOOL legacyFeed(void) {
+    return SGBelowiOS26() && SGUseLegacyGlass();
+}
+
+UIImageView *SGRHomeFridayBannerImage(UIView *root) {
+    if (!legacyFeed() || ![root isKindOfClass:NSClassFromString(kFridayBannerClass)]) return nil;
+    UIView *cell = root.superview;
+    while (cell && ![cell isKindOfClass:UICollectionViewCell.class]) cell = cell.superview;
+    UIView *list = cell.superview;
+    while (list && ![list isKindOfClass:UICollectionView.class]) list = list.superview;
+    NSIndexPath *path = [(UICollectionView *)list indexPathForCell:(UICollectionViewCell *)cell];
+    NSIndexPath *confirmed = nil;
+    if (!path || !SGRHomeArtworkSlots((id)list, &confirmed, NULL, NULL) || ![confirmed isEqual:path] ||
+        ![((UICollectionView *)list).indexPathsForVisibleItems containsObject:path]) return nil;
+    __block UIImageView *picture = nil;
+    SGForEachView(root, ^(UIView *part) {
+        if (!picture && [part isKindOfClass:UIImageView.class]) picture = (id)part;
+    });
+    return picture;
+}
+
 static SGRHomeFridayPage *fridayPage(UIView *page, BOOL make) {
     SGRHomeFridayPage *record = page ? objc_getAssociatedObject(page, &kFridayPageKey) : nil;
     if (!record && make && page) {
@@ -372,7 +456,7 @@ static SGRHomeFridayPage *fridayPage(UIView *page, BOOL make) {
 
 // The page's artwork of today, nil on another day; a reading of an earlier Friday is dropped.
 static SGRHomeFridayArt *fridayArt(UIView *page) {
-    if (!page || !isFriday()) return nil;
+    if (!page || (!isFriday() && !legacyFeed())) return nil;
     NSDate *day = [NSCalendar.currentCalendar startOfDayForDate:NSDate.date];
     SGRHomeFridayPage *record = fridayPage(page, YES);
     if (![record.art.day isEqualToDate:day]) {
@@ -380,6 +464,7 @@ static SGRHomeFridayArt *fridayArt(UIView *page) {
         art.day = day;
         art.banner = [SGRHomeFridayPicture new];
         art.cover = [SGRHomeFridayPicture new];
+        if (legacyFeed()) art.music = [SGRHomeFridayPicture new];
         record.art = art;
     }
     return record.art;
@@ -464,7 +549,7 @@ static void paintRing(CALayer *ring, UIView *page) {
 
 static void layoutFriday(UIView *holder, CGSize size) {
     CALayer *ring = objc_getAssociatedObject(holder, &kFridayKey);
-    if (!isFriday() || size.width <= 1) {
+    if ((!isFriday() && !(legacyFeed() && fridayAccent(((SGRHomeGlassHolder *)holder).page))) || size.width <= 1) {
         if (!ring) return;
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
@@ -587,7 +672,8 @@ static BOOL showsUpTo(UIView *view, UIView *root) {
 static UIView *shownPage(UIView *root, UIView **unshown) {
     UIViewController *home = (UIViewController *)root.nextResponder;
     Ivar content = [home isKindOfClass:UIViewController.class] ? class_getInstanceVariable(object_getClass(home), kHomeContentIvar) : NULL;
-    UIView *view = content ? ((UIViewController *)object_getIvar(home, content)).viewIfLoaded : nil;
+    id controller = content && ivar_getTypeEncoding(content)[0] == '@' ? object_getIvar(home, content) : nil;
+    UIView *view = [controller isKindOfClass:UIViewController.class] ? ((UIViewController *)controller).viewIfLoaded : nil;
     UIView *page = showsUpTo(view, root) ? frontPageIn(view) : nil;
     *unshown = page ? nil : view;
     return page ?: frontPageIn(root);
@@ -633,9 +719,17 @@ static void pairFriday(SGRHomeGlassHolder *holder, UIView *page) {
 }
 
 // A page's color changed: the ring it is paired with takes it.
+static void paintTint(SGRHomeTintView *tint, BOOL animated);
 static void publishFriday(UIView *page) {
     SGRHomeGlassHolder *holder = fridayPage(page, NO).holder;
-    if (holder.page == page) repaintHolder(holder);
+    if (holder && holder.page == page) {
+        repaintHolder(holder);
+        if (legacyFeed()) {
+            SGRHomeTintView *tint = objc_getAssociatedObject(page, &kTintKey);
+            if (tint) paintTint(tint, YES);
+            if (!CGRectIsEmpty(holder.bounds)) layoutFriday(holder, holder.bounds.size);
+        }
+    }
 }
 
 // The picture now in one of the page's places, read for its color unless it is the one read there already: a new
@@ -666,6 +760,7 @@ static UIImage *bannerPicture(SGRHomeFridayArt *art) {
 }
 
 static BOOL fridayCardStands(UICollectionView *list, UIView *card);
+static UIStackView *stackIn(UIView *header);
 
 // The card's cover while the card still stands under the Friday heading in the page's list: a card Spotify reuses for an
 // ordinary shelf keeps the playlist's name and takes other pictures.
@@ -756,10 +851,157 @@ static BOOL underFridayHeading(UICollectionView *list, UICollectionViewCell *cel
 
 // Whether the card still names New Music Friday under the Friday heading, in a cell of the list shown now.
 static BOOL fridayCardStands(UICollectionView *list, UIView *card) {
-    if (!list || ![card.accessibilityLabel hasPrefix:kFridayBrand]) return NO;
+    if (!list || !card || ![card.accessibilityLabel hasPrefix:kFridayBrand]) return NO;
     UIView *cell = card;
     while (cell && cell.superview != list) cell = cell.superview;
     return [cell isKindOfClass:UICollectionViewCell.class] && underFridayHeading(list, (UICollectionViewCell *)cell);
+}
+
+static void revealBanner(SGRHomeFridayArt *art, UIImageView *image) {
+    for (SGRBannerBacking *saved in art.backings.copy) {
+        if (saved.view && [image isDescendantOfView:saved.view]) continue;
+        [saved restore];
+        [art.backings removeObjectIdenticalTo:saved];
+    }
+    for (UIView *v = image.superview; v && v != art.list; v = v.superview) {
+        CGColorRef fill = v.layer.backgroundColor;
+        if ((fill && !SGIsBaseSurface(fill)) || (!fill && !v.opaque)) continue;
+        SGRBannerBacking *saved = nil;
+        for (SGRBannerBacking *existing in art.backings) if (existing.view == v) { saved = existing; break; }
+        if (!saved) {
+            if (!art.backings) art.backings = [NSMutableArray array];
+            saved = [SGRBannerBacking new];
+            saved.view = v;
+            saved.opaque = v.opaque;
+            [art.backings addObject:saved];
+        }
+        if (fill) {
+            saved.color = [UIColor colorWithCGColor:fill];
+            v.backgroundColor = nil;
+        }
+        v.opaque = NO;
+    }
+}
+
+static UICollectionViewCell *visibleAt(UICollectionView *list, NSIndexPath *path) {
+    if (!path || !list.window || ![list.indexPathsForVisibleItems containsObject:path]) return nil;
+    UICollectionViewCell *cell = [list cellForItemAtIndexPath:path];
+    return cell.hidden || cell.contentView.hidden ? nil : cell;
+}
+
+static void cardBranch(UIView *view, UIView **branch, BOOL *ambiguous) {
+    if (*ambiguous || view.hidden) return;
+    if ([view isKindOfClass:UICollectionView.class] || [view.accessibilityIdentifier isEqual:kHomeCardID]) {
+        if (*branch) *ambiguous = YES;
+        else *branch = view;
+        return;
+    }
+    for (UIView *child in view.subviews) cardBranch(child, branch, ambiguous);
+}
+
+static UIImageView *slotImage(UIView *page, SGRHomeFridayArt *art, SGRHomeFridayPicture *slot) {
+    UICollectionView *list = feedListIn(page);
+    if (!list || list != art.list || fridayPage(page, NO).holder.page != page) return nil;
+    NSIndexPath *banner = nil, *outer = nil, *inner = nil;
+    id epoch = SGRHomeArtworkSlots(list, &banner, &outer, &inner);
+    if (!epoch || epoch != art.generation) return nil;
+    if (slot == art.banner) {
+        UIView *content = visibleAt(list, banner).contentView;
+        __block UIImageView *image = nil;
+        SGForEachView(content, ^(UIView *v) {
+            if (!image && [v isKindOfClass:NSClassFromString(kFridayBannerClass)]) image = SGRHomeFridayBannerImage(v);
+        });
+        return image;
+    }
+    if (slot == art.music) {
+        UIStackView *stack = stackIn(fridayPage(page, NO).holder.superview);
+        if (![selectedChip(stack, chips(stack), NULL).accessibilityIdentifier isEqual:@"home-feed-music-chip"]) return nil;
+        outer = inner = [NSIndexPath indexPathForItem:0 inSection:0];
+    } else if (slot != art.cover || !outer || !inner) return nil;
+    UIView *content = visibleAt(list, outer).contentView;
+    if (!content) return nil;
+    UIView *card = nil;
+    BOOL ambiguous = NO;
+    cardBranch(content, &card, &ambiguous);
+    if (ambiguous) return nil;
+    if ([card isKindOfClass:UICollectionView.class]) {
+        content = visibleAt((id)card, inner).contentView;
+        card = nil;
+        cardBranch(content, &card, &ambiguous);
+    } else if (slot == art.cover) return nil;
+    if (ambiguous || ![card.accessibilityIdentifier isEqual:kHomeCardID]) return nil;
+    UIView *holder = SGRFindByIdentifier(card, kCoverHolderID, NULL);
+    __block UIImageView *image = nil;
+    SGForEachView(holder, ^(UIView *v) { if (!image && [v isKindOfClass:UIImageView.class]) image = (id)v; });
+    return image;
+}
+
+static void bindSlot(UIView *page, SGRHomeFridayArt *art, SGRHomeFridayPicture *slot, UIImageView *view) {
+    __weak UIView *weakPage = page;
+    __weak SGRHomeFridayArt *weakArt = art;
+    __weak SGRHomeFridayPicture *weakSlot = slot;
+    if (slot.view != view) {
+        const void *key = (__bridge const void *)slot;
+        SGRObserveImageForKey(slot.view, key, nil);
+        slot.request = nil;
+        slot.sampling = nil;
+        slot.view = view;
+        if (view) SGRObserveImageForKey(view, key, ^(UIImageView *changed) {
+            UIView *owner = weakPage;
+            SGRHomeFridayArt *record = weakArt;
+            SGRHomeFridayPicture *place = weakSlot;
+            if (owner && record && place && fridayArt(owner) == record)
+                bindSlot(owner, record, place, slotImage(owner, record, place));
+        });
+    }
+    UIImage *image = view.image;
+    if (!image || image == slot.image) {
+        slot.request = nil;
+        slot.sampling = nil;
+        return;
+    }
+    if (slot.request && slot.sampling == image) return;
+    id request = [NSObject new], epoch = art.generation;
+    slot.request = request;
+    slot.sampling = image;
+    __weak UIImageView *weakView = view;
+    SGRHomeTintForCover(image, YES, ^(UIColor *color) {
+        SGRHomeFridayPicture *place = weakSlot;
+        if (place.request != request) return;
+        place.request = nil;
+        place.sampling = nil;
+        UIView *owner = weakPage;
+        SGRHomeFridayArt *record = weakArt;
+        UIImageView *binding = weakView;
+        if (!owner || !record || !binding || fridayArt(owner) != record || record.generation != epoch ||
+            slotImage(owner, record, place) != binding || binding.image != image) return;
+        place.image = image;
+        if (color) {
+            place.color = color;
+            publishFriday(owner);
+        }
+    });
+}
+
+static void probeLegacy(UIView *page, UICollectionView *list, SGRHomeFridayArt *art) {
+    NSIndexPath *banner = nil, *outer = nil, *inner = nil;
+    id epoch = SGRHomeArtworkSlots(list, &banner, &outer, &inner);
+    if (art.list != list || (epoch && art.generation != epoch)) {
+        art.banner = [SGRHomeFridayPicture new];
+        art.cover = [SGRHomeFridayPicture new];
+        art.music = [SGRHomeFridayPicture new];
+        revealBanner(art, nil);
+        art.generation = epoch;
+        art.list = list;
+        publishFriday(page);
+    }
+    if (epoch) {
+        if (!banner && art.banner.color) { art.banner = [SGRHomeFridayPicture new]; publishFriday(page); }
+        if ((!outer || !inner) && art.cover.color) { art.cover = [SGRHomeFridayPicture new]; publishFriday(page); }
+    }
+    for (SGRHomeFridayPicture *slot in @[art.banner, art.cover, art.music])
+        bindSlot(page, art, slot, epoch ? slotImage(page, art, slot) : nil);
+    revealBanner(art, art.banner.view);
 }
 
 // The page's Friday artwork, from the list's visible cells in order (none of a section HomeSections.x has collapsed).
@@ -768,6 +1010,10 @@ static BOOL fridayCardStands(UICollectionView *list, UIView *card) {
 static void probeFriday(UIView *page, UICollectionView *list) {
     SGRHomeFridayArt *art = fridayArt(page);
     if (!art) return;
+    if (legacyFeed()) {
+        if (fridayPage(page, NO).holder.page == page) probeLegacy(page, list, art);
+        return;
+    }
     NSArray<UICollectionViewCell *> *cells = [list.visibleCells sortedArrayUsingComparator:^NSComparisonResult(UICollectionViewCell *a, UICollectionViewCell *b) {
         NSIndexPath *left = [list indexPathForCell:a], *right = [list indexPathForCell:b];
         return left && right ? [left compare:right] : NSOrderedSame;
@@ -821,6 +1067,16 @@ static __weak SGRHomeTintView *sg_tintView;
 static void paintTint(SGRHomeTintView *tint, BOOL animated) {
     CAGradientLayer *layer = (CAGradientLayer *)tint.layer;
     UIColor *top = sg_pageTint ?: UIColor.blackColor;
+    if (legacyFeed() && tint.superview) {
+        SGRHomeFridayPage *record = fridayPage(tint.superview, NO);
+        SGRHomeFridayArt *art = record.art;
+        UIStackView *stack = stackIn(record.holder.superview);
+        UIColor *accent = nil;
+        BOOL music = [selectedChip(stack, chips(stack), &accent).accessibilityIdentifier isEqual:@"home-feed-music-chip"];
+        if (music && art.banner.color)
+            top = SGRFieldColorFor(accent ?: art.banner.color);
+        else top = art.banner.color ?: (music ? art.music.color ?: UIColor.blackColor : top);
+    }
     NSArray *colors = @[(id)top.CGColor, (id)[top colorWithAlphaComponent:0].CGColor];
     if ([layer.colors isEqualToArray:colors]) return;
     if (animated && tint.window) {
@@ -853,6 +1109,10 @@ static void layoutTint(UIView *page) {
         paintTint(tint, NO);
     }
     if (tint.superview != page) [page insertSubview:tint atIndex:0];
+    if (legacyFeed()) {
+        sg_tintView = tint;
+        paintTint(tint, NO);
+    }
     CGRect frame = CGRectMake(0, 0, page.bounds.size.width, kTintHeight);
     if (!CGRectEqualToRect(tint.frame, frame)) tint.frame = frame;
     for (UIView *sub in page.subviews) {
@@ -875,13 +1135,20 @@ static Class sg_headerClass;
 // one page's header with another page's stack.
 static BOOL findHeader(UIView *view) {
     if (sg_stack && sg_stack.superview == sg_header && [sg_stack isDescendantOfView:view]) return YES;
-    UIView *scrim = nil;
+    UIView *scrim = nil, *header = nil;
+    UIStackView *stack = nil;
     for (UIView *wrapper in view.subviews) {
-        UIView *found = SGRChildNamed(wrapper, @"GradientView");
-        if (found) scrim = found;
+        for (UIView *sub in wrapper.subviews) {
+            if ([sub isKindOfClass:NSClassFromString(@"_TtCO22Reprise_LiquidGlassKit11LiquidGlass12GradientView")]) scrim = sub;
+            UIStackView *candidate = stackIn(sub);
+            for (UIView *part in candidate.arrangedSubviews) {
+                if (!SGRIsAvatar(part) && ![part.accessibilityIdentifier hasPrefix:@"home-feed-"]) continue;
+                stack = candidate;
+                header = sub;
+                break;
+            }
+        }
     }
-    UIView *header = SGRChildNamed(SGRChildNamed(view, @"HomeHeaderElement"), @"HomeHeaderView");
-    UIStackView *stack = stackIn(header);
     if (stack) {
         sg_header = header;
         sg_stack = stack;
@@ -930,7 +1197,65 @@ static void fadeRing(UIView *glass, CGFloat alpha) {
     turnRing(ring);
 }
 
+static char kFirstTop, kWrittenInset, kExtraInset, kWritingInset, kLift;
+static const CGFloat kFeedGap = 12;
+
+static CGFloat feedAutoTopInset(UIScrollView *feed) {
+    return MAX(0, feed.adjustedContentInset.top - feed.contentInset.top);
+}
+
+static void insetFeed(UIScrollView *feed) {
+    NSNumber *first = objc_getAssociatedObject(feed, &kFirstTop);
+    if (!first || objc_getAssociatedObject(feed, &kWritingInset)) return;
+    CGFloat extra = MAX(0, first.doubleValue - feedAutoTopInset(feed)) + kFeedGap;
+    UIEdgeInsets inset = feed.contentInset;
+    NSNumber *written = objc_getAssociatedObject(feed, &kWrittenInset);
+    CGFloat prior = written && fabs(written.doubleValue - inset.top) < 0.5 ?
+        [objc_getAssociatedObject(feed, &kExtraInset) doubleValue] : 0;
+    if (fabs(extra - prior) < 0.5) return;
+    BOOL rest = !feed.dragging && !feed.decelerating && feed.contentOffset.y <= -feed.adjustedContentInset.top + 1;
+    inset.top += extra - prior;
+    objc_setAssociatedObject(feed, &kWritingInset, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(feed, &kWrittenInset, @(inset.top), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(feed, &kExtraInset, @(extra), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    feed.contentInset = inset;
+    if (rest) feed.contentOffset = CGPointMake(feed.contentOffset.x, -feed.adjustedContentInset.top);
+    objc_setAssociatedObject(feed, &kWritingInset, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+static void liftFeed(UIView *page, UIView *element, UIScrollView *feed) {
+    if (!feed || element.superview != page) return;
+    UIView *container = feed;
+    while (container && container.superview != page) container = container.superview;
+    if (!container || container == element) return;
+    NSNumber *first = objc_getAssociatedObject(container, &kFirstTop);
+    for (NSLayoutConstraint *c in page.constraints) {
+        BOOL forward = c.firstItem == container && c.firstAttribute == NSLayoutAttributeTop && c.secondItem == element && c.secondAttribute == NSLayoutAttributeBottom;
+        BOOL reverse = c.secondItem == container && c.secondAttribute == NSLayoutAttributeTop && c.firstItem == element && c.firstAttribute == NSLayoutAttributeBottom;
+        if (!c.active || c.relation != NSLayoutRelationEqual || !(forward || reverse)) continue;
+        if (!first) {
+            if (container.frame.origin.y <= 0) return;
+            first = @(container.frame.origin.y + feedAutoTopInset(feed));
+            objc_setAssociatedObject(container, &kFirstTop, first, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        c.active = NO;
+        NSLayoutConstraint *lift = objc_getAssociatedObject(container, &kLift);
+        if (!lift || lift.secondItem != page) {
+            lift.active = NO;
+            lift = [container.topAnchor constraintEqualToAnchor:page.topAnchor];
+            objc_setAssociatedObject(container, &kLift, lift, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        lift.active = YES;
+        break;
+    }
+    if (!first) return;
+    SGRHoldClear(element);
+    objc_setAssociatedObject(feed, &kFirstTop, first, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    insetFeed(feed);
+}
+
 static void followScroll(UIScrollView *scroll) {
+    if (SGBelowiOS26()) insetFeed(scroll);
     UILabel *title = sg_header ? objc_getAssociatedObject(sg_header, &kTitleKey) : nil;
     if (!title || !scroll) return;
     CGFloat scrolled = MAX(0, scroll.contentOffset.y + scroll.adjustedContentInset.top), faded = MAX(1, title.bounds.size.height);
@@ -954,6 +1279,7 @@ static void followScroll(UIScrollView *scroll) {
 
 @interface SGRHomeTitleFollower : NSObject
 @property (nonatomic, weak) UIScrollView *scroll;
+@property (nonatomic) BOOL observing;
 @end
 
 static char kFollowerKey, kEdgeKey;
@@ -962,8 +1288,18 @@ static __weak UIView *sg_pageView;
 
 // A list followed before keeps its observer; only the list followed now moves the title.
 @implementation SGRHomeTitleFollower
+- (void)setObserving:(BOOL)observing {
+    if (_observing == observing) return;
+    _observing = observing;
+    if (observing) [self.scroll addObserver:self forKeyPath:@"contentOffset" options:0 context:&kFollowerKey];
+    else [self.scroll removeObserver:self forKeyPath:@"contentOffset" context:&kFollowerKey];
+}
+- (void)dealloc {
+    if (_observing) [_scroll removeObserver:self forKeyPath:@"contentOffset" context:&kFollowerKey];
+}
 - (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
-    if (self.scroll == sg_feed) followScroll(self.scroll);
+    if (self.scroll == sg_feed && self.scroll.window && UIApplication.sharedApplication.applicationState != UIApplicationStateBackground)
+        followScroll(self.scroll);
 }
 @end
 
@@ -996,7 +1332,13 @@ static void shapeEdge(UIScrollView *feed) {
 // The feed: the list of the page the titled Home shows (reconcileHome), followed by an observer that lives as long as it
 // does.
 static void followFeed(UIScrollView *feed) {
+    SGRHomeTitleFollower *old = objc_getAssociatedObject(sg_feed, &kFollowerKey);
+    if (sg_feed != feed && old) {
+        old.observing = NO;
+        objc_setAssociatedObject(sg_feed, &kFollowerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
     sg_feed = feed;
+    if (!feed) return;
     if (keepTitle()) {
         shapeEdge(feed);
         return;
@@ -1004,11 +1346,20 @@ static void followFeed(UIScrollView *feed) {
     if (!objc_getAssociatedObject(feed, &kFollowerKey)) {
         SGRHomeTitleFollower *follower = [SGRHomeTitleFollower new];
         follower.scroll = feed;
-        [feed addObserver:follower forKeyPath:@"contentOffset" options:0 context:NULL];
+        follower.observing = feed.window && UIApplication.sharedApplication.applicationState != UIApplicationStateBackground;
         objc_setAssociatedObject(feed, &kFollowerKey, follower, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     followScroll(feed);
 }
+
+%hook UICollectionView
+- (void)didMoveToWindow {
+    %orig;
+    if ((UIScrollView *)self == sg_feed)
+        ((SGRHomeTitleFollower *)objc_getAssociatedObject(self, &kFollowerKey)).observing =
+            sg_feed.window && UIApplication.sharedApplication.applicationState != UIApplicationStateBackground;
+}
+%end
 
 // The one place a Home's page is chosen: the page the Home shows (shownPage) is its pill's to color, and its list the
 // title's to follow in the Home the title is in. Asked again by the header's pass, a page's controller's pass, and the
@@ -1020,9 +1371,9 @@ static void reconcileHome(UIView *root) {
     UICollectionView *list = feedListIn(page);
     // A page with no list yet leaves the title to no list: the one before it no longer moves it.
     if (root == sg_pageView && list != sg_feed) {
-        if (list) followFeed(list);
-        else sg_feed = nil;
+        followFeed(list);
     }
+    if (root == sg_pageView && SGBelowiOS26()) liftFeed(root, sg_header.superview, list);
     SGRHomeGlassHolder *holder = holderIn(root);
     if (!holder) return;
     watchUnshown(holder, unshown);
@@ -1113,6 +1464,11 @@ static void layoutHeader(UIViewController *page) {
 
     UILabel *title = SGRLargeTitleIn(header, &kTitleKey);
     NSString *text = tabName(header.window);
+    if (SGBelowiOS26()) {
+        UIControl *chip = selectedChip(stack, chips(stack), NULL);
+        if (![chip.accessibilityIdentifier isEqualToString:kDefaultChip] && chip.accessibilityLabel.length)
+            text = chip.accessibilityLabel;
+    }
     if (![title.text isEqualToString:text]) {
         title.text = text;
         title.accessibilityLabel = text;
@@ -1171,7 +1527,7 @@ static UIView *feedPageAround(UIView *view) {
 }
 
 void SGRHomeContentChanged(UIView *view) {
-    if (!SGRHomeLook() || !isFriday()) return;
+    if (!SGRHomeLook() || (!isFriday() && !legacyFeed())) return;
     UIView *page = feedPageAround(view);
     if (page) scheduleFridayProbe(page);
 }
@@ -1187,9 +1543,10 @@ void SGRHomeContentChanged(UIView *view) {
     UIView *view = ((UIViewController *)self).viewIfLoaded;
     UIView *root = homeRoot(view);
     if (!view.window || !root) return;
-    if (sg_pageView && [view isDescendantOfView:sg_pageView] && SGRHomeLook() && [view.accessibilityIdentifier hasPrefix:@"HomePageView"]) layoutTint(view);
     reconcileHome(root);
-    if (SGRHomeLook() && isFriday()) scheduleFridayProbe(view);
+    if (sg_pageView && [view isDescendantOfView:sg_pageView] && SGRHomeLook() && [view.accessibilityIdentifier hasPrefix:@"HomePageView"] &&
+        (!legacyFeed() || holderIn(root).page == view)) layoutTint(view);
+    if (SGRHomeLook() && (isFriday() || legacyFeed())) scheduleFridayProbe(view);
 }
 %end
 
@@ -1209,6 +1566,15 @@ void SGRHomeContentChanged(UIView *view) {
 
 %ctor {
     if (!SGRedesignedUI()) return;
+    for (NSNotificationName name in @[UIApplicationDidEnterBackgroundNotification, UIApplicationDidBecomeActiveNotification]) {
+        [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                SGRHomeTitleFollower *follower = objc_getAssociatedObject(sg_feed, &kFollowerKey);
+                follower.observing = sg_feed.window && UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
+                if (follower.observing) followScroll(sg_feed);
+            });
+        }];
+    }
     // The filter pill needs the mod's strings on its first layout. Start reading on
     // the first main turn (outside dyld); an earlier caller still gets its own language.
     dispatch_async(dispatch_get_main_queue(), ^{

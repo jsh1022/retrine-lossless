@@ -286,5 +286,10 @@ class GlobalSelection(unittest.TestCase):
             self.assertEqual(self.selection(path)[0], ["A", "B", "C"])
 
 
+class PreferenceLockCoverage(unittest.TestCase):
+    def test_repository_scripts_satisfy_preference_lock_audit(self):
+        planner.check_preference_lock_coverage()
+
+
 if __name__ == "__main__":
     unittest.main()

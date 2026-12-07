@@ -53,6 +53,7 @@ static const CGFloat kMinHero = 120, kMinCover = 80;
 static const CGFloat kSquareRadius = 4;
 // The room between the pinned chrome's bottom and the top of a square drawn smaller to clear it, in points.
 static const CGFloat kChromeGapPoints = 8;
+static const CGFloat kTallAspectThreshold = 1.05, kTallFadeLead = 28;
 
 // The picture-aware cover (SGRKeyAlbumAdaptiveCover, with the Full screen cover). The cover is read (Kit/SGRCoverRead.h)
 // and stays sharp, itself, down to kSharpRise above the hero's bottom unless the read moves that; from there down a
@@ -88,6 +89,7 @@ static BOOL adaptiveCoverOn(void) {
 
 static char kHeaderKey, kCoverKey, kTitleKey, kParentKey, kMetaKey, kAddKey, kDownloadKey, kPlayKey, kShuffleKey;
 static char kHeroKey, kHeroHeightKey, kHeaderHeightKey, kInfoKey, kHeaderWatchedKey, kRetryKey;
+static char kMeasurementWidthKey, kMeasuredNativelyKey;
 static char kExploreKey, kRowWatchedKey, kMoreKey, kPinnedMoreKey, kPinnedDownloadKey;
 
 #pragma mark - moving Spotify's views
@@ -423,6 +425,10 @@ static SGRCoverRender *renderCover(UIImage *cover, SGRCoverDrawing d) {
 // it (-sgr_card).
 @property (nonatomic) CGRect chrome;
 @property (nonatomic) CGRect besideFrame;
+@property (nonatomic, readonly) CGFloat tallMotionAspect;
+@property (nonatomic, readonly) BOOL displaysTallMotion;
+@property (nonatomic) CGFloat tallTitleTop;
+@property (nonatomic) BOOL hasTallTitleTop;
 // The cover in Spotify's artwork view, and every cover it puts there afterward: the hero keeps itself
 // right, rather than being handed a picture on each of the header's passes and staying empty between them.
 - (void)followCover:(UIImageView *)source;
@@ -583,6 +589,12 @@ static char kScrollContext;
     [self setNeedsLayout];
 }
 
+- (void)setTallTitleTop:(CGFloat)top {
+    if (_tallTitleTop == top) return;
+    _tallTitleTop = top;
+    [self setNeedsLayout];
+}
+
 - (void)sgr_place {
     if (CGRectIsEmpty(_besideFrame)) [super sgr_place];
     else if (!CGRectEqualToRect(self.frame, _besideFrame)) self.frame = _besideFrame;
@@ -591,6 +603,10 @@ static char kScrollContext;
 // The part of the picture over no text: the title and the artist start SGRHeaderInfoTitleRise above its bottom.
 - (CGRect)sgr_coverArea {
     if (!CGRectIsEmpty(_besideFrame)) return self.bounds;
+    if (_hasTallTitleTop) {
+        CGFloat end = [self convertPoint:CGPointMake(0, _tallTitleTop) fromView:self.superview].y;
+        return CGRectMake(0, 0, self.bounds.size.width, MAX(0, MIN(end, self.bounds.size.height)));
+    }
     return CGRectMake(0, 0, self.bounds.size.width, MAX(0, self.bounds.size.height - SGRHeaderInfoTitleRise));
 }
 
@@ -672,6 +688,7 @@ static char kScrollContext;
     BOOL bleeds = !beside && (SGRPageFullCover(SGRKeyAlbumFullCover) || _motion.opacity == 1);
     self.stretchesContent = bleeds;
     self.dissolves = bleeds;
+    [self sgr_fitDissolve];
     [super layoutSubviews];
     CGRect bounds = self.restBounds, card = [self sgr_card];
     [CATransaction begin];
@@ -701,10 +718,7 @@ static char kScrollContext;
     _shadow.frame = CGRectOffset(card, 0, self.stretch);
     [_clip setFrame:bounds];
     [self sgr_updateMotion];
-    if (_adaptive) {
-        [self sgr_placeRender];
-        [self sgr_fitDissolve];
-    }
+    if (_adaptive) [self sgr_placeRender];
     if (beside) {
         self.content.layer.mask = nil;
         _shadow.hidden = YES;
@@ -777,8 +791,22 @@ static char kScrollContext;
 // With a drawn picture shown, the dissolve is a scrim over the title's area where the picture is too light there,
 // and nothing where it is not; under an animated cover, or before a picture is drawn, it is the dissolve as it always
 // was, under a clip beginning where its first frame stops being sharp.
+- (BOOL)displaysTallMotion {
+    return _hasTallTitleTop && _tallMotionAspect > 0 && CGRectIsEmpty(_besideFrame) && _motion.opacity == 1;
+}
+
 - (void)sgr_fitDissolve {
-    if (!_adaptive) return;
+    if (self.displaysTallMotion) {
+        CGFloat height = self.restHeight;
+        CGFloat pixel = 1 / (self.traitCollection.displayScale ?: UIScreen.mainScreen.scale);
+        self.dissolveHeight = height - MAX(0, MIN(height - pixel, _tallTitleTop - kTallFadeLead));
+        _dissolve.hidden = YES;
+        return;
+    }
+    if (!_adaptive) {
+        self.dissolveHeight = 0;
+        return;
+    }
     if (!CGRectIsEmpty(_besideFrame)) {
         _dissolve.hidden = YES;
         return;
@@ -1066,6 +1094,11 @@ NSString *SGRAlbumCoverURI(UIView *hero) {
     [_clip invalidate];
     _clip = nil;
     _motion = nil;
+    if (_tallMotionAspect) {
+        _tallMotionAspect = 0;
+        _hasTallTitleTop = NO;
+        [self.superview setNeedsLayout];
+    }
     _stillFile = nil;
     _stillReading = nil;
     [self sgr_fitVeil];
@@ -1085,6 +1118,13 @@ NSString *SGRAlbumCoverURI(UIView *hero) {
 // Once, when the clip has a frame to show: over 0.2 s on a curve most of the way there at once (the Kit's response,
 // an entrance being quick), on screen; at once off it.
 - (void)sgr_motionShown:(BOOL)shown entrance:(BOOL)entrance {
+    CGFloat before = _tallMotionAspect;
+    if (shown) {
+        CGSize size = _clip.videoSize;
+        CGFloat aspect = size.width > 0 ? size.height / size.width : 0;
+        _tallMotionAspect = aspect > kTallAspectThreshold ? aspect : 0;
+    }
+    if (before || _tallMotionAspect) [self.superview setNeedsLayout];
     if (shown && _adaptive && !_stillFile) [self sgr_readStill:_clip.file];
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
@@ -1239,7 +1279,7 @@ NSString *SGRAlbumCoverURI(UIView *hero) {
 // `bottom` is taken from the header at rest, never from where it is mid scroll, and only ever grows: a header
 // still loading is shorter than it will end up, and once the cover and the artist are in it settles and the
 // picture does not change size again.
-static void applyHero(UIView *header, UIView *cover, CGFloat bottom) {
+static void applyHero(UIView *header, UIView *cover, CGFloat bottom, const SGRHeaderPlacement *tall) {
     SGRAlbumHero *hero = objc_getAssociatedObject(header, &kHeroKey);
     if (!hero) {
         hero = [[SGRAlbumHero alloc] initWithFrame:CGRectZero];
@@ -1248,14 +1288,20 @@ static void applyHero(UIView *header, UIView *cover, CGFloat bottom) {
     if (hero.superview != header) [header insertSubview:hero atIndex:0];
     else if (header.subviews.firstObject != hero) [header sendSubviewToBack:hero];
 
-    CGFloat height = [objc_getAssociatedObject(hero, &kHeroHeightKey) doubleValue];
+    CGFloat height = [objc_getAssociatedObject(header, &kHeroHeightKey) doubleValue];
     if (bottom > height + 0.5) {
         height = round(bottom);
-        objc_setAssociatedObject(hero, &kHeroHeightKey, @(height), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(header, &kHeroHeightKey, @(height), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         SGLog(@"redesign album: hero %.0fpt across the top of the header", height);
     }
     if (height < kMinHero) return;
-    hero.restHeight = height;
+    hero.hasTallTitleTop = tall != NULL;
+    hero.tallTitleTop = tall ? tall->titleTop : 0;
+    CGFloat displayed = hero.displaysTallMotion ? round(MIN(header.bounds.size.width * hero.tallMotionAspect, tall->playTop)) : height;
+    if (hero.restHeight != displayed) {
+        hero.restHeight = displayed;
+        [hero setNeedsLayout];
+    }
     [hero sgr_place];
     hero.fieldColor = SGRAlbumFieldColor(header);
     // Spotify's square at full size, in the header's coordinates, which are the hero's: grow-only like the height,
@@ -1508,8 +1554,112 @@ static CGRect pinnedChrome(UIView *header, UIView *page) {
     return CGRectOffset([page convertRect:chrome toView:header], 0, -scrolled);
 }
 
+@interface SGRAlbumSpacing : NSObject
+@property (nonatomic, weak) UIStackView *stack;
+@property (nonatomic, weak) UIView *anchor;
+@property (nonatomic) CGFloat originalToken, originalResolvedGap;
+@end
+
+@implementation SGRAlbumSpacing
+- (void)restore {
+    if (_anchor && [_stack.arrangedSubviews containsObject:_anchor] && [_stack customSpacingAfterView:_anchor] != _originalToken)
+        [_stack setCustomSpacing:_originalToken afterView:_anchor];
+}
+@end
+
+static UIStackView *titleStack(UIView *header, UIView *cover, UIView *title, UIView **anchor, UIView **titleChild) {
+    for (UIView *child = title; child && child != header; child = child.superview) {
+        UIStackView *stack = (UIStackView *)child.superview;
+        if (![stack isKindOfClass:UIStackView.class] || stack.axis != UILayoutConstraintAxisVertical) continue;
+        BOOL hasCover = NO;
+        UIView *last = nil;
+        for (UIView *v in stack.arrangedSubviews) {
+            if (v == child) {
+                if (hasCover && last) {
+                    *anchor = last;
+                    *titleChild = child;
+                    return stack;
+                }
+                break;
+            }
+            if ([cover isDescendantOfView:v]) hasCover = YES;
+            if (!v.hidden) last = v;
+        }
+    }
+    return nil;
+}
+
+static char kAlbumSpacingKey;
+
+static CGFloat resolvedGap(UIView *before, UIView *after) {
+    return MAX(0, CGRectGetMinY(after.frame) - CGRectGetMaxY(before.frame));
+}
+
+static CGFloat nativeGap(UIStackView *stack, UIView *before, UIView *after) {
+    CGFloat token = [stack customSpacingAfterView:before];
+    if (token == UIStackViewSpacingUseDefault) token = stack.spacing;
+    if (token == UIStackViewSpacingUseSystem) return resolvedGap(before, after);
+    return token;
+}
+
+static BOOL bottomInset(UIView *parent, UIView *child, CGFloat *inset) {
+    for (NSLayoutConstraint *c in parent.constraints) {
+        if (!c.active || c.relation != NSLayoutRelationEqual || c.multiplier != 1) continue;
+        BOOL parentFirst = c.firstItem == parent && c.secondItem == child;
+        if (!parentFirst && !(c.firstItem == child && c.secondItem == parent)) continue;
+        if ((parentFirst ? c.secondAttribute : c.firstAttribute) != NSLayoutAttributeBottom) continue;
+        NSLayoutAttribute edge = parentFirst ? c.firstAttribute : c.secondAttribute;
+        if (edge != NSLayoutAttributeBottom && edge != NSLayoutAttributeBottomMargin) continue;
+        *inset = (parentFirst ? c.constant : -c.constant) + (edge == NSLayoutAttributeBottomMargin ? parent.layoutMargins.bottom : 0);
+        return YES;
+    }
+    return NO;
+}
+
+// Rebuild the native column from its rows, not from PCFF's separately scheduled outer header height.
+static BOOL nativeColumn(UIView *header, UIView *title, UIView *titleChild, UIView *anchor, CGFloat originalGap,
+                         CGFloat *nativeHeight, CGFloat *nativePin) {
+    if (!titleChild || titleChild.bounds.size.height <= 0) return NO;
+    CGFloat h = titleChild.bounds.size.height, y = CGRectGetMinY([title convertRect:title.bounds toView:titleChild]);
+    for (UIView *child = titleChild; child != header; child = child.superview) {
+        UIView *parent = child.superview;
+        if (!parent || child.hidden || h <= 0) return NO;
+        UIStackView *sv = [parent isKindOfClass:UIStackView.class] ? (UIStackView *)parent : nil;
+        if (sv && sv.axis == UILayoutConstraintAxisVertical && [sv.arrangedSubviews containsObject:child]) {
+            UIEdgeInsets margins = sv.layoutMarginsRelativeArrangement ? sv.layoutMargins : UIEdgeInsetsZero;
+            CGFloat sum = margins.top;
+            UIView *previous = nil;
+            for (UIView *v in sv.arrangedSubviews) {
+                if (v.hidden) continue;
+                if (previous) sum += previous == anchor ? originalGap : nativeGap(sv, previous, v);
+                if (v == child) y += sum;
+                sum += v == child ? h : v.bounds.size.height;
+                previous = v;
+            }
+            h = sum + margins.bottom;
+        } else {
+            CGFloat bottom;
+            if (!bottomInset(parent, child, &bottom)) return NO;
+            CGFloat top = CGRectGetMinY(child.frame);
+            h += top + bottom;
+            y += top;
+        }
+    }
+    if (h < kMinHero) return NO;
+    *nativeHeight = h;
+    *nativePin = title.window ? y : 0;
+    return YES;
+}
+
 static void applyHeader(UIView *header, UIView *page) {
-    if (!SGRFindByIdentifier(header, @"CreativeWorkPlatform.Components.UI.TitleRow", &kTitleKey)) return;
+    UIView *title = SGRFindByIdentifier(header, @"CreativeWorkPlatform.Components.UI.TitleRow", &kTitleKey);
+    SGRAlbumSpacing *spacing = objc_getAssociatedObject(header, &kAlbumSpacingKey);
+    CGSize size = header.bounds.size;
+    if (!title) {
+        [spacing restore];
+        objc_setAssociatedObject(header, &kAlbumSpacingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return;
+    }
     SGRAlbumHoldPage(page);
     applyWash(page);
     NSString *artist, *album;
@@ -1517,25 +1667,73 @@ static void applyHeader(UIView *header, UIView *page) {
 
     // The picture reaches to where the content's top is at rest, plus the title and the artist. The header at
     // rest is the tallest it has been, so the picture does not change size as the header loads or scrolls.
-    CGFloat rest = MAX([objc_getAssociatedObject(header, &kHeaderHeightKey) doubleValue], header.bounds.size.height);
-    objc_setAssociatedObject(header, &kHeaderHeightKey, @(rest), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    SGRAlbumHero *existingHero = objc_getAssociatedObject(header, &kHeroKey);
+    CGFloat aspect = existingHero.tallMotionAspect;
     UIView *cover = SGRFindByIdentifier(header, @"CreativeWorkPlatform.Components.UI.ArtWorkElement.WithCoverArt", &kCoverKey);
+    UIView *anchor = nil, *titleChild = nil;
+    UIStackView *stack = titleStack(header, cover, title, &anchor, &titleChild);
+    if (spacing && (spacing.stack != stack || spacing.anchor != anchor)) {
+        [spacing restore];
+        objc_setAssociatedObject(header, &kAlbumSpacingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        spacing = nil;
+    }
+    CGFloat frameGap = stack ? resolvedGap(anchor, titleChild) : 0;
+    CGFloat gap = spacing ? spacing.originalResolvedGap : frameGap;
+    CGFloat nativeHeight = size.height, nativePin = 0;
+    BOOL hasNative = nativeColumn(header, title, titleChild, anchor, gap, &nativeHeight, &nativePin);
+    if (fabs(size.width - [objc_getAssociatedObject(header, &kMeasurementWidthKey) doubleValue]) > 0.5) {
+        objc_setAssociatedObject(header, &kMeasurementWidthKey, @(size.width), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(header, &kHeaderHeightKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(header, &kHeroHeightKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
     __weak UIView *weakHeader = header, *weakPage = page;
     CGRect available = CGRectInset(header.bounds, 20, 0);
     CGFloat top = cover ? CGRectGetMinY([cover convertRect:cover.bounds toView:header]) : 0;
     available.origin.y = top;
-    available.size.height -= top + SGRHeaderInfoBottom;
+    available.size.height = MAX(0, nativeHeight - top - SGRHeaderInfoBottom);
     CGRect beside = [info sgr_coverBesideIn:header available:cover ? available : CGRectZero fitHeight:NO
         direction:page.effectiveUserInterfaceLayoutDirection
         stackedParent:header stackedFrame:header.bounds
         more:objc_getAssociatedObject(page, &kPinnedMoreKey) download:objc_getAssociatedObject(page, &kPinnedDownloadKey)
         refresh:^{ if (weakHeader && weakPage) applyHeader(weakHeader, weakPage); }];
-    SGRAlbumHero *existingHero = objc_getAssociatedObject(header, &kHeroKey);
     existingHero.besideFrame = beside;
-    CGFloat bottom = rest - SGRHeaderInfoBottom - [info contentHeightForWidth:header.bounds.size.width] + SGRHeaderInfoTitleRise;
+    BOOL tall = hasNative && aspect > kTallAspectThreshold && CGRectIsEmpty(beside);
+    SGRHeaderPlacement live = {0};
+    CGFloat desired = 0;
+    if (tall) {
+        live = [info stackedPlacementForSize:size pinnedTop:info.pinnedTop];
+        CGFloat nativePlay = [info stackedPlacementForSize:CGSizeMake(size.width, nativeHeight) pinnedTop:nativePin].playTop;
+        desired = MAX(0, round(size.width * MIN(aspect, 4.0 / 3.0) - SGRHeaderInfoBottom - nativePlay));
+    }
+    if (desired > 0.5) {
+        if (!spacing) {
+            spacing = [SGRAlbumSpacing new];
+            spacing.stack = stack;
+            spacing.anchor = anchor;
+            spacing.originalToken = [stack customSpacingAfterView:anchor];
+            spacing.originalResolvedGap = gap;
+            objc_setAssociatedObject(header, &kAlbumSpacingKey, spacing, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        if (fabs([stack customSpacingAfterView:anchor] - (gap + desired)) > 0.5)
+            [stack setCustomSpacing:gap + desired afterView:anchor];
+    } else if (spacing) {
+        [spacing restore];
+        // Restoring the token doesn't synchronously restore the frames from which its native gap was read.
+        if (!hasNative || fabs(frameGap - gap) <= 0.5)
+            objc_setAssociatedObject(header, &kAlbumSpacingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    CGFloat rest = [objc_getAssociatedObject(header, &kHeaderHeightKey) doubleValue];
+    BOOL measuredNatively = objc_getAssociatedObject(header, &kMeasuredNativelyKey) != nil;
+    if (hasNative && !measuredNatively)
+        objc_setAssociatedObject(header, &kMeasuredNativelyKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if ((hasNative || !measuredNatively) && nativeHeight > rest) {
+        rest = nativeHeight;
+        objc_setAssociatedObject(header, &kHeaderHeightKey, @(rest), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    CGFloat bottom = rest - SGRHeaderInfoBottom - [info stackedContentHeightForWidth:size.width] + SGRHeaderInfoTitleRise;
     // A pass without Spotify's cover element (the header rebuilding) leaves the hero following no artwork view: the
     // one it followed is retired with the element.
-    if (cover) applyHero(header, cover, bottom);
+    if (cover) applyHero(header, cover, bottom, tall ? &live : NULL);
     else [existingHero followCover:nil];
     SGRAlbumHero *hero = objc_getAssociatedObject(header, &kHeroKey);
     hero.besideFrame = beside;

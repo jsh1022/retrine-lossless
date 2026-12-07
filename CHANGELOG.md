@@ -1,5 +1,136 @@
 # Changelog
 
+## [1.0.1-beta.13](https://github.com/oneulddu/Retrine/compare/v1.0.1-beta.12...v1.0.1-beta.13) (2026-12-07)
+
+
+### Fixes
+
+* Connect 경로·음량 드래그·시트 가림 경계 조건 보강 ([#131](https://github.com/oneulddu/Retrine/issues/131)) ([bc70f76](https://github.com/oneulddu/Retrine/commit/bc70f763e43b34f8077cc4dd6d87a7ee6765e8aa))
+* Connect 화면에서 기기 연결이 끊길 때 Spotify의 이전 기기 그림이 잠깐 비치지 않게 함 ([5e60272](https://github.com/oneulddu/Retrine/commit/5e60272f58b9a85dd12491898c0dcce84df71c40))
+* Connect 화면에서 재생 표시를 겹친 뷰마다 따로 세어 기기 그림을 바꾸지 못하던 문제 수정 ([02383ca](https://github.com/oneulddu/Retrine/commit/02383ca9a62e24980cace7c98d4696ddb3b65e89))
+* Connect 화면에서 재생이 멈춰 재생 표시가 없을 때도 기기 그림을 바꾸게 함 ([2c2caf1](https://github.com/oneulddu/Retrine/commit/2c2caf12c8dce592a6b0298fd2b7d83ad6ef8eab))
+* DJ 이전 곡 복귀 후 원곡 건너뜀과 대기열 표시 누락 수정 ([#124](https://github.com/oneulddu/Retrine/issues/124)) ([0debd67](https://github.com/oneulddu/Retrine/commit/0debd676fdc754cc3f7a59ce65abaf504d9989bf))
+* DJ 큐 훅이 일반 Spotify 큐의 곡 재정렬을 막는 문제 수정 ([#125](https://github.com/oneulddu/Retrine/issues/125)) ([687e80e](https://github.com/oneulddu/Retrine/commit/687e80e2d75aa335d4a1f59339200d142b9886d2))
+* explicit·clean 쌍 앨범의 애니메이션 커버 누락 수정 ([#133](https://github.com/oneulddu/Retrine/issues/133)) ([5ad0c92](https://github.com/oneulddu/Retrine/commit/5ad0c9218a39eef061f8a81d5f918f541fe3188f))
+* iOS 26 미만 Home 피드 inset 계산에 UIKit 자동 조정 반영 ([3450ea1](https://github.com/oneulddu/Retrine/commit/3450ea14086b08f39107d9a9b92bc43f45ff1ac4))
+* iOS 26 미만 Legacy Glass 컨트롤·알림·시트·드롭다운 메뉴 추가 ([#136](https://github.com/oneulddu/Retrine/issues/136)) ([5dd971c](https://github.com/oneulddu/Retrine/commit/5dd971c39bf6bd879b1779c00517f25c3e57941c))
+* iOS 26 미만 Legacy Glass 탭바 2.0과 미니플레이어 모프 전환 추가 ([#136](https://github.com/oneulddu/Retrine/issues/136)) ([c3ed4bd](https://github.com/oneulddu/Retrine/commit/c3ed4bd5d72cca8bfb0e82232e921f1a8b31587d))
+* iOS 26 미만 Legacy Glass 헤더·보조 페이지 및 Home 레이아웃 안전성 개선 ([#136](https://github.com/oneulddu/Retrine/issues/136)) ([5cde946](https://github.com/oneulddu/Retrine/commit/5cde9469a7609bd41f6acc05a82ec0b424b8ed29))
+* iOS 26 미만 Legacy Liquid Glass 기반과 시작·백업 복구 추가 ([#136](https://github.com/oneulddu/Retrine/issues/136)) ([6f2dd18](https://github.com/oneulddu/Retrine/commit/6f2dd1861101f9f8c5459589b4572e6f2695c903))
+* NetEase·QQ Music 가사 검색·조회 오류 수정 ([#126](https://github.com/oneulddu/Retrine/issues/126)) ([0dabe8b](https://github.com/oneulddu/Retrine/commit/0dabe8ba454aa15af727999bf40bca5dc8912f83))
+* 애니메이션 커버 바 KVO 교착 및 페이드 깜빡임 수정 ([13d2c6b](https://github.com/oneulddu/Retrine/commit/13d2c6ba5355aca84a0bfebc5ff61a1c0c8f85e1))
+* 음악 앱이 모델로 그리는 Apple 기기(EarPods, 보청 모드 AirPods, iPhone·iPad·Mac·Studio Display)도 Connect 화면에 제품 그림으로 보이게 함 ([fab7be2](https://github.com/oneulddu/Retrine/commit/fab7be21fb3f8b5e73b89727d4e8aa61e40c23f1))
+* 이름을 바꾼 AirPods에서 하단 출력 그림이 일반 스피커로 비치던 문제 수정 ([#131](https://github.com/oneulddu/Retrine/issues/131)) ([76d3cfa](https://github.com/oneulddu/Retrine/commit/76d3cfab87831cb2b90a2823d0860a220e7f3962))
+* 재설계 가사에 백킹 보컬 타이밍 표시 옵션 추가 ([#135](https://github.com/oneulddu/Retrine/issues/135)) ([2d0030f](https://github.com/oneulddu/Retrine/commit/2d0030f840f58cc612227f6254298f846aeaf8f5))
+* 재설계 앨범 페이지 세로 애니메이션 커버 헤더 공간 확장 ([#132](https://github.com/oneulddu/Retrine/issues/132)) ([51ff511](https://github.com/oneulddu/Retrine/commit/51ff511fcd09cd0b68f830daa030affe2001f0ec))
+* 재설계 앨범 페이지 애니메이션 커버 상단 정렬 ([#132](https://github.com/oneulddu/Retrine/issues/132)) ([dab90b7](https://github.com/oneulddu/Retrine/commit/dab90b70b2eda90fd8e5d70f229363628cfc06c1))
+* 재설계 저장 표시에 하트 모양 추가 ([#130](https://github.com/oneulddu/Retrine/issues/130)) ([358fe57](https://github.com/oneulddu/Retrine/commit/358fe57150e01880ae862660f5ba1685581aedf2))
+* 재설계 플레이어 기기 아이콘 깜빡임 및 일반 블루투스 고착 수정 ([#131](https://github.com/oneulddu/Retrine/issues/131)) ([ae3c962](https://github.com/oneulddu/Retrine/commit/ae3c962e0af9bc4510c4ac0027e87691db79cb36))
+* 재설계 플레이어 메뉴 구성 편집과 메뉴 아이콘 토글 추가 ([#127](https://github.com/oneulddu/Retrine/issues/127)) ([c7d4707](https://github.com/oneulddu/Retrine/commit/c7d47073300580a7d5199b334ce0e4f3286080d8))
+* 재설계 플레이어 추가 버튼 모양 선택(별·Spotify 체크·하트) 추가 ([#130](https://github.com/oneulddu/Retrine/issues/130)) ([174ce11](https://github.com/oneulddu/Retrine/commit/174ce1103bdfccb2b021aa30908070e548c82f2b))
+* 카플레이 출력일 때 하단 출력 버튼과 Connect 화면에 자동차 대신 카플레이 그림을 쓰고 누를 때 자동차가 비치지 않게 함 ([b78190a](https://github.com/oneulddu/Retrine/commit/b78190a80a7dfa64988761128888bb53a77cde08))
+* 카플레이처럼 기기 음량을 쓸 수 없는 경로에서 플레이어 음량 바가 사라지지 않고 잠긴 채 보이게 함 ([33ec9ae](https://github.com/oneulddu/Retrine/commit/33ec9ae876fc857f03bf38473d8b9781219afe57))
+* 컨트롤 숨기기(제목 유지)로 가사만 남을 때 제목·커버가 위로 밀려나지 않게 고정 ([5af7b30](https://github.com/oneulddu/Retrine/commit/5af7b3087679344ee2b4cf64b88efd7260a1c988))
+
+<!-- en -->
+**English**
+
+### Fixes
+
+* Hardened edge cases for Connect routing, volume dragging, and sheet occlusion ([#131](https://github.com/oneulddu/Retrine/issues/131)) ([bc70f76](https://github.com/oneulddu/Retrine/commit/bc70f763e43b34f8077cc4dd6d87a7ee6765e8aa))
+* Prevented Spotify's previous device glyph from flashing briefly when a device disconnects on the Connect screen ([5e60272](https://github.com/oneulddu/Retrine/commit/5e60272f58b9a85dd12491898c0dcce84df71c40))
+* Fixed device glyphs not updating on the Connect screen when overlapping views counted playback indicators separately ([02383ca](https://github.com/oneulddu/Retrine/commit/02383ca9a62e24980cace7c98d4696ddb3b65e89))
+* Updated device glyphs on the Connect screen even when playback is paused and no playback indicator is shown ([2c2caf1](https://github.com/oneulddu/Retrine/commit/2c2caf12c8dce592a6b0298fd2b7d83ad6ef8eab))
+* Fixed skipping the original track and missing queue display after returning to a previous AI DJ track ([#124](https://github.com/oneulddu/Retrine/issues/124)) ([0debd67](https://github.com/oneulddu/Retrine/commit/0debd676fdc754cc3f7a59ce65abaf504d9989bf))
+* Fixed the AI DJ queue hook blocking track reordering in the standard Spotify queue ([#125](https://github.com/oneulddu/Retrine/issues/125)) ([687e80e](https://github.com/oneulddu/Retrine/commit/687e80e2d75aa335d4a1f59339200d142b9886d2))
+* Fixed missing animated covers on explicit/clean paired albums ([#133](https://github.com/oneulddu/Retrine/issues/133)) ([5ad0c92](https://github.com/oneulddu/Retrine/commit/5ad0c9218a39eef061f8a81d5f918f541fe3188f))
+* Accounted for UIKit automatic inset adjustments in Home feed inset calculations below iOS 26 ([3450ea1](https://github.com/oneulddu/Retrine/commit/3450ea14086b08f39107d9a9b92bc43f45ff1ac4))
+* Added Legacy Glass controls, alerts, sheets, and dropdown menus for iOS versions below 26 ([#136](https://github.com/oneulddu/Retrine/issues/136)) ([5dd971c](https://github.com/oneulddu/Retrine/commit/5dd971c39bf6bd879b1779c00517f25c3e57941c))
+* Added Legacy Glass Tab Bar 2.0 and mini player morph transitions for iOS versions below 26 ([#136](https://github.com/oneulddu/Retrine/issues/136)) ([c3ed4bd](https://github.com/oneulddu/Retrine/commit/c3ed4bd5d72cca8bfb0e82232e921f1a8b31587d))
+* Improved Legacy Glass headers, secondary pages, and Home layout safety below iOS 26 ([#136](https://github.com/oneulddu/Retrine/issues/136)) ([5cde946](https://github.com/oneulddu/Retrine/commit/5cde9469a7609bd41f6acc05a82ec0b424b8ed29))
+* Added Legacy Liquid Glass foundation with launch and backup recovery for iOS versions below 26 ([#136](https://github.com/oneulddu/Retrine/issues/136)) ([6f2dd18](https://github.com/oneulddu/Retrine/commit/6f2dd1861101f9f8c5459589b4572e6f2695c903))
+* Fixed NetEase and QQ Music lyrics search and lookup errors ([#126](https://github.com/oneulddu/Retrine/issues/126)) ([0dabe8b](https://github.com/oneulddu/Retrine/commit/0dabe8ba454aa15af727999bf40bca5dc8912f83))
+* Fixed animated cover bar KVO deadlock and fade flicker ([13d2c6b](https://github.com/oneulddu/Retrine/commit/13d2c6ba5355aca84a0bfebc5ff61a1c0c8f85e1))
+* Displayed product glyphs on the Connect screen for additional Apple devices modeled by the Music app (EarPods, Hearing Aid AirPods, iPhone, iPad, Mac, and Studio Display) ([fab7be2](https://github.com/oneulddu/Retrine/commit/fab7be21fb3f8b5e73b89727d4e8aa61e40c23f1))
+* Fixed renamed AirPods showing a generic speaker icon in the footer output button ([#131](https://github.com/oneulddu/Retrine/issues/131)) ([76d3cfa](https://github.com/oneulddu/Retrine/commit/76d3cfab87831cb2b90a2823d0860a220e7f3962))
+* Added a backing vocal timing display option to redesigned lyrics ([#135](https://github.com/oneulddu/Retrine/issues/135)) ([2d0030f](https://github.com/oneulddu/Retrine/commit/2d0030f840f58cc612227f6254298f846aeaf8f5))
+* Expanded portrait animated cover header space on the redesigned album page ([#132](https://github.com/oneulddu/Retrine/issues/132)) ([51ff511](https://github.com/oneulddu/Retrine/commit/51ff511fcd09cd0b68f830daa030affe2001f0ec))
+* Aligned animated covers to the top on the redesigned album page ([#132](https://github.com/oneulddu/Retrine/issues/132)) ([dab90b7](https://github.com/oneulddu/Retrine/commit/dab90b70b2eda90fd8e5d70f229363628cfc06c1))
+* Added a heart shape option for redesigned saved indicators ([#130](https://github.com/oneulddu/Retrine/issues/130)) ([358fe57](https://github.com/oneulddu/Retrine/commit/358fe57150e01880ae862660f5ba1685581aedf2))
+* Fixed redesigned player device icon flicker and getting stuck on the generic Bluetooth icon ([#131](https://github.com/oneulddu/Retrine/issues/131)) ([ae3c962](https://github.com/oneulddu/Retrine/commit/ae3c962e0af9bc4510c4ac0027e87691db79cb36))
+* Added redesigned player menu customization and a menu icon toggle ([#127](https://github.com/oneulddu/Retrine/issues/127)) ([c7d4707](https://github.com/oneulddu/Retrine/commit/c7d47073300580a7d5199b334ce0e4f3286080d8))
+* Added shape selection (star, Spotify check, heart) for the redesigned player add button ([#130](https://github.com/oneulddu/Retrine/issues/130)) ([174ce11](https://github.com/oneulddu/Retrine/commit/174ce1103bdfccb2b021aa30908070e548c82f2b))
+* Showed the CarPlay glyph instead of a car icon on the footer output button and Connect screen when playing via CarPlay, preventing the car icon from flashing on tap ([b78190a](https://github.com/oneulddu/Retrine/commit/b78190a80a7dfa64988761128888bb53a77cde08))
+* Kept the player volume bar visible in a locked state instead of hiding it on routes without device volume control such as CarPlay ([33ec9ae](https://github.com/oneulddu/Retrine/commit/33ec9ae876fc857f03bf38473d8b9781219afe57))
+* Prevented the title and cover from shifting upward when only lyrics remain in Hide Controls (Keep Title) mode ([5af7b30](https://github.com/oneulddu/Retrine/commit/5af7b3087679344ee2b4cf64b88efd7260a1c988))
+
+## [1.0.1-beta.12](https://github.com/oneulddu/Retrine/compare/v1.0.1-beta.11...v1.0.1-beta.12) (2026-12-05)
+
+
+### Fixes
+
+* Apple 기기 그림 권한·동시성·Connect 시트·하네스 보완 ([#122](https://github.com/oneulddu/Retrine/issues/122)) ([adce64c](https://github.com/oneulddu/Retrine/commit/adce64c3830c164fe5958b883ad5f307eefbbe5f))
+* DJ 이전 곡 복귀 및 대기열 전달·복구 수정 ([#124](https://github.com/oneulddu/Retrine/issues/124)) ([9a725ff](https://github.com/oneulddu/Retrine/commit/9a725ff5deda26876e3c11d07a993dac5b2266e3))
+* Fluid 배경의 visibleRect를 렌더 영역에 맞춰 잘림 수정 ([#106](https://github.com/oneulddu/Retrine/issues/106)) ([#110](https://github.com/oneulddu/Retrine/issues/110)) ([219308e](https://github.com/oneulddu/Retrine/commit/219308e1d52e52b53f51f1e09c5ffe2e7f89d0f6))
+* iOS 16 모드 설정 진입 시 클래스 이름 조회 크래시 수정 ([#120](https://github.com/oneulddu/Retrine/issues/120)) ([610d7c5](https://github.com/oneulddu/Retrine/commit/610d7c52a5b7045b19ed39226f5493c6c5b1fb9e))
+* Spotify 9.2.4 WireGuard 타깃 허용 및 검증 반영 ([d961293](https://github.com/oneulddu/Retrine/commit/d9612932d91352aec04c55521a99f5ac53183f21))
+* state.reverse 시간순·되감기 경합·재읽기 상한 보완 ([#123](https://github.com/oneulddu/Retrine/issues/123)) ([08b744a](https://github.com/oneulddu/Retrine/commit/08b744a7ff4968eb3f594958cc0ad8d20d057d5d))
+* 가로 플레이어가 덮은 세로 플레이어의 배경·클립·시각화 정지 ([#115](https://github.com/oneulddu/Retrine/issues/115)) ([#119](https://github.com/oneulddu/Retrine/issues/119)) ([0b56825](https://github.com/oneulddu/Retrine/commit/0b568256feff4444d8324c68e50cf5be12a1b8ff))
+* 가사 열기 전환 중 레이아웃 재진입으로 애니메이션이 건너뛰던 문제 수정 ([#104](https://github.com/oneulddu/Retrine/issues/104)) ([#109](https://github.com/oneulddu/Retrine/issues/109)) ([b3508fe](https://github.com/oneulddu/Retrine/commit/b3508fe26aee2481687f27f152c37a6f706add7d))
+* 가사 컨트롤 숨김 시 하단 탭이 탐색 대신 컨트롤을 복귀하도록 수정 ([#112](https://github.com/oneulddu/Retrine/issues/112)) ([#114](https://github.com/oneulddu/Retrine/issues/114)) ([a173722](https://github.com/oneulddu/Retrine/commit/a17372205ea1f7870e02e09ae474ff5ec2382e79))
+* 로드된 앨범 트랙 행에서 반복 아티스트 이름이 숨겨지지 않던 문제 수정 ([#108](https://github.com/oneulddu/Retrine/issues/108)) ([#113](https://github.com/oneulddu/Retrine/issues/113)) ([4713794](https://github.com/oneulddu/Retrine/commit/4713794bdfc8f8cf0b6ab51b46c3d2e2771d0f0e))
+* 미니 플레이어 축소와 Spotify Mix 글꼴 미적용 수정 ([#107](https://github.com/oneulddu/Retrine/issues/107)) ([#111](https://github.com/oneulddu/Retrine/issues/111)) ([fe8279f](https://github.com/oneulddu/Retrine/commit/fe8279f7819a9f4e8599b87e5957f8e8f597c3b0))
+* 일시정지 유지 동시성·게인 분리·전역 훅 제거 및 하네스 보완 ([#123](https://github.com/oneulddu/Retrine/issues/123)) ([2bd04b9](https://github.com/oneulddu/Retrine/commit/2bd04b9ca561942fa708fc5d44cd6c4fb62a0c2b))
+* 일시정지 중 다음·이전 곡으로 넘겨도 일시정지를 유지하는 설정 추가 ([#123](https://github.com/oneulddu/Retrine/issues/123)) ([b920ecc](https://github.com/oneulddu/Retrine/commit/b920ecc63841ae37f41eaa73f8b7fdcb1f6dfcac))
+* 재설계 푸터 출력 기기 아이콘 갱신·크기·별칭 처리 보완 ([#117](https://github.com/oneulddu/Retrine/issues/117)) ([59b3fd2](https://github.com/oneulddu/Retrine/commit/59b3fd2b666591badf4a19e1ba0040748fd769dc))
+* 재설계 플레이어 전환 중 CD 디스크 미표시 수정 ([#121](https://github.com/oneulddu/Retrine/issues/121)) ([547392d](https://github.com/oneulddu/Retrine/commit/547392d0965288d80ed40510bd8facba6886e020))
+* 정적 배경 잉크 최종 캡처 경합 및 완료 재샘플링 보완 ([6a524fb](https://github.com/oneulddu/Retrine/commit/6a524fb16f7b1b8dee4af76c8056eb2baf5ab008))
+* 탭바 축소 외부 스크롤 빠른 반환 및 부모 해제 크래시 수정 ([dc0d082](https://github.com/oneulddu/Retrine/commit/dc0d08205e8b27203a0de6a8b8d59c0fc809d2fe))
+* 플레이어와 Connect 시트에 연결된 Apple 기기의 제품 그림 표시 ([#122](https://github.com/oneulddu/Retrine/issues/122)) ([2d0823f](https://github.com/oneulddu/Retrine/commit/2d0823f8e350639ae5c0e109855f19f03862257f))
+
+
+### Performance
+
+* DJ 큐·수면 타이머·리캡·Safari 유휴 작업 제거 ([8cb13ec](https://github.com/oneulddu/Retrine/commit/8cb13ec19b5628f2bb795f9a094bfff7e2e5dd74))
+* 가사 저장소·PiP·잠금화면·Live Activity 전력 최적화 ([306fc14](https://github.com/oneulddu/Retrine/commit/306fc14ae3b1e5e8220d6d9f293a220595793710))
+* 네이티브 화면 CPU 최적화 및 라이프사이클 버그 수정 ([f8a8f25](https://github.com/oneulddu/Retrine/commit/f8a8f254da0b650808e24aa1f7c2a1282599844d))
+* 노래방 워커 100 Hz 폴링 제거 및 제어 타이머 파킹 ([8d952bd](https://github.com/oneulddu/Retrine/commit/8d952bd1df71581be81476f2bbf874d91c864601))
+* 리디자인 화면 CPU·배터리 최적화 및 검색 탭 전환 수정 ([bbb5e06](https://github.com/oneulddu/Retrine/commit/bbb5e06683e404dcb267b6b27574c8cf5ddb9e2d))
+* 무손실 재생 링 폴링 제거 및 스토어 이벤트 전환 ([3fb14e4](https://github.com/oneulddu/Retrine/commit/3fb14e4accea3afa77f560f8f905be2de0cf4ed2))
+
+<!-- en -->
+**English**
+
+### Fixes
+
+* Refined Apple device glyph permissions, concurrency, Connect sheet handling, and harness coverage ([#122](https://github.com/oneulddu/Retrine/issues/122)) ([adce64c](https://github.com/oneulddu/Retrine/commit/adce64c3830c164fe5958b883ad5f307eefbbe5f))
+* Fixed AI DJ previous-track return and queue forwarding and recovery ([#124](https://github.com/oneulddu/Retrine/issues/124)) ([9a725ff](https://github.com/oneulddu/Retrine/commit/9a725ff5deda26876e3c11d07a993dac5b2266e3))
+* Fixed Fluid background clipping by matching visibleRect to the render area ([#106](https://github.com/oneulddu/Retrine/issues/106)) ([#110](https://github.com/oneulddu/Retrine/issues/110)) ([219308e](https://github.com/oneulddu/Retrine/commit/219308e1d52e52b53f51f1e09c5ffe2e7f89d0f6))
+* Fixed a crash when looking up class names upon opening Mod Settings on iOS 16 ([#120](https://github.com/oneulddu/Retrine/issues/120)) ([610d7c5](https://github.com/oneulddu/Retrine/commit/610d7c52a5b7045b19ed39226f5493c6c5b1fb9e))
+* Allowed Spotify 9.2.4 as a WireGuard target and updated verification status ([d961293](https://github.com/oneulddu/Retrine/commit/d9612932d91352aec04c55521a99f5ac53183f21))
+* Refined state.reverse chronological ordering, rewind races, and reread limits ([#123](https://github.com/oneulddu/Retrine/issues/123)) ([08b744a](https://github.com/oneulddu/Retrine/commit/08b744a7ff4968eb3f594958cc0ad8d20d057d5d))
+* Stopped background, clip, and visualizer rendering on the portrait player while covered by the landscape player ([#115](https://github.com/oneulddu/Retrine/issues/115)) ([#119](https://github.com/oneulddu/Retrine/issues/119)) ([0b56825](https://github.com/oneulddu/Retrine/commit/0b568256feff4444d8324c68e50cf5be12a1b8ff))
+* Fixed skipped animations caused by layout re-entry while opening lyrics ([#104](https://github.com/oneulddu/Retrine/issues/104)) ([#109](https://github.com/oneulddu/Retrine/issues/109)) ([b3508fe](https://github.com/oneulddu/Retrine/commit/b3508fe26aee2481687f27f152c37a6f706add7d))
+* Restored hidden lyrics controls on bottom tap instead of seeking ([#112](https://github.com/oneulddu/Retrine/issues/112)) ([#114](https://github.com/oneulddu/Retrine/issues/114)) ([a173722](https://github.com/oneulddu/Retrine/commit/a17372205ea1f7870e02e09ae474ff5ec2382e79))
+* Fixed repeated artist names not hiding in loaded album track rows ([#108](https://github.com/oneulddu/Retrine/issues/108)) ([#113](https://github.com/oneulddu/Retrine/issues/113)) ([4713794](https://github.com/oneulddu/Retrine/commit/4713794bdfc8f8cf0b6ab51b46c3d2e2771d0f0e))
+* Fixed mini player collapsing and missing Spotify Mix font application ([#107](https://github.com/oneulddu/Retrine/issues/107)) ([#111](https://github.com/oneulddu/Retrine/issues/111)) ([fe8279f](https://github.com/oneulddu/Retrine/commit/fe8279f7819a9f4e8599b87e5957f8e8f597c3b0))
+* Refined keep-paused-on-skip concurrency, gain isolation, global hook removal, and harness coverage ([#123](https://github.com/oneulddu/Retrine/issues/123)) ([2bd04b9](https://github.com/oneulddu/Retrine/commit/2bd04b9ca561942fa708fc5d44cd6c4fb62a0c2b))
+* Added a setting to stay paused when skipping to the next or previous track ([#123](https://github.com/oneulddu/Retrine/issues/123)) ([b920ecc](https://github.com/oneulddu/Retrine/commit/b920ecc63841ae37f41eaa73f8b7fdcb1f6dfcac))
+* Improved redesigned footer output device icon updates, sizing, and alias handling ([#117](https://github.com/oneulddu/Retrine/issues/117)) ([59b3fd2](https://github.com/oneulddu/Retrine/commit/59b3fd2b666591badf4a19e1ba0040748fd769dc))
+* Fixed missing CD disc during redesigned player transitions ([#121](https://github.com/oneulddu/Retrine/issues/121)) ([547392d](https://github.com/oneulddu/Retrine/commit/547392d0965288d80ed40510bd8facba6886e020))
+* Fixed final capture race and completion resampling for static background ink ([6a524fb](https://github.com/oneulddu/Retrine/commit/6a524fb16f7b1b8dee4af76c8056eb2baf5ab008))
+* Fixed fast return on external scroll and parent-deallocation crash in tab bar collapse ([dc0d082](https://github.com/oneulddu/Retrine/commit/dc0d08205e8b27203a0de6a8b8d59c0fc809d2fe))
+* Displayed connected Apple device product glyphs in the player and Connect sheet ([#122](https://github.com/oneulddu/Retrine/issues/122)) ([2d0823f](https://github.com/oneulddu/Retrine/commit/2d0823f8e350639ae5c0e109855f19f03862257f))
+
+### Performance
+
+* Removed idle work in DJ queue, sleep timer, recap, and Safari integration ([8cb13ec](https://github.com/oneulddu/Retrine/commit/8cb13ec19b5628f2bb795f9a094bfff7e2e5dd74))
+* Optimized power usage for lyrics store, PiP, lock screen, and Live Activity ([306fc14](https://github.com/oneulddu/Retrine/commit/306fc14ae3b1e5e8220d6d9f293a220595793710))
+* Optimized Native UI CPU usage and fixed lifecycle bugs ([f8a8f25](https://github.com/oneulddu/Retrine/commit/f8a8f254da0b650808e24aa1f7c2a1282599844d))
+* Removed 100 Hz polling in the Sing worker and parked its control timer ([8d952bd](https://github.com/oneulddu/Retrine/commit/8d952bd1df71581be81476f2bbf874d91c864601))
+* Optimized Redesigned UI CPU and battery usage and fixed Search tab switching ([bbb5e06](https://github.com/oneulddu/Retrine/commit/bbb5e06683e404dcb267b6b27574c8cf5ddb9e2d))
+* Removed lossless playback ring polling and switched the store to events ([3fb14e4](https://github.com/oneulddu/Retrine/commit/3fb14e4accea3afa77f560f8f905be2de0cf4ed2))
+
 ## [1.0.1-beta.11](https://github.com/oneulddu/Retrine/compare/v1.0.1-beta.10...v1.0.1-beta.11) (2026-12-04)
 
 
@@ -15,6 +146,22 @@
 * 배속·피치 기억 타일·DJ 동작 검색·b18 기능 문서 반영 ([8250d62](https://github.com/oneulddu/Retrine/commit/8250d62ffd7e4f34c7995b0e9446550e4628bf32))
 * 푸터 AirPlay·기기 색상·가사 상태·배속/피치 기억 반영 ([19cc206](https://github.com/oneulddu/Retrine/commit/19cc206f38fe44b2f3c173c6bc1fe2897f88f3e2))
 * 플레이어를 닫았다 연 뒤 믹스 아트워크 전환 누락 수정 ([#91](https://github.com/oneulddu/Retrine/issues/91)) ([7b8d197](https://github.com/oneulddu/Retrine/commit/7b8d1974b9f30ea2af4b5378ded9aa930b84c2de))
+
+<!-- en -->
+**English**
+
+### Fixes
+
+* Added AI DJ queue support and Let DJ Pick ([47ea193](https://github.com/oneulddu/Retrine/commit/47ea1939c7e7b4de39ed4b9a412f0dd0315fadc1))
+* Kept player card height steady while expanding on iPad to reduce the black flash ([#98](https://github.com/oneulddu/Retrine/issues/98)) ([#103](https://github.com/oneulddu/Retrine/issues/103)) ([1bf65be](https://github.com/oneulddu/Retrine/commit/1bf65be2183fba3e8a245b08ad71e55716955415))
+* Hid the Redesigned settings search bar until pulled down ([#101](https://github.com/oneulddu/Retrine/issues/101)) ([#102](https://github.com/oneulddu/Retrine/issues/102)) ([eb2da95](https://github.com/oneulddu/Retrine/commit/eb2da955e744e895bd6803856f8095801a84a5ad))
+* Improved Safari extension link coverage and single automatic handoff ([#100](https://github.com/oneulddu/Retrine/issues/100)) ([38ccf58](https://github.com/oneulddu/Retrine/commit/38ccf5882d79e451780fea4686b52a8825544aec))
+* Added a Safari extension to open Spotify links in Retrine ([#100](https://github.com/oneulddu/Retrine/issues/100)) ([b67c53c](https://github.com/oneulddu/Retrine/commit/b67c53c8899388e690df522c527f89caff0b6703))
+* Updated compatibility for Spotify 9.2.4 alongside ad, upsell, SongDNA, and music video improvements ([4cfffcb](https://github.com/oneulddu/Retrine/commit/4cfffcb73af32dc392d8b7c9a15660c11369d76c))
+* Updated menus, grouped headers, Search camera button, Library Create, entity sorting, and Friday rings ([d15555a](https://github.com/oneulddu/Retrine/commit/d15555a007c6c0bc3b1503904d94201606487c38))
+* Added speed and pitch memory tile, DJ action search, and updated feature documentation ([8250d62](https://github.com/oneulddu/Retrine/commit/8250d62ffd7e4f34c7995b0e9446550e4628bf32))
+* Updated footer AirPlay route handling, device colors, lyrics state, and per-song speed and pitch memory ([19cc206](https://github.com/oneulddu/Retrine/commit/19cc206f38fe44b2f3c173c6bc1fe2897f88f3e2))
+* Fixed missing mix artwork transitions after closing and reopening the player ([#91](https://github.com/oneulddu/Retrine/issues/91)) ([7b8d197](https://github.com/oneulddu/Retrine/commit/7b8d1974b9f30ea2af4b5378ded9aa930b84c2de))
 
 ## [1.0.1-beta.10](https://github.com/oneulddu/Retrine/compare/v1.0.1-beta.9...v1.0.1-beta.10) (2026-12-03)
 

@@ -143,10 +143,12 @@ static void veilRun(UIView *root, NSString *page, NSString *mode, BOOL zooms, BO
         if (stretches) {
             place(0);
             CGRect restFrame = hero.frame;
+            CGFloat restTop = -[[hero valueForKey:@"topOverhang"] doubleValue];
+            HARNESS_CHECK(veilNear(CGRectGetMinY(restFrame), restTop));
             for (NSNumber *offset in @[@-40, @-100, @0, @-40, @0]) {
                 CGFloat d = offset.doubleValue;
                 place(d);
-                if (!veilNear(hero.frame.origin.y, d) ||
+                if (!veilNear(hero.frame.origin.y, restTop + d) ||
                     !veilNear(CGRectGetMaxY(hero.frame), CGRectGetMaxY(restFrame)) ||
                     !veilNear(hero.frame.size.height, restFrame.size.height - d))
                     HARNESS_FAIL(@"pull/release geometry at %@: %@, rest %@", offset,

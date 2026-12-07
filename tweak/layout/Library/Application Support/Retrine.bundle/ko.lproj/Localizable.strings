@@ -4,6 +4,8 @@
 "settings.lyrics.retry" = "다시 시도";
 "settings.lyrics.pip.open_retry" = "Spotify를 열어 다시 시도";
 
+"settings.player.model.forget" = "지정 안 함";
+"settings.player.model.title" = "%@ 모델";
 "settings.player.queue.autoplay" = "자동 재생";
 "settings.player.queue.autoplaying" = "비슷한 음악 자동 재생 중";
 "settings.player.queue.clear" = "지우기";

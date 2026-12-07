@@ -42,6 +42,8 @@ BOOL SGRPageFullCover(NSString *key);
 #define SGRKeyArtistCutOutPlay @"spotifyglass.redesign.artist.cutOutPlay"
 #define SGRKeyAccentPlay @"spotifyglass.redesign.accentPlay"
 
+typedef struct { CGFloat titleTop, playTop; } SGRHeaderPlacement;
+
 @interface SGRHeaderInfo : UIView
 // YES when anything shown changed. nil or empty hides that line.
 - (BOOL)showTitle:(NSString *)title creator:(NSString *)creator length:(NSString *)length about:(NSString *)about;
@@ -87,6 +89,8 @@ BOOL SGRPageFullCover(NSString *key);
 @property (nonatomic, copy) dispatch_block_t titleOwnerMoved;
 // The height the content wants at `width`, from the top of the title to the bottom of the description.
 - (CGFloat)contentHeightForWidth:(CGFloat)width;
+- (CGFloat)stackedContentHeightForWidth:(CGFloat)width;
+- (SGRHeaderPlacement)stackedPlacementForSize:(CGSize)size pinnedTop:(CGFloat)pinnedTop;
 - (CGFloat)titleHeightForWidth:(CGFloat)width;
 // Where the content starts, from the top; 0 keeps it on the bottom edge. Content that would then run past the
 // bottom goes back on the bottom edge.
