@@ -656,12 +656,6 @@ static void checkDetails(void) {
     CGContextRef context = UIGraphicsGetCurrentContext();
     UIColor *ink = lit ? (_inkColor ?: [UIColor colorWithWhite:1 alpha:kRedesignInkLight]) : [UIColor.secondaryLabelColor resolvedColorWithTraitCollection:traits];
     UIColor *fill = lit ? (_fillColor ?: [UIColor colorWithWhite:1 alpha:kRedesignFillLight]) : [UIColor.quaternaryLabelColor resolvedColorWithTraitCollection:traits];
-    if (shine && lit && !adds && _backdropLightness >= kShineLightBackdrop) {
-        // A small dark tint keeps the lossless badge readable on pale artwork without
-        // making its background look like the much darker details panel.
-        ink = [UIColor colorWithWhite:0.88 alpha:1];
-        fill = [UIColor colorWithWhite:0 alpha:0.16];
-    }
     [fill setFill];
     if (_redesigned) {
         // Circular corners: the Music app's edge follows a circle's, not UIBezierPath's continuous curve.
