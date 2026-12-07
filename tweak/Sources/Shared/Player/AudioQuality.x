@@ -656,11 +656,6 @@ static void checkDetails(void) {
     CGContextRef context = UIGraphicsGetCurrentContext();
     UIColor *ink = lit ? (_inkColor ?: [UIColor colorWithWhite:1 alpha:kRedesignInkLight]) : [UIColor.secondaryLabelColor resolvedColorWithTraitCollection:traits];
     UIColor *fill = lit ? (_fillColor ?: [UIColor colorWithWhite:1 alpha:kRedesignFillLight]) : [UIColor.quaternaryLabelColor resolvedColorWithTraitCollection:traits];
-    if (shine && lit && !adds && _backdropLightness >= kShineLightBackdrop) {
-        // The usual light ink can already be pure white here. Leave room for the white sweep.
-        ink = [UIColor colorWithWhite:0.80 alpha:1];
-        fill = [UIColor colorWithWhite:0 alpha:0.64];
-    }
     [fill setFill];
     if (_redesigned) {
         // Circular corners: the Music app's edge follows a circle's, not UIBezierPath's continuous curve.
