@@ -208,6 +208,7 @@ static char kGroupKey;
 @property (nonatomic, strong) UIView *source;
 @property (nonatomic, strong) NSHashTable<UIView *> *controls;
 @property (nonatomic, strong) NSMapTable<UIView *, NSNumber *> *peerAlphas;
+@property (nonatomic) void (*holdPeer)(UIView *, BOOL);
 @end
 
 @implementation SGRGlassGroup
@@ -307,6 +308,22 @@ void SGRGlassGroupMenuOpened(UIView *source, id<UIContextMenuInteractionAnimatin
     else fade();
 }
 
+void SGRGlassGroupDropdownOpened(UIView *source, void (*holdPeer)(UIView *, BOOL)) {
+    SGRGlassGroup *group = groupHolding(source);
+    UIView *holder = group.holder;
+    if (!group.pane || group.source || group.controls.count < 2 || source.window != holder.window) return;
+    group.source = source;
+    group.holdPeer = holdPeer;
+    group.peerAlphas = [NSMapTable weakToStrongObjectsMapTable];
+    for (UIView *control in group.controls) {
+        if (![source isDescendantOfView:control]) {
+            [group.peerAlphas setObject:@(control.alpha) forKey:control];
+            if (holdPeer) holdPeer(control, YES);
+        }
+    }
+    holder.hidden = YES;
+}
+
 static void slideBack(CALayer *layer, NSString *keyPath, CGFloat from, CGFloat to, BOOL additive) {
     CABasicAnimation *animation = [CABasicAnimation animationWithKeyPath:keyPath];
     animation.fromValue = @(from);
@@ -323,6 +340,8 @@ void SGRGlassGroupMenuClosed(UIView *source) {
     SGRGlassGroup *group = groupHolding(source);
     if (!group.source || group.source != source) return;
     NSMapTable<UIView *, NSNumber *> *peers = group.peerAlphas;
+    for (UIView *peer in peers) if (group.holdPeer) group.holdPeer(peer, NO);
+    group.holdPeer = NULL;
     group.source = nil;
     group.peerAlphas = nil;
     UIView *holder = group.holder, *pane = group.pane;

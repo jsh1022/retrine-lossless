@@ -75,6 +75,7 @@ UIView *SGRGlassGroupPillInside(UIView *holder, NSArray<UIView *> *controls, con
 // A menu opening from `source` (a control of a group, or a view inside one): the group's capsule goes, and its other
 // controls fade out in `animator`'s animations, each one's alpha kept. Nothing for a source in no group.
 void SGRGlassGroupMenuOpened(UIView *source, id<UIContextMenuInteractionAnimating> animator);
+void SGRGlassGroupDropdownOpened(UIView *source, void (*holdPeer)(UIView *, BOOL));
 // That menu ended, whatever ended it: the capsule is back and every other control at the alpha it had, or was given
 // through SGRGlassGroupSetAlpha while the menu was up, set at once and faded in.
 void SGRGlassGroupMenuClosed(UIView *source);

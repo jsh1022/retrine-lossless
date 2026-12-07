@@ -1,6 +1,10 @@
 // Glass panes: one UIVisualEffectView per host, kept behind the host's own content.
 #import <UIKit/UIKit.h>
 
+// This branch uses UIKit's Liquid Glass exclusively; the older opt-in legacy pane was removed.
+static inline BOOL SGUseLegacyGlass(void) { return NO; }
+static inline BOOL SGIsGlassSurface(UIView *view) { return [view isKindOfClass:UIVisualEffectView.class]; }
+
 // UIGlassEffect made the only way that resolves its material, or a dark chrome blur before iOS 26.
 UIVisualEffect *SGGlassEffect(void);
 UIVisualEffectView *SGGlassFor(UIView *host, const void *key);

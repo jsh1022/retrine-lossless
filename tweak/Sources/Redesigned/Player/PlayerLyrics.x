@@ -972,11 +972,11 @@ static void forgetPreview(void) {
 }
 @end
 
-static BOOL shouldWakeForTouch(UITouch *touch) {
+static BOOL shouldWakeForPoint(CGPoint point, UIView *touchView) {
     if (!sg_alone) return NO;
     UIView *host = sg_host;
     if (!host) return NO;
-    for (UIView *v = touch.view; v; v = v.superview) {
+    for (UIView *v = touchView; v; v = v.superview) {
         if ([v isKindOfClass:SGRSingButton.class]) return NO;
     }
     SGRPlayerLyricsOverlay *overlay = objc_getAssociatedObject(host, &kOverlayKey);
@@ -985,8 +985,13 @@ static BOOL shouldWakeForTouch(UITouch *touch) {
     if (sg_flickedAlone) return NO;
     SGRLyricsLayout l = layoutIn(host, sg_wide);
     NSNumber *bottom = l.ok ? @(CGRectGetMaxY(l.stage)) : objc_getAssociatedObject(host, &kControlsUpBottomKey);
-    if (bottom && [touch locationInView:host].y <= bottom.doubleValue) return NO;
+    if (bottom && point.y <= bottom.doubleValue) return NO;
     return YES;
+}
+
+static BOOL shouldWakeForTouch(UITouch *touch) {
+    UIView *host = sg_host;
+    return host && shouldWakeForPoint([touch locationInView:host], touch.view);
 }
 
 @interface SGRPlayerWake : UITapGestureRecognizer <UIGestureRecognizerDelegate>
@@ -1104,7 +1109,10 @@ static void armLines(SGRPlayerLyricsOverlay *overlay) {
     sg_flickedAlone = NO;
     SGRKaraokeView *lines = overlay.lines;
     lines.browsingBegan = nil;
-    lines.tapYieldsToHost = ^BOOL(UITouch *touch) { return shouldWakeForTouch(touch); };
+    lines.tapYieldsToHost = ^BOOL(CGPoint point) {
+        UIView *host = sg_host;
+        return host && shouldWakeForPoint([lines convertPoint:point toView:host], [lines hitTest:point withEvent:nil]);
+    };
     lines.browsingFlicked = ^(CGFloat velocity) { linesFlicked(velocity); };
     lines.browsingEnded = ^{ sg_flickedAlone = NO; };
 }

@@ -7,4 +7,5 @@ extern NSNotificationName const SGRConnectVolumeChangedNotification;
 #define SGRConnectEntityChanged @"SGRConnectEntityChanged"
 // YES suppresses local playback UI even when the remote entity is missing or the provider ABI is invalid.
 BOOL SGRConnectObserve(id *remoteEntity);
+BOOL SGRConnectIsPlayingRemotely(void);
 id SGRRemoteConnectEntity(void);

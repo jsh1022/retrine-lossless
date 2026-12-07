@@ -22,6 +22,7 @@
 
 // Whether this OS has the redesign's material: iOS 26 and up.
 BOOL SGRedesignAvailable(void);
+static inline BOOL SGBelowiOS26(void) { return !SGRedesignAvailable(); }
 // The redesign was on below iOS 26, and the last launch with it did not get going: this one is native.
 BOOL SGRedesignFellBack(void);
 

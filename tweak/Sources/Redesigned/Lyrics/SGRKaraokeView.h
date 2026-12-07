@@ -43,6 +43,8 @@
 // Whether a touch is on a line it would seek to when tapped (not a corner control, a bubble or the credit), for a
 // host that lets a tap on the lines stay theirs while its controls are hidden.
 - (BOOL)touchIsOnLine:(UITouch *)touch;
+// A host that overlays controls can reserve taps away from the lyric lines.
+@property (nonatomic, copy) BOOL (^tapYieldsToHost)(CGPoint point);
 // The place it shows in: its words take the size chosen for that place (LyricsLook.h), and follow a change of it at
 // once. SGRLyricsPlaceNone, the look's size, until set.
 @property (nonatomic) SGRLyricsPlace sizePlace;

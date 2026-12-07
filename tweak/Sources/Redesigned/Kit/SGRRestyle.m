@@ -8,7 +8,7 @@
 #import "SGRRefinements.h"
 #import "SGRTokens.h"
 
-static char kPlateKey, kImageObserverKey, kLayoutObserverKey, kHeldAlphaKey, kTextObserverKey;
+static char kPlateKey, kImageObserverKey, kLayoutObserverKey, kHeldAlphaKey, kDropdownPeerKey, kTextObserverKey;
 
 #pragma mark - instance subclasses
 
@@ -105,19 +105,25 @@ static void logWatch(UIView *view, SEL selector, BOOL kept, BOOL onClass) {
 // so an instance KVO observes (the player's repeat button) is held too: KVO's class passes setAlpha: on to it. Only a
 // class inside the app: a plain UILabel KVO observes answers UILabel, which must never be touched. An instance marked
 // on an earlier call is held already: callers ask on every layout pass.
-static BOOL holdAlphaOnClass(UIView *view, CGFloat alpha) {
-    NSNumber *held = objc_getAssociatedObject(view, &kHeldAlphaKey);
+static BOOL holdAlphaOnClass(UIView *view, CGFloat alpha, BOOL temporary) {
+    const void *key = temporary ? &kDropdownPeerKey : &kHeldAlphaKey;
+    NSNumber *held = objc_getAssociatedObject(view, key);
     if (held && held.doubleValue == alpha) return YES;
     BOOL spotifys = [[NSBundle bundleForClass:view.class].bundlePath hasPrefix:NSBundle.mainBundle.bundlePath];
     BOOL onClass = spotifys && overrideOnClass(view.class, @selector(setAlpha:), ^id(IMP replaced) {
         return ^(UIView *self, CGFloat given) {
-            NSNumber *hold = objc_getAssociatedObject(self, &kHeldAlphaKey);
+            NSNumber *hold = objc_getAssociatedObject(self, &kDropdownPeerKey) ?: objc_getAssociatedObject(self, &kHeldAlphaKey);
             ((void (*)(id, SEL, CGFloat))replaced)(self, @selector(setAlpha:), hold ? hold.doubleValue : given);
         };
     });
-    if (onClass) objc_setAssociatedObject(view, &kHeldAlphaKey, @(alpha), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (onClass) objc_setAssociatedObject(view, key, @(alpha), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     logWatch(view, @selector(setAlpha:), onClass, onClass);
     return onClass;
+}
+
+void SGRHideDropdownPeer(UIView *view, BOOL hide) {
+    if (hide) holdAlphaOnClass(view, 0, YES);
+    else objc_setAssociatedObject(view, &kDropdownPeerKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 #pragma mark - visibility through the ancestor chain
@@ -318,7 +324,7 @@ void SGRSuppress(UIView *view) {
     });
     // One of Spotify's Swift classes (an Encore button, whose state render sets its alpha back to 1) keeps it
     // through an override on the class, which only holds the instances marked here (holdAlphaOnClass).
-    if (!kept) holdAlphaOnClass(view, 0);
+    if (!kept) holdAlphaOnClass(view, 0, NO);
     view.alpha = 0;
     view.userInteractionEnabled = NO;
     view.accessibilityElementsHidden = YES;
@@ -326,7 +332,7 @@ void SGRSuppress(UIView *view) {
 
 void SGRKeepOpaque(UIView *view) {
     if (!view) return;
-    holdAlphaOnClass(view, 1);
+    holdAlphaOnClass(view, 1, NO);
     if (view.alpha != 1) view.alpha = 1;
 }
 

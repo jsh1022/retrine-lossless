@@ -2186,6 +2186,7 @@ static BOOL cornerControlShown(UIView *view) {
 
 - (void)tapped:(UITapGestureRecognizer *)tap {
     [self stir];
+    if (self.tapYieldsToHost && self.tapYieldsToHost([tap locationInView:self])) return;
     if (cornerControlShown(_extrasBox) && CGRectContainsPoint(_extrasBox.frame, [tap locationInView:self])) return;
     if (_status.showsNote && _statusBox.userInteractionEnabled && CGRectContainsPoint(_statusBox.frame, [tap locationInView:self])) return;
     if (cornerControlShown(_sing) && [_sing pointInside:[tap locationInView:_sing] withEvent:nil]) return;
