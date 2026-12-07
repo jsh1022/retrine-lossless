@@ -324,6 +324,11 @@ void SGRPlayerPaintCover(UIView *stack);
 #define SGRKeyPlayerMusicIcons @"spotifyglass.redesign.player.musicIcons"
 #define SGRKeyPlayerLitDevice @"spotifyglass.redesign.player.litDevice"
 void SGRPlayerRefreshConnect(void);
+// Connected Apple product glyph resolution shared by the player footer and Connect sheet.
+NSString *SGRPlayerLocalProductSymbol(void);
+NSString *SGRPlayerBluetoothProductSymbol(NSUInteger product);
+void SGRPlayerWatchProduct(UIViewController *sheet, BOOL visible);
+extern NSNotificationName const SGRLocalProductChanged;
 // What one of the redesign's footer buttons draws (PlayerFooter.x): its own symbol while the switch above is on; while
 // it is off, Spotify's Encore glyph `encoreName` ("quote", "quoteActive" or "queue") in its place, in the
 // symbol's color, the symbol hidden. Asked on every pass of the footer, so the switch reaches it live; hands back the
@@ -334,6 +339,7 @@ UIView *SGRPlayerFooterGlyph(SGRGlyphButton *button, NSString *encoreName);
 // Player page (PlayerSettings.m), so the open player follows without a restart. Watching a view again changes nothing.
 void SGRPlayerWatchLook(UIView *unitView);
 void SGRPlayerLookChanged(void);
+void SGRPlayerMusicIconsChanged(void);
 
 // Shuffle and repeat left out of the controls (PlayerControls.x), each on its own switch under Hide on the player, the
 // way the Music app keeps them off its main controls. Off until switched on, read at launch. The buttons go by alpha

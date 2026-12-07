@@ -2,9 +2,11 @@
 // service again rather than caching an unlabelled callback's value across a device switch.
 #import <objc/runtime.h>
 #import <stdatomic.h>
+#import <os/lock.h>
 #import "Core/SGCore.h"
 #import "Player.h"
 #import "PlayerConnectVolume.h"
+#import "PlayerRouteModel.h"
 
 @protocol SGRConnectEntity <NSObject>
 - (BOOL)isSelf;
@@ -38,6 +40,8 @@
 NSNotificationName const SGRConnectVolumeChangedNotification = @"SGRConnectVolumeChangedNotification";
 static __weak id<SGRConnectVolume> sg_volume;
 static __weak id<SGRConnectAggregator> sg_aggregator;
+static os_unfair_lock sg_aggregatorLock = OS_UNFAIR_LOCK_INIT;
+static BOOL sg_aggregatorSeen;
 static _Atomic uint64_t sg_providerIngress;
 static uint64_t sg_installedProvider;
 static BOOL sg_capable;
@@ -152,10 +156,16 @@ static void provideVolume(id volume) {
 
 static void provideAggregator(id aggregator, uint64_t generation) {
     onMain(^{
-        if (generation < sg_installedProvider) return;
+        if (generation < sg_installedProvider) {
+            [NSNotificationCenter.defaultCenter postNotificationName:SGRConnectEntityChanged object:nil];
+            return;
+        }
         sg_installedProvider = generation;
         BOOL valid = !aggregator || matchesContract(object_getClass(aggregator), @protocol(SGRConnectAggregator));
+        os_unfair_lock_lock(&sg_aggregatorLock);
+        sg_aggregatorSeen = YES;
         sg_aggregator = valid ? aggregator : nil;
+        os_unfair_lock_unlock(&sg_aggregatorLock);
         [NSNotificationCenter.defaultCenter postNotificationName:SGRConnectEntityChanged object:nil];
         if (!sg_capable) return;
         if (!valid) { sg_capable = NO; sg_volume = nil; }
@@ -182,6 +192,7 @@ static void provideAggregator(id aggregator, uint64_t generation) {
 %hook _TtC22Connect_AggregatorImpl24ConnectAggregatorService
 - (id)provideConnectAggregatorLegacyAPI {
     uint64_t generation = atomic_fetch_add_explicit(&sg_providerIngress, 1, memory_order_relaxed) + 1;
+    SGRAppleProductsInvalidate();
     id aggregator = %orig;
     provideAggregator(aggregator, generation);
     return aggregator;
@@ -189,11 +200,16 @@ static void provideAggregator(id aggregator, uint64_t generation) {
 %end
 %hook _TtC18Connect_VolumeImpl21AggregatorEventSource
 - (void)aggregator:(id)aggregator didUpdateActiveConnectEntity:(id)entity {
+    os_unfair_lock_lock(&sg_aggregatorLock);
+    id installed = sg_aggregator;
+    BOOL current = !sg_aggregatorSeen || (installed && installed == aggregator);
+    if (current) SGRAppleProductsInvalidate();
+    os_unfair_lock_unlock(&sg_aggregatorLock);
     %orig;
+    if (!current) return;
     onMain(^{
-        if (aggregator != sg_aggregator) return;
         [NSNotificationCenter.defaultCenter postNotificationName:SGRConnectEntityChanged object:nil];
-        if (sg_capable) volumeChanged();
+        if (aggregator == sg_aggregator && sg_capable) volumeChanged();
     });
 }
 %end
