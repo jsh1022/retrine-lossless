@@ -279,7 +279,11 @@ static UIViewController *modSettingsPage(void) {
     SGModRow *stats = foundBy(pageRow(SGL(@"settings.main.listening_stats.title", @"Listening stats"), @"chart.bar.fill", UIColor.systemBlueColor, ^UIViewController *{ return SGListeningStatsPage(); }),
         namedFor(@"listeningstats"), SGL(@"settings.search.listening_stats.keywords", @"statistics history top songs streaks charts"));
     stats.value = ^NSString *{ return SGListeningStatsSummary(); };
-    [sections addObject:SGSection(SGL(@"settings.main.audio.header", @"Audio & playback"), @[audioEffects, sing, autoMix, playback, stats])];
+    SGModRow *lossless = foundBy(pageRow(SGL(@"settings.main.lossless.title", @"Lossless sources"), @"waveform.path", UIColor.systemBlueColor,
+        ^UIViewController *{ return SGLosslessSettingsPage(); }), namedFor(@"losslesssources"),
+        SGL(@"settings.search.lossless.keywords", @"FLAC ALAC addon source provider quality authentication"));
+    lossless.value = ^NSString *{ return onOff(SGFlag(SGKeyLossless, NO)); };
+    [sections addObject:SGSection(SGL(@"settings.main.audio.header", @"Audio & playback"), @[audioEffects, sing, autoMix, playback, lossless, stats])];
 
     SGModRow *lock = foundBy(pageRow(SGL(@"settings.main.lock_screen.title", @"Lock screen"), @"lock.iphone", SGColorRGB(0x32ADE6), ^UIViewController *{ return SGLockScreenWidgetPage(); }),
         namedFor(@"lockscreen"), SGL(@"settings.search.lock_screen.keywords", @"lock screen wallpaper moving artwork lyrics widget"));

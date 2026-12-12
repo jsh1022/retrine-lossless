@@ -23,6 +23,7 @@
 #import "Native/Player/NowPlaying.h"
 #import "Shared/LiveActivity/LiveActivity.h"
 #import "Shared/Lossless/SGLossless.h"
+#import "Shared/AudioSources/SGAddons.h"
 #import "Shared/LocalFiles/LocalAudioImport.h"
 #import "Redesigned/Lyrics/LyricsText.h"
 #import "Redesigned/Lyrics/LyricsLook.h"
@@ -300,3 +301,5 @@ UIViewController *SGPlayerSettingsPage(void) {
     page.tiles = YES;
     return page;
 }
+
+UIViewController *SGLosslessSettingsPage(void) { return SGAudioSourcesPage(); }

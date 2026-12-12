@@ -1,4 +1,4 @@
-// Lossless: a local FLAC or ALAC file of the same recording plays in place of Spotify's sound.
+// Lossless: a local FLAC, ALAC or WAV/AIFF PCM file of the same recording replaces Spotify's sound.
 //
 //     SGLosslessEngine.m   finds where Spotify plays in the file by matching its sound, and swaps the file in
 //     SGLosslessStore.m    which file belongs to which Spotify track
@@ -10,10 +10,28 @@
 #define SGKeyLossless @"spotifyglass.lossless"   // off unless set
 
 NS_ASSUME_NONNULL_BEGIN
-// Off the main and render threads; blocks about 4 s while it records Spotify's sound. Decodes `path` once and keeps
-// it until another path or SGLosslessStop(YES). The search looks within 8 s of hintSeconds, or the whole file when
-// hintSeconds is negative. Nil with *error when Spotify's sound does not match the file or the source changed.
+// Install original-audio capture before addon download finishes; no I/O or wait.
+void SGLosslessBeginCapture(void);
+// Asynchronous bounded prefix predecode of one complete, immutable upcoming file.
+void SGLosslessPrepareNext(NSString *_Nullable path, double rate);
+// Off main/render: bounded source-rate stereo predecode, before changing the wired output.
+BOOL SGLosslessPrepareOutputBuffer(NSString *path, double rate, double hintSeconds, uint64_t expectedEpoch);
+// Off main/render. Reuses recent uninterrupted original audio, collecting only the missing part of 3 s.
+// Decodes the hint's +/-2 s neighborhood first; failure widens to +/-8 s, then the existing broad search. Complete files may
+// search globally; growing FLAC expands only to +/-32 s. Retains the decoded window until another path or Stop(YES). Nil with *error when Spotify's sound does not match the file or the source changed.
 NSDictionary *_Nullable SGLosslessAnchor(NSString *path, double hintSeconds, NSString *_Nullable *_Nonnull error);
+typedef NS_ENUM(NSInteger, SGLosslessPreparationPhase) {
+    SGLosslessPhaseCapture, SGLosslessPhaseDecode, SGLosslessPhaseMatch, SGLosslessPhaseReconnect,
+};
+// Progress runs on the serial anchor worker, never on render. The original API remains available.
+NSDictionary *_Nullable SGLosslessAnchorWithProgress(NSString *path, double hintSeconds,
+    void (^_Nullable progress)(SGLosslessPreparationPhase phase), NSString *_Nullable *_Nonnull error);
+// Same-recording reconnect: reports are only a search hint; fresh audio must validate the mapping.
+NSDictionary *_Nullable SGLosslessAnchorForTrack(NSString *path, NSString *trackIdentity,
+    double hintSeconds, uint64_t hintHostTime, void (^_Nullable progress)(SGLosslessPreparationPhase phase),
+    NSString *_Nullable *_Nonnull error);
+// Any thread. A hard recording/file/route change immediately revokes cached proof.
+void SGLosslessForgetAlignment(void);
 // Arms observation before reading source state. On Unknown, retains onFirstSounding for a single
 // Unknown -> Sounding wake of that lifetime; the callback returns YES if it takes over the observer.
 SGPlayerSourceState SGLosslessObserveSource(uint64_t *_Nullable lifetime, BOOL (^_Nullable onFirstSounding)(uint64_t lifetime));
@@ -35,4 +53,8 @@ NSDictionary *_Nullable SGLosslessCheck(NSString *_Nullable *_Nonnull error);
 void SGLosslessStop(BOOL release);
 // Whether the file plays now: anchored, and nothing has changed the source since.
 BOOL SGLosslessPlaying(void);
+// Immutable decoder measurements (not provider hints); safe on main, no audio capture or I/O.
+NSDictionary *SGLosslessSourceInfo(void);
+// Whether this output actually received external frames within the last half second.
+BOOL SGLosslessRendering(void);
 NS_ASSUME_NONNULL_END

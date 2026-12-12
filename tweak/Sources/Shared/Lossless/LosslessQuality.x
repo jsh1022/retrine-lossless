@@ -7,7 +7,6 @@
 
 #define SGKeyLosslessSavedQuality @"spotifyglass.lossless.savedQuality"   // [cellular, Wi-Fi] while lowered
 static const NSInteger kLowest = 1;
-static BOOL sg_pending, sg_lower;
 
 static BOOL qualityAPI(SPTPreferences *preferences) {
     if (!preferences) return NO;
@@ -46,9 +45,6 @@ BOOL SGSetStreamQuality(NSInteger metered, NSInteger nonMetered) {
 }
 
 void SGLosslessLowerQuality(BOOL lower) {
-    sg_lower = lower;
-    sg_pending = SGSpotifyPreferences() == nil;
-    if (sg_pending) return;
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
     NSArray<NSNumber *> *saved = [defaults arrayForKey:SGKeyLosslessSavedQuality];
     NSInteger metered, nonMetered;
@@ -62,28 +58,5 @@ void SGLosslessLowerQuality(BOOL lower) {
         if (metered == kLowest && nonMetered == kLowest) SGSetStreamQuality(saved[0].integerValue, saved[1].integerValue);
         [defaults removeObjectForKey:SGKeyLosslessSavedQuality];
         SGLog(@"lossless: Spotify's quality back to %ld, %ld", (long)saved[0].integerValue, (long)saved[1].integerValue);
-    }
-}
-
-// The preferences owner reads playbackSpeed on main to detect the first loaded settings.
-// Run after its getter returns so SGSpotifyPreferences() already exposes the loaded object.
-%group LosslessPreferencesReady
-%hook _TtC31Preferences_CorePreferencesImpl28SPTPreferencesImplementation
-- (NSInteger)playbackSpeed {
-    NSInteger speed = %orig;
-    if (speed > 0 && NSThread.isMainThread && sg_pending) {
-        sg_pending = NO;
-        dispatch_async(dispatch_get_main_queue(), ^{ SGLosslessLowerQuality(sg_lower); });
-    }
-    return speed;
-}
-%end
-%end
-
-%ctor {
-    if (!SGHidden(SGKeyLossless)) return;
-    Class cls = NSClassFromString(@"_TtC31Preferences_CorePreferencesImpl28SPTPreferencesImplementation");
-    if (SGWGMethodMatches(class_getInstanceMethod(cls, @selector(playbackSpeed)), @encode(NSInteger), @[])) {
-        %init(LosslessPreferencesReady);
     }
 }

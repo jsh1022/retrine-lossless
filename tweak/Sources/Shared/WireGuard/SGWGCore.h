@@ -54,6 +54,9 @@ BOOL SGWGIsSupportedOS(void);
 BOOL SGWGIsSupportedVersion(void);
 SGWGState SGWGCurrentState(void);
 BOOL SGWGActiveThisLaunch(void);
+#define SGWGKeyAmazonOnly @"spotifyglass.sources.wireguard.amazonOnly"
+BOOL SGWGAmazonOnlyThisLaunch(void);
+id _Nullable SGWGCreateAmazonProxyConfig(void);
 BOOL SGWGReady(void);
 BOOL SGWGGuardsInstalled(void);
 BOOL SGWGAdmissionReady(void);

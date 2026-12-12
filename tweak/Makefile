@@ -52,7 +52,7 @@ spotifyglass_CFLAGS := -fobjc-arc -ISources -DSG_VERSION=\"$(SG_VERSION)\"
 # SG_DRIVER=1 for those, and every other build (make release, the release workflow's .deb) leaves it out.
 SG_DRIVER ?= 0
 spotifyglass_CFLAGS += -DSG_DRIVER=$(SG_DRIVER)
-spotifyglass_FRAMEWORKS := UIKit CoreBluetooth QuartzCore UniformTypeIdentifiers PhotosUI MediaPlayer CoreImage AudioToolbox AVFoundation AVKit CoreMedia CoreVideo CoreHaptics Accelerate CoreMotion CoreML CoreText OSLog Metal ReplayKit
+spotifyglass_FRAMEWORKS := UIKit CoreBluetooth QuartzCore UniformTypeIdentifiers PhotosUI MediaPlayer CoreImage AudioToolbox AVFoundation AVKit CoreMedia CoreVideo CoreHaptics Accelerate CoreMotion CoreML CoreText OSLog Metal ReplayKit Network Security WebKit
 # zlib unpacks KuGou's KRC lyrics (Shared/LyricsSources/KuGou.m).
 spotifyglass_LIBRARIES := z sqlite3
 spotifyglass_FRAMEWORKS += Vision
@@ -65,6 +65,12 @@ spotifyglass_LOGOS_DEFAULT_GENERATOR := internal
 # it is a prerequisite of the link and linked in; only the two files using it see its headers.
 SG_AUDIO := ../vendor/audio
 spotifyglass_OBJ_FILES := $(SG_AUDIO)/build/ios/libsgaudio.a
+SG_HOSTED_MEDIA := ../vendor/hosted-media
+SG_HOSTED_LIB := $(SG_HOSTED_MEDIA)/build/ios/install/lib
+spotifyglass_OBJ_FILES += $(SG_HOSTED_LIB)/libavformat.a $(SG_HOSTED_LIB)/libavcodec.a $(SG_HOSTED_LIB)/libavutil.a
+Sources/Shared/AudioSources/SGHostedMedia.m_CFLAGS := -isystem $(SG_HOSTED_MEDIA)/build/ios/install/include
+$(SG_HOSTED_LIB)/libavformat.a $(SG_HOSTED_LIB)/libavcodec.a $(SG_HOSTED_LIB)/libavutil.a &:
+	@bash $(SG_HOSTED_MEDIA)/build.sh
 Sources/Shared/AudioEffects/SGDSPCrossfeed.m_CFLAGS := -isystem $(SG_AUDIO)/libbs2b
 Sources/Shared/AudioEffects/SGDSPLiveprog.m_CFLAGS := -isystem $(SG_AUDIO)/wdl/eel2
 
