@@ -66,7 +66,7 @@
 static const CGFloat kHairline = 0.5;
 // Between the end of the title's text and the badge drawn after it.
 static const CGFloat kBadgeGap = 4;
-static const CGFloat kCountTextGap = 8, kAlbumCountActionInset = 5, kAlbumCountMenuInset = 3;
+static const CGFloat kCountTextGap = 8, kAlbumCountActionInset = 3, kAlbumCountMenuInset = 2;
 
 static char kRowKey, kSubtitleKey, kLineKey, kTitleKey, kBadgeKey, kAgeBadgeKey, kArtistKey, kChangeKey, kRowSizeKey;
 static char kAlbumKey, kMenuKey, kCountKey, kCountChangeKey;
@@ -978,7 +978,9 @@ static void drawTrackCount(UIView *cell, UIView *row, UILabel *title, UIView *su
     CGRect menuFrame = [row convertRect:menu.bounds fromView:menu];
     CGFloat height = ceil(trackCountFont().lineHeight);
     CGFloat scale = row.window.screen.scale ?: UIScreen.mainScreen.scale;
-    CGFloat y = round((CGRectGetMidY(row.bounds) - height / 2) * scale) / scale;
+    // Anchor the count to the row's ⋯ button. Some playlist rows grow to hold a note card;
+    // centering in the expanded row puts the count over that note instead of beside the track.
+    CGFloat y = round((CGRectGetMidY(menuFrame) - height / 2) * scale) / scale;
     CGFloat x = rtl ? CGRectGetMaxX(menuFrame) - menuInset : CGRectGetMinX(menuFrame) + menuInset - width;
     CGRect frame = CGRectMake(x, y, width, height);
     NSArray<UIView *> *actions = countActions(menu, row, menuFrame, rtl);
