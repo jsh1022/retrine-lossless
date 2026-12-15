@@ -1,5 +1,6 @@
 // The two component identifiers and the two RetrievalRowKit classes occur in all three supported IPAs.
 #import "Core/SGCore.h"
+#import "Shared/Player/NowPlayingExtras.h"
 #import "SGRAccent.h"
 #import "SGRTokens.h"
 
@@ -232,6 +233,7 @@ void SGRRefreshExplicitBadges(void) {
     if (next == style) return;
     BOOL discover = style == SGRExplicitBadgeSpotify;
     style = next;
+    SGNowPlayingSetHideExplicit(style == SGRExplicitBadgeHidden);
     for (UIView *view in badges.allObjects) applyBadge(view);
     if (discover) {
         installBadgeHooks();
@@ -306,6 +308,7 @@ static void installBadgeHooks(void) {
 %ctor {
     if (!SGRedesignedUI()) return;
     style = SGRExplicitBadgeStyleNow();
+    SGNowPlayingSetHideExplicit(style == SGRExplicitBadgeHidden);
     if (style) installBadgeHooks();
     [NSNotificationCenter.defaultCenter addObserverForName:NSUserDefaultsDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
         dispatch_async(dispatch_get_main_queue(), ^{ SGPrefsChanged(); SGRRefreshExplicitBadges(); });

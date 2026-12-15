@@ -10,6 +10,19 @@
 // `extras` nil or empty clears the owner's. Main thread.
 void SGNowPlayingSetExtras(NSString *owner, NSDictionary *extras, NSString *title);
 
+// Clears the owner's stored extras for a transition to `nextTitle` without resending while the live
+// info still belongs to the outgoing track. Main thread.
+void SGNowPlayingClearExtrasForTrack(NSString *owner, NSString *nextTitle);
+
+// Omits MPMediaItemPropertyIsExplicit from now-playing publications while `hide` is YES, and updates
+// live info when the value changes. Main thread.
+void SGNowPlayingSetHideExplicit(BOOL hide);
+
 // Coalesced after now-playing setters finish, on main, even for paused tracks. An extras resend does
 // not emit this notification: consumers may publish recovered artwork without a setter/resend loop.
 FOUNDATION_EXPORT NSNotificationName const SGNowPlayingInfoDidChangeNotification;
+
+// Runs `work` on the current thread while suppressing SGNowPlayingInfoDidChangeNotification for
+// self-originated now-playing resends. Clock tracking, extras injection and concurrent setters on
+// other threads are unaffected.
+void SGNowPlayingSuppressInfoChange(void (^work)(void));

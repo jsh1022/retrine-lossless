@@ -7,8 +7,22 @@
 #import "SGSettingsIndex.h"
 #import "SGPageStyle.h"
 #import "Core/SGCore.h"
+#import <stdatomic.h>
 
 static char kSearchKey;
+
+// Retrine preferences that can affect visible rows, excluding search recents so Spotify's own defaults writes
+// and recent-item updates never tear down the active search index.
+static NSDictionary<NSString *, id> *retrinePrefsSnapshot(void) {
+    NSString *domain = NSBundle.mainBundle.bundleIdentifier;
+    NSDictionary *source = domain ? [NSUserDefaults.standardUserDefaults persistentDomainForName:domain] : nil;
+    if (!source) source = NSUserDefaults.standardUserDefaults.dictionaryRepresentation;
+    NSMutableDictionary<NSString *, id> *prefs = [NSMutableDictionary dictionary];
+    [source enumerateKeysAndObjectsUsingBlock:^(NSString *key, id value, BOOL *stop) {
+        if ([key hasPrefix:@"spotifyglass."] && ![key isEqualToString:SGKeySearchRecents]) prefs[key] = value;
+    }];
+    return prefs;
+}
 
 @interface SGSettingsResults : SGPage <UISearchResultsUpdating, UISearchControllerDelegate>
 @property (nonatomic, weak) SGModPage *owner;
@@ -42,6 +56,11 @@ static char kSearchKey;
     UILabel *_none;
     id _defaultsObserver;
     SGSettingsHit *_selection;
+    NSDictionary<NSString *, id> *_prefsSnapshot;
+    BOOL _prefsDirty;
+    BOOL _reloadScheduled;
+    NSUInteger _reloadToken;
+    atomic_bool _defaultsCheckPending;
 }
 
 - (instancetype)init {
@@ -49,12 +68,11 @@ static char kSearchKey;
     __weak typeof(self) weakSelf = self;
     _defaultsObserver = [NSNotificationCenter.defaultCenter addObserverForName:NSUserDefaultsDidChangeNotification object:nil queue:nil
         usingBlock:^(NSNotification *note) {
+            __strong SGSettingsResults *strongSelf = weakSelf;
+            if (!strongSelf) return;
+            if (atomic_exchange_explicit(&strongSelf->_defaultsCheckPending, true, memory_order_acq_rel)) return;
             dispatch_async(dispatch_get_main_queue(), ^{
-                // A switch flipped outside the results can hide or show a row, so the pages are read again. The recents
-                // are one of the things written this way and need no re-read, but they come
-                // with the same write, and a results table that is not up needs no index at all.
-                if (!weakSelf.keysUp) return;
-                [weakSelf readPages];
+                [weakSelf handleDefaultsChanged];
             });
         }];
     return self;
@@ -65,13 +83,22 @@ static char kSearchKey;
     [NSNotificationCenter.defaultCenter removeObserver:_defaultsObserver];
 }
 
-// The field is closed or its page is off screen: nothing more is built, and opening it again reads the pages afresh,
-// since a switch flipped meanwhile may have moved a row.
-- (void)viewDidDisappear:(BOOL)animated {
-    [super viewDidDisappear:animated];
-    [_index stop];
-    _index = nil;
-    _shownQuery = nil;
+- (void)handleDefaultsChanged {
+    atomic_store_explicit(&_defaultsCheckPending, false, memory_order_release);
+    if (!_index) return;
+    NSDictionary<NSString *, id> *current = retrinePrefsSnapshot();
+    if ([current isEqualToDictionary:_prefsSnapshot]) return;
+    _prefsSnapshot = current;
+    if (self.keysUp) [self readPages];
+    else _prefsDirty = YES;
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    if (_prefsDirty && _index) {
+        _prefsDirty = NO;
+        [self readPages];
+    }
 }
 
 // The field is showing its results, over its page.
@@ -100,8 +127,12 @@ static char kSearchKey;
     _query = [query copy];
     // A field nobody typed in reads the pages only when it has stored places to find among them; a typed query
     // matches the pages read before it as they are, and the pages still to be read join them.
-    if (!_index && (query.length || SGSearchRecents().count)) [self readPages];
-    else [self showResults];
+    if ((!_index || _prefsDirty) && (query.length || SGSearchRecents().count)) {
+        _prefsDirty = NO;
+        [self readPages];
+    } else {
+        [self showResults];
+    }
 }
 
 #pragma mark - the table
@@ -132,28 +163,64 @@ static char kSearchKey;
 // flipped elsewhere comes or goes. What is read stays shown while it is read again.
 - (void)readPages {
     [_index stop];
+    _reloadScheduled = NO;
+    _reloadToken++;
+    _prefsDirty = NO;
+    _prefsSnapshot = retrinePrefsSnapshot();
     _index = [SGSettingsIndex new];
     __weak typeof(self) weakSelf = self;
-    _index.grew = ^{ [weakSelf showResults]; };
+    _index.grew = ^{ [weakSelf scheduleShowResults]; };
     [_index startWithRoot:self.owner];
     [self showResults];
     [_index scheduleStep];
 }
 
-// What the pages read so far hold, shown at once, and again as each pass adds to it. A field with nothing typed
+// Coalesce intermediate index steps so opening search does not reload the table on every page pass,
+// while flushing immediately when indexing completes.
+- (void)scheduleShowResults {
+    if (!_index.running) {
+        _reloadScheduled = NO;
+        _reloadToken++;
+        [self showResults];
+        return;
+    }
+    if (_reloadScheduled) return;
+    _reloadScheduled = YES;
+    NSUInteger token = ++_reloadToken;
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(50 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+        __strong SGSettingsResults *strongSelf = weakSelf;
+        if (!strongSelf || !strongSelf->_reloadScheduled || strongSelf->_reloadToken != token) return;
+        strongSelf->_reloadScheduled = NO;
+        if (strongSelf->_index) [strongSelf showResults];
+    });
+}
+
+// What the pages read so far hold, shown at once, and again as passes add to it. A field with nothing typed
 // shows the recent places alone, and says nothing when there are none.
 - (void)showResults {
+    _reloadScheduled = NO;
+    _reloadToken++;
     BOOL newQuery = ![(_shownQuery ?: @"") isEqualToString:_query ?: @""];
     _shownQuery = [_query copy];
+    NSArray<SGSettingsHit *> *nextHits;
+    NSArray<SGSettingsHit *> *nextRecents;
     if (_query.length) {
-        _hits = [_index hitsForQuery:_query];
-        _recents = @[];
+        nextHits = [_index hitsForQuery:_query] ?: @[];
+        nextRecents = @[];
     } else {
-        _hits = @[];
-        _recents = [_index recentHits];
+        nextHits = @[];
+        nextRecents = [_index recentHits] ?: @[];
     }
     // "No Results" only once every page has been read: before that, the rows a later pass brings are still coming.
-    self.tableView.backgroundView = _query.length && !_hits.count && !_index.running ? _none : nil;
+    UIView *nextBackground = _query.length && !nextHits.count && !_index.running ? _none : nil;
+    if (!newQuery && [_hits isEqualToArray:nextHits] && [_recents isEqualToArray:nextRecents]
+        && self.tableView.backgroundView == nextBackground) {
+        return;
+    }
+    _hits = nextHits;
+    _recents = nextRecents;
+    self.tableView.backgroundView = nextBackground;
     [self.tableView reloadData];
     // A new query reads from its best match down; a pass that adds to the same one leaves the page where it is.
     if (newQuery && _hits.count) self.tableView.contentOffset = CGPointMake(0, -self.tableView.contentInset.top);
@@ -234,6 +301,15 @@ static char kSearchKey;
 - (void)didDismissSearchController:(UISearchController *)search {
     SGSettingsHit *hit = _selection;
     _selection = nil;
+    if (!search.active) {
+        [_index stop];
+        _index = nil;
+        _shownQuery = nil;
+        _prefsSnapshot = nil;
+        _prefsDirty = NO;
+        _reloadScheduled = NO;
+        _reloadToken++;
+    }
     SGModPage *owner = self.owner;
     UINavigationController *nav = owner.navigationController;
     if (!hit || search.active || (nav ? nav.topViewController != owner : !owner.viewIfLoaded.window)) return;
@@ -243,6 +319,7 @@ static char kSearchKey;
         return;
     }
     if (!hit.opens && [page isKindOfClass:SGModPage.class]) [(SGModPage *)page revealRowTitled:hit.title];
+    SGMarkVisitedPageSeen(page);
     SGShowPage(owner, page);
 }
 

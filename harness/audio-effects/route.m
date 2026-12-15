@@ -6,11 +6,40 @@
 // Every line prints ok or FAIL; the exit status is the number of failures. The settings live in the check's
 // own defaults domain, cleared before and after.
 #import <Foundation/Foundation.h>
+#import <objc/runtime.h>
 #import "AudioEffects.h"
 #import "AudioEffectsApply.h"
 #import "AudioEffectsPresets.h"
 
 static int failures;
+static NSString *suite;
+static NSString *dieAfterWritingKey;
+static BOOL tracingWrites, tracingFactory, sawApplyValues, sawManualLoader;
+static int writes, balanceWrites, masterWrites;
+
+static void writeKey(NSString *key) {
+    if (!tracingWrites) return;
+    writes++;
+    balanceWrites += [key isEqual:SGKeyAudioOutputBalance];
+    masterWrites += [key isEqual:SGKeyDSP];
+}
+
+@interface RouteDefaults : NSUserDefaults
+@end
+@implementation RouteDefaults
+- (void)setObject:(id)value forKey:(NSString *)key {
+    writeKey(key);
+    [super setObject:value forKey:key];
+    if ([key isEqual:dieAfterWritingKey]) {
+        [self synchronize];
+        fflush(stdout);
+        _exit(failures);
+    }
+}
+- (void)removeObjectForKey:(NSString *)key { writeKey(key); [super removeObjectForKey:key]; }
+- (void)setBool:(BOOL)value forKey:(NSString *)key { writeKey(key); [super setBool:value forKey:key]; }
+- (void)setDouble:(double)value forKey:(NSString *)key { writeKey(key); [super setDouble:value forKey:key]; }
+@end
 
 static void check(BOOL ok, NSString *what) {
     printf("%s %s\n", ok ? "ok  " : "FAIL", what.UTF8String);
@@ -25,6 +54,11 @@ static int appliesWithBaseline, appliesWithoutBaseline;
 static int dieAtApply, appliesToDeath;
 void SGDSPApply(NSString *effect) {
     if (!countApplies) return;
+    if (tracingFactory) {
+        NSString *stack = [NSThread.callStackSymbols componentsJoinedByString:@"\n"];
+        sawApplyValues |= [stack containsString:@" SGDSPApplyValues +"];
+        sawManualLoader |= [stack containsString:@" SGDSPLoadBuiltInPreset +"];
+    }
     if ([NSUserDefaults.standardUserDefaults objectForKey:SGKeyDSPOutputBaseline]) appliesWithBaseline++;
     else appliesWithoutBaseline++;
     if (dieAtApply && appliesWithBaseline && ++appliesToDeath == dieAtApply) {
@@ -109,6 +143,12 @@ static int killedOnMapped(BOOL first) {
     return failures;
 }
 
+static void useLegacyBaseline(void) {
+    NSMutableDictionary *legacy = [baseline() mutableCopy];
+    [legacy removeObjectForKey:@"preset"];
+    [NSUserDefaults.standardUserDefaults setObject:legacy forKey:SGKeyDSPOutputBaseline];
+}
+
 // The user edits on a mapped output, the launch is killed, and the next one starts on the same output: the edits
 // and the baseline stay, nothing is applied; leaving then keeps the edits, which differ from the digest.
 static int editedOnMapped(BOOL first) {
@@ -118,6 +158,7 @@ static int editedOnMapped(BOOL first) {
         userValues();
         SGAutoEqOutputChanged(kMappedA, @"Mapped A");
         SGAutoEqSetOutputPreset(@"Night");
+        useLegacyBaseline();
         SGDSPSetNumber(SGKeyDSPPostGain, 5);
         check(SGDSPNumber(SGKeyDSPPostGain) == 5 && baseline(), @"first launch: an edit made on the mapped output");
         [NSUserDefaults.standardUserDefaults synchronize];
@@ -205,7 +246,7 @@ static int killedWhileLeaving(BOOL first) {
 static void relaunchPhase(NSString *phase) {
     NSTask *task = [NSTask new];
     task.executableURL = [NSURL fileURLWithPath:NSProcessInfo.processInfo.arguments[0]];
-    task.arguments = @[phase];
+    task.arguments = @[phase, suite];
     [task launchAndReturnError:nil];
     [task waitUntilExit];
     failures += task.terminationStatus;
@@ -276,7 +317,7 @@ static void checkPresetPerOutput(void) {
     check(nightApplied(), @"A plays Night");
     SGDSPDeleteUserPreset(@"Night");
     check(userValuesBack() && !baseline(), @"deleting the preset the playing output uses: the values are back, the baseline gone");
-    check([SGAutoEqOutputPreset(kMappedA) isEqualToString:@""], @"deleting the preset: the output has None");
+    check(!SGAutoEqOutputPreset(kMappedA), @"deleting the preset: the output has None");
     savePresets();
     SGAutoEqSetOutputPreset(@"Night");
     SGDSPSetNumber(SGKeyDSPPostGain, 5);
@@ -290,7 +331,7 @@ static void checkPresetPerOutput(void) {
     SGAutoEqSetOutputPreset(@"Night");
     SGAutoEqOutputChanged(kPlain, @"Speaker");
     SGDSPDeleteUserPreset(@"Night");
-    check([SGAutoEqOutputPreset(kMappedB) isEqualToString:@""], @"deleting the preset: another output that had it has None");
+    check(!SGAutoEqOutputPreset(kMappedB), @"deleting the preset: another output that had it has None");
     savePresets();
     route(kMappedB, @"Mapped B");
     check(userValuesBack() && !baseline(), @"a preset made again under the deleted name is not B's");
@@ -317,7 +358,7 @@ static void checkPresetPerOutput(void) {
     check(nightApplied() && !SGDSPSwitch(SGKeyDSP), @"effects off: the preset is applied and they stay off");
     SGAutoEqSetOutputPreset(nil);
     check(userValuesBack() && !baseline() && !SGDSPSwitch(SGKeyDSP), @"None chosen on the playing output: the values are back, the baseline gone");
-    check([SGAutoEqOutputPreset(kMappedA) isEqualToString:@""], @"None is stored as no preset");
+    check(!SGAutoEqOutputPreset(kMappedA), @"None is stored as no preset");
     SGAutoEqOutputChanged(kPlain, @"Speaker");
 
     // The output's remembered correction goes over the preset's Graphic EQ, and is still the output's own.
@@ -342,7 +383,214 @@ static void checkPresetPerOutput(void) {
     relaunchPhase(@"after-killed-leaving");
 }
 
+static NSString *const collision = @"Bass boost";
+static NSDictionary *bass(void) { return @{@"factory": @"bass_boost"}; }
+
+static void checkFactorySwitch(BOOL departingCorrection, BOOL destinationCorrection) {
+    clearDefaults();
+    NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
+    NSDictionary *a = @{@"name": @"A", @"preset": collision, @"path": departingCorrection ? @"route/A" : @"",
+                        @"nodes": departingCorrection ? kSonyLine : @""};
+    NSDictionary *b = @{@"name": @"B", @"preset": bass(), @"path": destinationCorrection ? @"route/B" : @"",
+                        @"nodes": destinationCorrection ? kLine : @""};
+    [store setObject:@{kMappedA: a, kMappedB: b} forKey:SGKeyDSPOutputs];
+    SGDSPSaveUserPresetValues(collision, @{SGKeyDSPTube: @YES, SGKeyDSPPostGain: @-4, SGKeyDSPGraphicEq: @YES,
+                                          SGKeyDSPGraphicEqNodes: @"GraphicEQ: 70 -6", SGKeyDSPGraphicEqHeadphone: @"preset/EQ"});
+    SGDSPSetOutputBalance(kMappedA, -30);
+    SGDSPSetOutputBalance(kMappedB, 60);
+    SGDSPSetString(SGKeyDSPGraphicEqNodes, @"GraphicEQ: 70 4");
+    SGDSPSetString(SGKeyDSPGraphicEqHeadphone, @"");
+    SGDSPSetSwitch(SGKeyDSPGraphicEq, !destinationCorrection);
+    SGDSPSetSwitch(SGKeyDSP, NO);
+    SGDSPSetSwitch(SGKeyDSPReverb, YES);
+    SGDSPSetNumber(SGKeyDSPPostGain, 3);
+    NSDictionary *original = SGDSPCurrentValues();
+    balanceWrites = masterWrites = 0;
+    tracingWrites = YES;
+    route(kMappedA, @"A");
+    check(SGDSPSwitch(SGKeyDSPTube) && [playing() isEqual:departingCorrection ? @"route/A" : @"preset/EQ"], @"G1: competing user preset or departing correction is active");
+    sawApplyValues = sawManualLoader = NO;
+    tracingFactory = YES;
+    route(kMappedB, @"B");
+    tracingFactory = tracingWrites = NO;
+    check(SGDSPSwitch(SGKeyDSPBass) && SGDSPNumber(SGKeyDSPBassGain) == 8 && !SGDSPSwitch(SGKeyDSPTube)
+          && !SGDSPSwitch(SGKeyDSPReverb) && SGDSPNumber(SGKeyDSPPostGain) == 0, @"G1: factory Bass boost resets unrelated effects");
+    check(SGDSPSwitch(SGKeyDSPGraphicEq) && [SGDSPString(SGKeyDSPGraphicEqNodes) isEqual:destinationCorrection ? kLine : @"GraphicEQ: 70 4"]
+          && [SGDSPString(SGKeyDSPGraphicEqHeadphone) isEqual:destinationCorrection ? @"route/B" : @""], @"G1: complete Graphic EQ belongs to destination or user");
+    check(sawApplyValues && !sawManualLoader && !SGDSPSwitch(SGKeyDSP) && !masterWrites && !balanceWrites
+          && SGDSPNumber(SGKeyAudioOutputBalance) == 60, @"G1: values apply path, no manual load, master or balance writes");
+    check([baseline()[@"applied"] isEqual:SGDSPValuesDigest(SGDSPCurrentValues())] && [baseline()[@"values"] isEqual:original],
+          @"G2: factory digest matches effective DSP, original baseline retained");
+    if (!destinationCorrection) {
+        route(kPlain, @"Speaker");
+        check(!baseline() && [SGDSPCurrentValues() isEqual:original], @"G2: unmapped speaker restores first settings and clears baseline");
+    } else {
+        SGDSPSetNumber(SGKeyDSPPostGain, 5);
+        SGAutoEqSetOutputPreset(nil);
+        check(!baseline() && SGDSPNumber(SGKeyDSPPostGain) == 5 && SGDSPSwitch(SGKeyDSPBass), @"G2: None keeps edited factory sound and clears baseline");
+        route(kPlain, @"Speaker");
+    }
+}
+
+static void silentPick(id selection) {
+    writes = appliesWithBaseline = appliesWithoutBaseline = 0;
+    countApplies = tracingWrites = YES;
+    SGAutoEqSetOutputPreset(selection);
+    countApplies = tracingWrites = NO;
+    check(!writes && !appliesWithBaseline && !appliesWithoutBaseline, @"G2: equal pick makes zero defaults writes and DSP applies");
+}
+
+static void checkEqualPicks(void) {
+    clearDefaults();
+    route(kPlain, @"Speaker");
+    silentPick(nil);
+    check(!SGAutoEqOutputRemembered(kPlain), @"G2: None does not create a UID");
+    SGDSPSaveUserPresetValues(collision, @{SGKeyDSPReverb: @YES});
+    for (id selection in @[bass(), collision]) {
+        SGAutoEqSetOutputPreset(selection);
+        SGDSPSetNumber(SGKeyDSPPostGain, -7);
+        silentPick(selection);
+        check(SGDSPNumber(SGKeyDSPPostGain) == -7, @"G2: picking the same preset preserves the edit");
+    }
+    NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
+    NSDictionary *unresolved = @{kMappedA: @{@"preset": @{@"factory": collision}}, kMappedB: @{@"preset": @"bass_boost"}};
+    [store setObject:unresolved forKey:SGKeyDSPOutputs];
+    writes = 0;
+    tracingWrites = YES;
+    check(!SGAutoEqOutputPreset(kMappedA) && !SGAutoEqOutputPreset(kMappedB) && !writes
+          && [[store objectForKey:SGKeyDSPOutputs] isEqual:unresolved], @"G2: unknown identities resolve to None without crossing kinds or repairing storage");
+    tracingWrites = NO;
+}
+
+static void checkCorrectionOwnership(BOOL bindSource) {
+    clearDefaults();
+    userValues();
+    [NSUserDefaults.standardUserDefaults setObject:@{kMappedB: @{@"name": @"B", @"preset": bass()}} forKey:SGKeyDSPOutputs];
+    route(kMappedA, @"A");
+    SGAutoEqApplyText(@"Headphone/A", kLine);
+    NSDictionary *original = SGDSPCurrentValues();
+    if (bindSource) {
+        SGDSPSaveUserPresetValues(@"Wide", @{SGKeyDSPStereoWide: @YES});
+        SGAutoEqSetOutputPreset(@"Wide");
+        check(SGDSPSwitch(SGKeyDSPStereoWide) && [playing() isEqual:@"Headphone/A"], @"G1: implicit remember uses A's correction over its user preset");
+    }
+    route(kMappedB, @"B");
+    check(SGDSPSwitch(SGKeyDSPBass) && SGDSPNumber(SGKeyDSPBassGain) == 8, @"factory destination is active");
+    if (bindSource) {
+        check([playing() isEqual:@"off"] && !SGDSPString(SGKeyDSPGraphicEqHeadphone).length
+              && ![SGDSPString(SGKeyDSPGraphicEqNodes) isEqual:kLine], @"G1: implicitly remembered A's correction does not follow it onto factory-bound B");
+    } else {
+        check([playing() isEqual:@"Headphone/A"] && [SGDSPString(SGKeyDSPGraphicEqNodes) isEqual:kLine],
+              @"G2: B preserves the correction picked without remembering A");
+        SGAutoEqSetOutputPreset(nil);
+        check(!baseline() && [SGDSPCurrentValues() isEqual:original], @"G2: untouched None restores the user's entire correction and effects");
+        route(kPlain, @"Speaker");
+        check([SGDSPCurrentValues() isEqual:original], @"G2: leaving B does not take off the restored user's correction");
+    }
+}
+
+static void arriveAtRememberedNoneAfterEdit(BOOL upgraded) {
+    route(kMappedB, @"B");
+    check(!baseline() && SGDSPNumber(SGKeyDSPPostGain) == 5 && SGDSPSwitch(SGKeyDSPStereoWide) &&
+          !SGDSPSwitch(SGKeyDSPGraphicEq) && !SGDSPString(SGKeyDSPGraphicEqHeadphone).length,
+          upgraded ? @"G2: upgrade onto B keeps edited gain and removes A's correction despite the legacy empty owner"
+                   : @"G2: B remembers None; edited gain survives but A's owned correction is removed");
+}
+
+static void checkEditedExitToRememberedNone(BOOL upgrade) {
+    clearDefaults();
+    userValues();
+    SGDSPSaveUserPresetValues(@"Wide", @{SGKeyDSPStereoWide: @YES});
+    NSDictionary *map = @{kMappedA: @{@"name": @"A", @"path": @"Headphone/A", @"nodes": kLine, @"preset": @"Wide"},
+                          kMappedB: @{@"name": @"B", @"path": @"", @"nodes": @""}};
+    [NSUserDefaults.standardUserDefaults setObject:map forKey:SGKeyDSPOutputs];
+    route(kMappedA, @"A");
+    check(SGDSPSwitch(SGKeyDSPStereoWide) && [playing() isEqual:@"Headphone/A"], @"G2: A plays its preset with its remembered correction");
+    SGDSPSetNumber(SGKeyDSPPostGain, 5);
+    if (upgrade) {
+        useLegacyBaseline();
+        [NSUserDefaults.standardUserDefaults setObject:@"" forKey:SGKeyDSPOutputFollowed];
+        [NSUserDefaults.standardUserDefaults synchronize];
+        relaunchPhase(@"upgraded-on-B");
+    } else arriveAtRememberedNoneAfterEdit(NO);
+}
+
+static int factoryRestart(BOOL first, BOOL interrupted, BOOL legacy) {
+    if (first) {
+        clearDefaults();
+        userValues();
+        SGDSPSaveUserPresetValues(collision, @{SGKeyDSPReverb: @YES});
+        route(kMappedA, @"A");
+        SGAutoEqSetOutputPreset(collision);
+        if (legacy) useLegacyBaseline();
+        if (interrupted) dieAfterWritingKey = SGKeyDSPOutputs;
+        SGAutoEqSetOutputPreset(bass());
+        check(!interrupted, @"G3: reached completed apply only for edit case");
+        SGDSPSetNumber(SGKeyDSPPostGain, 5);
+        [NSUserDefaults.standardUserDefaults synchronize];
+    } else {
+        check([SGAutoEqOutputPreset(kMappedA) isEqual:bass()] && !baseline()[@"pending"], @"G3: same UID has persisted factory selection and no pending apply");
+        if (interrupted) check(SGDSPSwitch(SGKeyDSPReverb) && !SGDSPSwitch(SGKeyDSPBass), @"G3: kill landed before new selection reached DSP");
+        route(kMappedA, @"A");
+        check(SGDSPSwitch(SGKeyDSPBass) && SGDSPNumber(SGKeyDSPBassGain) == 8 && !SGDSPSwitch(SGKeyDSPReverb), @"G3: factory sound after relaunch");
+        if (interrupted) {
+            check(appliesWithBaseline > 0 && SGDSPNumber(SGKeyDSPPostGain) == 0, @"G3: interrupted same-title switch completed on relaunch");
+            route(kPlain, @"Speaker");
+            check(userValuesBack() && !baseline(), @"G3: first baseline restorable after completing interrupted switch");
+        } else {
+            check(!appliesWithBaseline && !appliesWithoutBaseline && SGDSPNumber(SGKeyDSPPostGain) == 5, @"G3: completed factory apply followed by edit stays silent on relaunch");
+        }
+    }
+    return failures;
+}
+
+static int checkDeletionCollision(BOOL first) {
+    NSDictionary *mine = @{SGKeyDSPReverb: @YES};
+    if (first) {
+        clearDefaults();
+        userValues();
+        SGDSPSaveUserPresetValues(collision, mine);
+        SGDSPSaveUserPresetValues(@"Before presets", @{SGKeyDSPStereoWide: @YES});
+        NSDictionary *map = @{kMappedA: @{@"preset": collision}, kMappedB: @{@"preset": collision},
+                              kSony: @{@"preset": bass()}, kAirPods: @{@"preset": @"Before presets"}};
+        [NSUserDefaults.standardUserDefaults setObject:map forKey:SGKeyDSPOutputs];
+        route(kMappedA, @"A");
+        check(SGDSPSwitch(SGKeyDSPReverb), @"G4: playing the user preset with a factory title");
+        dieAfterWritingKey = SGKeyDSPUserPresets;
+        SGDSPDeleteUserPreset(collision);
+        check(NO, @"G4: did not terminate at catalog deletion");
+        return failures;
+    }
+    check(!SGDSPUserPresetExists(collision) && userValuesBack() && !baseline(),
+          @"G4: the active route is settled when catalog deletion becomes visible");
+    SGDSPSaveUserPresetValues(collision, mine);
+    for (NSString *uid in @[kMappedB, kMappedA]) {
+        route(uid, @"Headphones");
+        check(!SGAutoEqOutputPreset(uid) && userValuesBack() && !baseline(), @"G4: recreated user preset does not revive either binding");
+    }
+    route(kSony, @"Sony");
+    check([SGAutoEqOutputPreset(kSony) isEqual:bass()] && SGDSPSwitch(SGKeyDSPBass) && SGDSPNumber(SGKeyDSPBassGain) == 8, @"G4: colliding factory binding still plays");
+    route(kAirPods, @"AirPods");
+    check([SGAutoEqOutputPreset(kAirPods) isEqual:@"Before presets"] && SGDSPSwitch(SGKeyDSPStereoWide), @"G4: legacy Before presets still plays");
+    return failures;
+}
+
 int main(int argc, char **argv) {
+    suite = argc > 2 ? @(argv[2]) : [@"dev.retrine.route." stringByAppendingString:NSUUID.UUID.UUIDString];
+    RouteDefaults *defaults = [[RouteDefaults alloc] initWithSuiteName:suite];
+    method_setImplementation(class_getClassMethod(NSUserDefaults.class, @selector(standardUserDefaults)),
+                             imp_implementationWithBlock(^NSUserDefaults *(id cls) { return defaults; }));
+    if (argc > 1 && !strcmp(argv[1], "upgraded-on-B")) {
+        arriveAtRememberedNoneAfterEdit(YES);
+        return failures;
+    }
+    if (argc > 1 && !strcmp(argv[1], "factory-kill")) return factoryRestart(YES, YES, NO);
+    if (argc > 1 && !strcmp(argv[1], "legacy-factory-kill")) return factoryRestart(YES, YES, YES);
+    if (argc > 1 && !strcmp(argv[1], "factory-recover")) return factoryRestart(NO, YES, NO);
+    if (argc > 1 && !strcmp(argv[1], "factory-edit")) return factoryRestart(YES, NO, NO);
+    if (argc > 1 && !strcmp(argv[1], "factory-retain")) return factoryRestart(NO, NO, NO);
+    if (argc > 1 && !strcmp(argv[1], "delete-catalog")) return checkDeletionCollision(YES);
+    if (argc > 1 && !strcmp(argv[1], "recreate-deleted")) return checkDeletionCollision(NO);
     if (argc > 1 && !strcmp(argv[1], "killed-on-mapped")) return killedOnMapped(YES);
     if (argc > 1 && !strcmp(argv[1], "relaunch")) return killedOnMapped(NO);
     if (argc > 1 && !strcmp(argv[1], "edited-on-mapped")) return editedOnMapped(YES);
@@ -437,6 +685,22 @@ int main(int argc, char **argv) {
         check([SGAutoEqRememberedOutputs().firstObject[@"name"] isEqualToString:@"Sony at work"], @"a renamed output is listed by its new name");
 
         checkPresetPerOutput();
+        checkFactorySwitch(NO, NO);
+        checkFactorySwitch(YES, NO);
+        checkFactorySwitch(YES, YES);
+        checkEqualPicks();
+        checkCorrectionOwnership(YES);
+        checkCorrectionOwnership(NO);
+        checkEditedExitToRememberedNone(NO);
+        checkEditedExitToRememberedNone(YES);
+        relaunchPhase(@"delete-catalog");
+        relaunchPhase(@"recreate-deleted");
+        relaunchPhase(@"factory-kill");
+        relaunchPhase(@"factory-recover");
+        relaunchPhase(@"legacy-factory-kill");
+        relaunchPhase(@"factory-recover");
+        relaunchPhase(@"factory-edit");
+        relaunchPhase(@"factory-retain");
         __block NSNumber *appliedBalance;
         id observer = [NSNotificationCenter.defaultCenter addObserverForName:SGOutputBalanceDidChange object:nil queue:nil
             usingBlock:^(NSNotification *note) { appliedBalance = note.object; }];
@@ -459,6 +723,7 @@ int main(int argc, char **argv) {
         check([appliedBalance isEqual:@-75], @"re-enabling uses the current output's edit from while off");
         [NSNotificationCenter.defaultCenter removeObserver:observer];
         clearDefaults();
+        [defaults removePersistentDomainForName:suite];
         printf("%d failed\n", failures);
     }
     return failures;

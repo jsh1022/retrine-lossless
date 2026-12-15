@@ -27,6 +27,7 @@ BOOL SGRReduceTransparency(void) { return NO; }
 BOOL SGRReduceMotion(void) { return NO; }
 BOOL SGRedesignedUI(void) { return YES; }
 UIColor *SGRSolidGlassFill(void) { return UIColor.clearColor; }
+UIColor *SGRAccent(void) { return UIColor.cyanColor; }
 void SGSetInt(NSString *key, NSInteger value) { values[key] = @(value); }
 void SGSetEnabled(NSString *key, BOOL on) { values[key] = @(on); }
 void SGPrefsChanged(void) {}
@@ -87,7 +88,7 @@ static void checkGlassRows(void) {
     glassAvailable = YES;
     NSArray *rows = SGRAppearanceSections()[1].rows;
     SGModRow *material = named(rows, @"Glass material"), *tint = named(rows, @"Glass tint"), *touch = named(rows, @"Glass touch response");
-    expect([material.menu isEqual:@[@"Regular", @"Clear"]] && [tint.menu isEqual:@[@"None", @"Light", @"Dark"]], @"exact glass choices");
+    expect([material.menu isEqual:@[@"Regular", @"Clear"]] && [tint.menu isEqual:@[@"None", @"Light", @"Dark", @"Accent"]], @"system glass choices preserve stored tint order");
     expect([material.value() isEqualToString:@"Regular"] && SGRStoredGlassMaterial() == SGRGlassMaterialRegular, @"unset material is Regular");
     expect([tint.value() isEqualToString:@"None"] && SGRStoredGlassTint() == SGRGlassTintNone, @"unset tint is None");
     expect([touch.key isEqualToString:@"spotifyglass.redesign.glass.interactive"] && touch.defaultOn, @"touch response key, on unless switched off");
@@ -97,8 +98,10 @@ static void checkGlassRows(void) {
     expect(SGRStoredGlassMaterial() == SGRGlassMaterialRegular, @"out of range material reads Regular");
     expect(SGRStoredGlassTint() == SGRGlassTintNone, @"out of range tint reads None");
     expect([material.value() isEqualToString:@"Regular"] && [tint.value() isEqualToString:@"None"], @"out of range shown as Regular and None");
-    values[@"spotifyglass.redesign.glass.tint"] = @3;
-    expect(SGRStoredGlassTint() == SGRGlassTintNone && [tint.value() isEqualToString:@"None"], @"tint past Dark is None");
+    values[@"spotifyglass.redesign.glass.tint"] = @4;
+    expect(SGRStoredGlassTint() == SGRGlassTintNone && [tint.value() isEqualToString:@"None"], @"tint past Accent is None");
+    tint.chosen([tint.menu indexOfObject:@"Accent"]);
+    expect([values[@"spotifyglass.redesign.glass.tint"] isEqual:@3] && [tint.value() isEqual:@"Accent"], @"choosing Accent stores 3 and shows Accent");
     material.chosen(1);
     tint.chosen(2);
     expect([values[@"spotifyglass.redesign.glass.material"] isEqual:@1] && [material.value() isEqualToString:@"Clear"]

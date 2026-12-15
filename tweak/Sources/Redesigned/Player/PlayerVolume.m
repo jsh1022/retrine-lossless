@@ -8,6 +8,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <MediaPlayer/MediaPlayer.h>
 #import <objc/runtime.h>
+#include <stdatomic.h>
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Player.h"
@@ -33,14 +34,42 @@ static const CGFloat kGlyphsHalf = 14;
 // else on the row moves the volume by the distance the finger goes, as iOS 26's thumbless slider and the Music app's
 // do, and a tap there moves nothing. MPVolumeView keeps the images it is given for every slider it makes; it makes one
 // when it lays out and may make another later, so each new one gets the drag's feedback after each of its layouts.
+@class SGRVolumeRow;
+
+static _Atomic BOOL sg_volumeAppResigned;
+static _Atomic BOOL sg_volumeRouteDirty;
+static NSHashTable<SGRVolumeRow *> *sg_liveVolumeRows;
+
+static BOOL volumeAppIsActive(void) {
+    if (atomic_load(&sg_volumeAppResigned)) return NO;
+    UIApplication *app = UIApplication.sharedApplication;
+    return !app || app.applicationState == UIApplicationStateActive;
+}
+
+static void runVolumeOnMain(dispatch_block_t work) {
+    if (NSThread.isMainThread) work();
+    else dispatch_async(dispatch_get_main_queue(), work);
+}
+
 @interface SGRVolumeView : MPVolumeView
+@property (nonatomic) BOOL suppressParentInvalidation;
 @end
 
 @interface MPVolumeView (SGRSlider)
 - (void)_setShowsVolumeSlider:(BOOL)shows;
 @end
 
-@implementation SGRVolumeView
+@interface SGRVolumeRow : UIView <UIGestureRecognizerDelegate>
+- (void)markDirty;
+- (void)appDidResign;
+- (void)appDidBecomeActiveWithRouteDirty:(BOOL)routeDirty;
+@end
+
+@implementation SGRVolumeView {
+    __weak UISlider *_lastSlider;
+    CGRect _lastSliderFrame;
+    BOOL _lastSliderShown, _hasReported;
+}
 
 // Where the route keeps its own volume (CarPlay), MPVolumeView takes its slider out and shows the route's name instead.
 // Kept, the slider turns itself off: its filled part and thumb go and the bar reads empty at full opacity, as the Music
@@ -51,20 +80,31 @@ static const CGFloat kGlyphsHalf = 14;
 
 - (void)layoutSubviews {
     [super layoutSubviews];
+    UISlider *found = nil;
     for (UISlider *slider in self.subviews) {
-        if ([slider isKindOfClass:UISlider.class]) SGInstallVolumeFeedback(slider);
+        if ([slider isKindOfClass:UISlider.class]) {
+            SGInstallVolumeFeedback(slider);
+            if (!found) found = slider;
+        }
     }
+    BOOL shown = found && !found.hidden && found.alpha > 0.01;
+    CGRect frame = found ? found.frame : CGRectNull;
+    BOOL changed = !_hasReported || found != _lastSlider || shown != _lastSliderShown ||
+                   !CGRectEqualToRect(frame, _lastSliderFrame);
+    _hasReported = YES;
+    _lastSlider = found;
+    _lastSliderShown = shown;
+    _lastSliderFrame = frame;
+    if (!changed || _suppressParentInvalidation) return;
     // The row's glyphs follow the slider, which this layout may have made or moved, and it follows the slider's drags.
-    [self.superview setNeedsLayout];
+    if (volumeAppIsActive()) [self.superview setNeedsLayout];
+    else if ([self.superview isKindOfClass:SGRVolumeRow.class]) [(SGRVolumeRow *)self.superview markDirty];
 }
 
 @end
 
-@interface SGRVolumeRow : UIView <UIGestureRecognizerDelegate>
-@end
-
 @implementation SGRVolumeRow {
-    MPVolumeView *_volume;
+    SGRVolumeView *_volume;
     UISlider *_remote;
     UIImageView *_quiet, *_loud;
     UIPanGestureRecognizer *_pan;
@@ -76,10 +116,48 @@ static const CGFloat kGlyphsHalf = 14;
     // The sliders a finger's drag has held: the held rail stays over each until it has shrunk back after the finger
     // lets go, so it is kept here past the drag's end, for the layouts and repaints in between.
     NSHashTable<UISlider *> *_railed;
-    BOOL _inkObserved;
-    id _routeObserver;
+    BOOL _inkObserved, _needsRefresh, _needsPaint, _needsLayout, _lockPending;
+    NSUInteger _lockGeneration;
     CFTimeInterval _lockSince;          // when the row was first found without a slider of its own, 0 while it has one
     UIColor *_paintedFill, *_paintedTrack;  // the colors the tracks' images were last drawn in
+}
+
++ (void)load {
+    sg_liveVolumeRows = [NSHashTable weakObjectsHashTable];
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    for (NSNotificationName name in @[UIApplicationWillResignActiveNotification, UIApplicationDidEnterBackgroundNotification]) {
+        [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
+            atomic_store(&sg_volumeAppResigned, YES);
+            runVolumeOnMain(^{
+                for (SGRVolumeRow *row in sg_liveVolumeRows.allObjects) [row appDidResign];
+            });
+        }];
+    }
+    [center addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        atomic_store(&sg_volumeAppResigned, NO);
+        runVolumeOnMain(^{
+            BOOL routeDirty = atomic_exchange(&sg_volumeRouteDirty, NO);
+            for (SGRVolumeRow *row in sg_liveVolumeRows.allObjects) [row appDidBecomeActiveWithRouteDirty:routeDirty];
+        });
+    }];
+    // Posted off the main thread (AGENTS.md): queue nil, then main. A new route (CarPlay) may hide or bring back
+    // MPVolumeView's slider.
+    [center addObserverForName:AVAudioSessionRouteChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        if (atomic_load(&sg_volumeAppResigned)) {
+            atomic_store(&sg_volumeRouteDirty, YES);
+            return;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!volumeAppIsActive()) {
+                atomic_store(&sg_volumeRouteDirty, YES);
+                return;
+            }
+            for (SGRVolumeRow *row in sg_liveVolumeRows.allObjects) {
+                [row->_volume setNeedsLayout];
+                [row setNeedsLayout];
+            }
+        });
+    }];
 }
 
 // How far the fill's end goes from the slider's minimum to its maximum: negative right to left, where it goes leftward.
@@ -125,24 +203,41 @@ static UIImageView *glyph(NSString *symbol) {
     [self addGestureRecognizer:_pan];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(refreshVolume)
         name:SGRConnectVolumeChangedNotification object:nil];
-    // Posted off the main thread (AGENTS.md): queue nil, then main. A new route (CarPlay) may hide or bring back
-    // MPVolumeView's slider.
-    __weak SGRVolumeRow *weak = self;
-    _routeObserver = [NSNotificationCenter.defaultCenter addObserverForName:AVAudioSessionRouteChangeNotification
-        object:nil queue:nil usingBlock:^(NSNotification *note) {
-            dispatch_async(dispatch_get_main_queue(), ^{
-                SGRVolumeRow *row = weak;
-                if (!row) return;
-                [row->_volume setNeedsLayout];
-                [row setNeedsLayout];
-            });
-        }];
+    [sg_liveVolumeRows addObject:self];
     [self refreshVolume];
     return self;
 }
 
 - (void)dealloc {
-    if (_routeObserver) [NSNotificationCenter.defaultCenter removeObserver:_routeObserver];
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+}
+
+- (void)markDirty {
+    _needsLayout = YES;
+    _needsRefresh = YES;
+}
+
+- (void)appDidResign {
+    _lockGeneration++;
+    if (_lockPending) {
+        _lockPending = NO;
+        _needsRefresh = YES;
+    }
+}
+
+- (void)appDidBecomeActiveWithRouteDirty:(BOOL)routeDirty {
+    if (routeDirty) {
+        [_volume setNeedsLayout];
+        _needsLayout = YES;
+        _needsRefresh = YES;
+    }
+    if (_needsPaint) [self paint];
+    if (_needsLayout) {
+        _needsLayout = NO;
+        [self setNeedsLayout];
+    } else if (_needsRefresh) {
+        [self refreshVolume];
+    }
 }
 
 // MPVolumeView takes its slider out where the route keeps its own volume (CarPlay), unless SGRVolumeView keeps it:
@@ -155,21 +250,45 @@ static UIImageView *glyph(NSString *symbol) {
 }
 
 - (void)refreshVolume {
+    if (!volumeAppIsActive()) {
+        _needsRefresh = YES;
+        return;
+    }
+    _needsRefresh = NO;
     double value;
     BOOL remote = SGRConnectReadVolume(&value);
     // Without a slider of its own (SGRVolumeView keeps it, so only where that fails) the row stays, empty, and takes no drag.
     BOOL bare = !remote && ![self localSliderShown];
     CFTimeInterval now = CACurrentMediaTime();
+    BOOL locked = NO;
     if (!bare) {
         _lockSince = 0;
-    } else if (!_lockSince) {
-        _lockSince = now;
-        __weak SGRVolumeRow *weak = self;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kLockDelay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [weak refreshVolume];
-        });
+        _lockPending = NO;
+        _lockGeneration++;
+    } else {
+        if (!_lockSince) _lockSince = now;
+        CFTimeInterval elapsed = now - _lockSince;
+        locked = elapsed >= kLockDelay - 0.01;
+        if (locked) {
+            _lockPending = NO;
+            _lockGeneration++;
+        } else if (!_lockPending) {
+            _lockPending = YES;
+            NSUInteger generation = ++_lockGeneration;
+            NSTimeInterval remaining = MAX(0, kLockDelay - elapsed);
+            __weak SGRVolumeRow *weak = self;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(remaining * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                SGRVolumeRow *row = weak;
+                if (!row || generation != row->_lockGeneration) return;
+                row->_lockPending = NO;
+                if (!volumeAppIsActive()) {
+                    row->_needsRefresh = YES;
+                    return;
+                }
+                [row refreshVolume];
+            });
+        }
     }
-    BOOL locked = bare && now - _lockSince >= kLockDelay - 0.01;
     if (locked == _remote.enabled && self.window) SGLog(@"redesign player: volume row %@", locked ? @"locked" : @"unlocked");
     _remote.hidden = !remote && !locked;
     _remote.enabled = !locked;
@@ -278,6 +397,11 @@ static UIImageView *glyph(NSString *symbol) {
 
 // Both sliders' tracks, of which one shows: the bar's at rest. A finger's drag draws the held rail over them.
 - (void)paint {
+    if (!volumeAppIsActive()) {
+        _needsPaint = YES;
+        return;
+    }
+    _needsPaint = NO;
     CGFloat height = SGRPlayerBarHeight;
     // In the backdrop's hue (SGRInkPlainColor), as the Music app's bar and speakers are over a colored cover.
     UIColor *fillColor = SGRPlayerBarFillOver(self, NO, YES), *trackColor = SGRPlayerBarTrackOver(self);
@@ -357,6 +481,12 @@ static UIImageView *glyph(NSString *symbol) {
 
 - (void)layoutSubviews {
     [super layoutSubviews];
+    if (!volumeAppIsActive()) {
+        _needsLayout = YES;
+        _needsRefresh = YES;
+        return;
+    }
+    _needsLayout = NO;
     CGRect bounds = self.bounds;
     CGFloat side = kRowHeight, middle = CGRectGetMidY(bounds);
     CGFloat left = side / 2 + kGlyphSize / 2 + kGlyphGap, right = CGRectGetMaxX(bounds) - side / 2 - kGlyphSize - kGlyphGap;
@@ -366,14 +496,20 @@ static UIImageView *glyph(NSString *symbol) {
     _volume.frame = CGRectMake(left, round(middle - sliderHeight / 2), MAX(0, right - left), sliderHeight);
     _remote.frame = _volume.frame;
     // Its slider is made or hidden in its own layout: settled first, the locked row never shows for a frame over it.
+    _volume.suppressParentInvalidation = YES;
     [_volume layoutIfNeeded];
+    _volume.suppressParentInvalidation = NO;
     [self refreshVolume];
     // MPVolumeView places its slider off its own middle (8pt above it on iOS 26, issue #86) and the track is centered
     // in the slider, so the glyphs stand on the slider's middle.
     CGFloat glyphs = middle;
+    BOOL aligned = NO;
     for (UISlider *slider in _volume.subviews) {
         if (![slider isKindOfClass:UISlider.class]) continue;
-        glyphs = CGRectGetMidY([_volume convertRect:slider.frame toView:self]);
+        if (!aligned && !slider.hidden && slider.alpha > 0.01) {
+            glyphs = CGRectGetMidY([_volume convertRect:slider.frame toView:self]);
+            aligned = YES;
+        }
         [self followDrags:slider];
     }
     // A rail follows its slider, also while it shrinks back after the drag; one whose slider MPVolumeView has let go
@@ -414,11 +550,13 @@ static void settle(UIView *stack, UIView *row, BOOL moved, CGRect frame) {
         if (passes) objc_setAssociatedObject(stack, &kSettleKey, @0, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         return;
     }
+    if (!volumeAppIsActive()) return;
     if (passes >= kSettlePasses) return;
     objc_setAssociatedObject(stack, &kSettleKey, @(passes + 1), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (passes > 0) SGLog(@"redesign player: volume row placed again at %.0f (pass %lu)", frame.origin.y, (unsigned long)passes + 1);
     __weak UIView *weakStack = stack, *weakRow = row;
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (!volumeAppIsActive()) return;
         UIView *settledStack = weakStack, *settledRow = weakRow;
         if (!settledStack.window || !settledRow.window) return;
         [settledStack layoutIfNeeded];

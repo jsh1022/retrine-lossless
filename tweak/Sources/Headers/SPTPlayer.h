@@ -21,6 +21,12 @@
 @property (nonatomic, readonly) BOOL repeatingTrack;
 @end
 
+@interface SPTPlayerOptionOverrides : NSObject
+@property (nonatomic, strong) NSNumber *shufflingContext;
+@property (nonatomic, strong) NSNumber *repeatingContext;
+@property (nonatomic, strong) NSNumber *repeatingTrack;
+@end
+
 // Spotify's own sleep timer as the player core reports it: es_sleep_timer.proto's oneof, which the state
 // builder maps (hasSleepTimer, then setSleepTimer:) to type 0 none, 1 at `timestamp` (the proto's ms since
 // 1970), 2 at the end of the track (Shared/Player/SpotifySleepTimer.m reads it).
@@ -38,6 +44,7 @@
 @property (nonatomic, readonly) BOOL isPaused;
 @property (nonatomic, readonly) BOOL isPlaying;
 @property (nonatomic, readonly) BOOL isLoading;
+@property (nonatomic, readonly) BOOL isBuffering;   // not on every version: ask respondsToSelector: first
 // Seconds. position runs on from positionAsOfTimestamp by the time elapsed since timestamp, when the player reported.
 @property (nonatomic, readonly) double position;
 @property (nonatomic, readonly) double positionAsOfTimestamp;
@@ -67,4 +74,7 @@
 - (id)setShufflingContext:(BOOL)on;
 - (id)setRepeatingContext:(BOOL)on;
 - (id)setRepeatingTrack:(BOOL)on;
+@optional
+- (id)setOptions:(SPTPlayerOptionOverrides *)options;
+- (id)setOptions:(SPTPlayerOptionOverrides *)options loggingParams:(id)loggingParams;
 @end

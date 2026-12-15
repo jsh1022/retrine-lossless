@@ -168,9 +168,6 @@ BOOL SGWGInstallNativePatches(void) {
 #ifdef SGWG_TESTING
     return !getenv("SGWG_TEST_DEFER_SLOTS");
 #else
-    const char *symbols[] = {"nw_connection_create", "connect", "getaddrinfo", "sendto", "sendmsg"};
-    void *replacements[] = {HookNWCreate, HookConnect, HookGetaddrinfo, HookSendto, HookSendmsg};
-    void **originals[] = {NULL, NULL, NULL, (void **)&realSendto, (void **)&realSendmsg};
     NSUInteger expected = 0, installed = 0, deferred = 0;
     BOOL complete = YES, mainSeen = NO, sharedSeen = NO;
     for (uint32_t i = 0; i < _dyld_image_count(); i++) {
@@ -179,9 +176,18 @@ BOOL SGWGInstallNativePatches(void) {
         mainSeen |= match.main; sharedSeen |= match.shared;
         const struct mach_header *header = _dyld_get_image_header(i);
         if (!header || header->magic != MH_MAGIC_64) { complete = NO; continue; }
-        for (NSUInteger j = 0; j < sizeof(symbols) / sizeof(*symbols); j++) {
-            SGImportSlots slots = SGRebindImageImport((const struct mach_header_64 *)header,
-                _dyld_get_image_vmaddr_slide(i), symbols[j], replacements[j], originals[j]);
+        SGImportRebind rebinds[] = {
+            {.symbol = "nw_connection_create", .replacement = HookNWCreate},
+            {.symbol = "connect", .replacement = HookConnect},
+            {.symbol = "getaddrinfo", .replacement = HookGetaddrinfo},
+            {.symbol = "sendto", .replacement = HookSendto, .original = (void **)&realSendto},
+            {.symbol = "sendmsg", .replacement = HookSendmsg, .original = (void **)&realSendmsg},
+        };
+        const size_t count = sizeof(rebinds) / sizeof(*rebinds);
+        SGRebindImageImports((const struct mach_header_64 *)header,
+            _dyld_get_image_vmaddr_slide(i), rebinds, count);
+        for (size_t j = 0; j < count; j++) {
+            SGImportSlots slots = rebinds[j].slots;
             expected += slots.expected; installed += slots.installed; deferred += slots.deferred;
             complete &= slots.inspected && slots.expected == slots.installed && (!match.main || slots.expected > 0);
         }

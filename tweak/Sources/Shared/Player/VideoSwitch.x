@@ -29,8 +29,8 @@ static UIView *switchIn(UIView *root, int depth) {
 %hook _TtC20NowPlaying_ModesImpl20FloatingElementsUnit
 - (void)viewDidLayoutSubviews {
     %orig;
-    // Read on each pass so the switch applies without a relaunch; off, Spotify's chip is left alone.
-    if (!SGVideoSwitchHidden()) return;
+    // Native look detaches Spotify's chip when hidden; Redesigned owns FloatingElementsUnit suppression in PlayerLyricLine.x.
+    if (!SGNativeUI() || !SGVideoSwitchHidden()) return;
     UIView *videoSwitch = switchIn(((UIViewController *)self).viewIfLoaded, 0);
     if (!videoSwitch) return;
     static BOOL logged;
@@ -43,6 +43,7 @@ static UIView *switchIn(UIView *root, int depth) {
 %end
 
 %ctor {
+    if (!SGNativeUI()) return;
     %init;
     SGRequireClasses(@[@"_TtC20NowPlaying_ModesImpl20FloatingElementsUnit"]);
 }

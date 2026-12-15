@@ -22,6 +22,7 @@
 // Compact library: the root's filter chips hidden and the header's menu in their place. Off unless set; read at
 // launch.
 #define SGRKeyLibraryHideChips @"spotifyglass.redesign.library.hideChips"
+#define SGRKeyLibraryPlayingColour @"spotifyglass.redesign.library.playingColor"
 BOOL SGRLibraryCompact(void);
 
 @class SGRPagePreview, SGModSection;
@@ -44,8 +45,9 @@ NSArray<UIMenuElement *> *SGRLibraryMenuElements(UIView *page);
 // the page has failed.
 BOOL SGRLibraryMenuStandsIn(UIView *page, UIView *filters);
 // LibraryMenu.m, after every layoutSubviews of a collection view while Compact library is on. The root's chips have
-// the page look again when whether a filter of theirs can be cleared changes; the list fires what the menu left for
-// it once it is back at its top. Any other collection view is passed over at the cost of a lookup.
+// the page look again when whether a filter of theirs can be cleared changes; the list watches for its sort and
+// view controls until seen and fires what the menu left for it once back at its top. Any other collection view is
+// passed over at the cost of a lookup.
 void SGRLibraryCollectionLaidOut(UICollectionView *view);
 
 // LibraryHeader.x. The scrim Spotify lays behind a library header taken out, so the soft scroll edge

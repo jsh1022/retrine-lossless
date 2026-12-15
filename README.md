@@ -32,7 +32,7 @@ Apple Music 대기열은 Retrine의 기존 동작을 유지합니다.
   <a href="#플레이어와-가사">플레이어와 가사</a> ·
   <a href="#직접-빌드하기">빌드</a> ·
   <a href="#서명과-번들-id">서명</a> ·
-  <a href="docs/tweaks.md">개발 문서</a> ·
+  <a href="AGENTS.md">개발 안내</a> ·
   <a href="https://github.com/oneulddu/Retrine/issues/new/choose">버그 제보</a>
 </p>
 
@@ -279,8 +279,7 @@ Mac에서 최신 코드를 받아 `make release`를 실행하세요.
 
 ## 개발자용 문서
 
-- [docs/tweaks.md](docs/tweaks.md): 프로젝트 구조, 레이어, 각 기능의 동작 방식
-- [AGENTS.md](AGENTS.md): 코드 규칙 요약
+- [AGENTS.md](AGENTS.md): 소스 레이어, 검사 및 빌드 명령
 - [docs/wireguard.md](docs/wireguard.md): WireGuard / 프록시 설계와 검증
 
 ## 크레딧

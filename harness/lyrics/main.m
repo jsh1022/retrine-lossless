@@ -787,7 +787,13 @@ static void checkFailureUI(SGRKaraokeView *view) {
         }, ^{
             CADisplayLink *link = [karaoke valueForKey:@"link"];
             HARNESS_CHECK(shownLines(karaoke).count && SGHarnessAwake && link.paused);
+<<<<<<< HEAD
             HARNESS_CHECK(![[karaoke valueForKey:@"poll"] isValid]);
+=======
+            UIApplication.sharedApplication.idleTimerDisabled = NO;
+            SGHarnessStall(NO);
+            HARNESS_CHECK(UIApplication.sharedApplication.idleTimerDisabled);
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
             NSUInteger idle = sg_idleTicks;
             LyricsAfterDisplayFrames(^{
                 HARNESS_CHECK(sg_idleTicks == idle);

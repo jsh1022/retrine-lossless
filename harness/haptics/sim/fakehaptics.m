@@ -80,6 +80,7 @@ BOOL FakeHapticsOperationRecovered(void) {
     return ok;
 }
 
+#if SG_DRIVER
 void FakeHapticsBeginRepeatedFailures(void) {
     os_unfair_lock_lock(&sg_lock);
     sg_repeat = YES;
@@ -101,6 +102,7 @@ BOOL FakeHapticsEndRepeatedFailures(void) {
     NSLog(@"[harness] repeated failures over 5s: %u failures, %u restarts, %u error logs", failures, starts, logs);
     return failures >= 2 && starts <= 3 && logs == 1;
 }
+#endif
 
 void FakeHapticsDeferStop(void (^requested)(void)) {
     os_unfair_lock_lock(&sg_lock);

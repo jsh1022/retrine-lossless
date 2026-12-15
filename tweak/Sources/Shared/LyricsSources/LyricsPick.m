@@ -48,6 +48,12 @@ NSString *SGLyricsChosenSource(NSString *trackID) {
     return trackID ? sg_chosen[trackID] : nil;
 }
 
+void SGLyricsRestoreSourceChoice(NSString *trackID, NSString *key) {
+    if (!sg_chosen) sg_chosen = [NSMutableDictionary dictionary];
+    if (sg_chosen.count >= kChosenTracks && !sg_chosen[trackID]) [sg_chosen removeAllObjects];
+    sg_chosen[trackID] = key;
+}
+
 static NSDictionary<NSString *, SGLyricsResult *> *offersIn(SGLyricsOfferAsk *ask) {
     NSMutableDictionary<NSString *, SGLyricsResult *> *offers = [NSMutableDictionary dictionary];
     [ask.answers enumerateKeysAndObjectsUsingBlock:^(NSString *key, id answer, BOOL *stop) {
@@ -131,11 +137,7 @@ void SGLyricsChooseSource(NSString *trackID, NSString *key) {
     id result = sg_asks[trackID].answers[key];
     if (![result isKindOfClass:SGLyricsResult.class]) return;
     SGLyricsResult *lyrics = result;
-    if (!sg_chosen) {
-        sg_chosen = [NSMutableDictionary dictionary];
-        sg_automatic = [NSMutableDictionary dictionary];
-    }
-    if (sg_chosen.count >= kChosenTracks) [sg_chosen removeAllObjects];
+    if (!sg_automatic) sg_automatic = [NSMutableDictionary dictionary];
     if (sg_automatic.count >= kAutomaticTracks && !sg_automatic[trackID]) [sg_automatic removeAllObjects];
     if (!sg_chosen[trackID]) {
         SGLyricsAutomatic *automatic = [SGLyricsAutomatic new];
@@ -144,7 +146,7 @@ void SGLyricsChooseSource(NSString *trackID, NSString *key) {
         automatic.lines = SGKaraokeLinesForTrack(trackID);
         sg_automatic[trackID] = automatic;
     }
-    sg_chosen[trackID] = key;
+    SGLyricsRestoreSourceChoice(trackID, key);
     SGLyricsInvalidateDelivery(trackID);
     SGLog(@"lyrics: %@ picked for %@, %lu lines", key, trackID, (unsigned long)lyrics.karaokeLines.count);
     SGLyricsKeepChosen(trackID, lyrics);

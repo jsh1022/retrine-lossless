@@ -5,7 +5,8 @@
 #import "Shared/LyricsSources/LyricsSources.h"
 #import "credit-registry.inc"
 #import "../sha256-fixture.h"
-#define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAILED line %d: %s\n", __LINE__, #c); exit(1); } } while (0)
+#import "../harness-fail.h"
+#define CHECK HARNESS_CHECK
 
 static NSString *sg_translationLanguage;
 NSString *SGLyricsTranslationLanguage(void) { return sg_translationLanguage; }
@@ -240,8 +241,49 @@ static void checkPlaybackPruneCancellation(void) {
     CHECK([NSFileManager.defaultManager removeItemAtURL:dir error:nil]);
 }
 
+static dispatch_block_t atRename;
+void SGLyricsBeforeRename(void) { if (atRename) atRename(); }
+
+static void checkFinalRename(void) {
+    NSURL *dir = temp();
+    SGLyricsStoreConfigureForTests(dir, 1000, 30 * 1024 * 1024);
+    for (NSNumber *deleting in @[@NO, @YES]) {
+        SGLyricsStoreSave(@"boundary", @[line(@"Original", 0)], @"Original credit");
+        HARNESS_CHECK(load(@"boundary", NULL).count);
+        NSURL *hashed = files(dir).firstObject;
+        NSData *original = [NSData dataWithContentsOfURL:hashed];
+        SGLyricsLease *lease = [SGLyricsLease new];
+        dispatch_semaphore_t release = dispatch_semaphore_create(0);
+        __block BOOL held = NO, deleted = NO;
+        atRename = ^{
+            dispatch_async(dispatch_get_main_queue(), ^{
+                HARNESS_CHECK([NSData dataWithContentsOfURL:[dir URLByAppendingPathComponent:@".pending"]].length);
+                [lease invalidate];
+                if (deleting.boolValue) SGLyricsStoreDeleteAll(^(unsigned long long remaining) {
+                    HARNESS_CHECK(!remaining); deleted = YES;
+                });
+                held = YES;
+                dispatch_semaphore_signal(release);
+            });
+            HARNESS_CHECK(dispatch_semaphore_wait(release, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
+        };
+        __block BOOL finished = NO;
+        SGLyricsStoreSaveAnswer(@"boundary", @[line(@"Retired", 0)], @"Wrong credit", nil, lease, nil, ^(BOOL wrote) {
+            HARNESS_CHECK(!wrote);
+            finished = YES;
+        });
+        pump(^BOOL { return finished && (!deleting.boolValue || deleted); });
+        atRename = nil;
+        HARNESS_CHECK(held);
+        if (deleting.boolValue) HARNESS_CHECK(![NSData dataWithContentsOfURL:hashed]);
+        else HARNESS_CHECK([[NSData dataWithContentsOfURL:hashed] isEqual:original]);
+    }
+    puts("final rename: staged replacement retired; Delete Saved leaves no hashed file");
+}
+
 int main(void) {
     @autoreleasepool {
+        checkFinalRename();
         checkPlaybackPruneCancellation();
         checkBulkOwnership();
         checkTranslationLanguage();

@@ -72,7 +72,8 @@ static BOOL storeKey(NSString *key) {
     sg_key = nil;
     sg_keyLoaded = NO;
     OSStatus status = SGStoreDeviceKey(keyQuery(), key);
-    if (status != errSecSuccess) SGLog(@"spicy lyrics: the key could not be kept (%d)", (int)status);
+    if (status == errSecSuccess) [NSNotificationCenter.defaultCenter postNotificationName:SGLyricsCredentialDidChange object:nil];
+    else SGLog(@"spicy lyrics: the key could not be kept (%d)", (int)status);
     return status == errSecSuccess;
 }
 

@@ -99,7 +99,7 @@
         if(fields && !error.length && !SAPProtoNumber(fields,2,0))for(NSDictionary *field in fields)if([field[@"number"]unsignedIntValue]==1 && [field[@"wire"]unsignedIntValue]==2){NSArray *info=SAPProtoFields(SAPProtoData(SAPProtoFields(field[@"value"]),1));NSString *uri=SAPProtoString(info,1);if([uris containsObject:uri] && SAPProtoNumber(info,2,0)<=5)[seen addObject:uri];}
         if(seen.count!=uris.count){SAP_JOURNAL_ACTION(@"artist_observation_repair_read_failed",@{@"attempt":@(attempt),@"error":error?:@"missing_or_invalid_contexts"});[s tryRepairWatch];return;}
         // Keep admissions held while this exact snapshot fills the stream gap.
-        [s apply:data progress:NO];if(!s.repairing || s.repairEpoch!=epoch)return;
+        [s applyEnvelope:fields progress:NO live:NO owners:nil epoch:0];if(!s.repairing || s.repairEpoch!=epoch)return;
         s.repairAwaitingStreams=YES;s.watchNeedsRenewal=YES;[s startWatch];
     });
     if(!finished && self.repairing && self.repairEpoch==epoch && cancel)self.cancelRepairRead=[^{finished=YES;cancel();} copy];
@@ -119,7 +119,10 @@
 - (void)apply:(NSData *)data progress:(BOOL)progress live:(BOOL)live {[self apply:data progress:progress live:live owners:nil];}
 - (void)apply:(NSData *)data progress:(BOOL)progress live:(BOOL)live owners:(NSDictionary *)owners {[self apply:data progress:progress live:live owners:owners epoch:0];}
 - (void)apply:(NSData *)data progress:(BOOL)progress live:(BOOL)live owners:(NSDictionary *)owners epoch:(NSUInteger)streamEpoch {
-    NSArray *envelope=SAPProtoFields(data);if(!envelope)return;
+    [self applyEnvelope:SAPProtoFields(data) progress:progress live:live owners:owners epoch:streamEpoch];
+}
+- (void)applyEnvelope:(NSArray *)envelope progress:(BOOL)progress live:(BOOL)live owners:(NSDictionary *)owners epoch:(NSUInteger)streamEpoch {
+    if(!envelope)return;
     if(!progress && SAPProtoNumber(envelope,2,0)) {self.error=SAPL(@"settings.pixie.session.states_unreadable",@"Spotify could not read the album download states.");[self publish];return;}
     BOOL changed=NO;NSMutableSet *advanced=[NSMutableSet set];
     for(NSDictionary *field in envelope)if([field[@"number"]unsignedIntValue]==1 && [field[@"wire"]unsignedIntValue]==2) {
@@ -230,7 +233,7 @@
                 typeof(self) session=weak;if(!session || session.watchEpoch!=epoch)return;
                 NSArray *fields=SAPProtoFields(data);
                 if(error.length || !fields || (!progress && SAPProtoNumber(fields,2,0))){[session repairWatch:error.length?error:SAPL(@"settings.pixie.session.invalid_stream",@"Spotify sent an invalid album status stream response.")];return;}
-                [session.watchPendingFirst removeObject:identifier];[session apply:data progress:progress live:YES owners:owners epoch:epoch];
+                [session.watchPendingFirst removeObject:identifier];[session applyEnvelope:fields progress:progress live:YES owners:owners epoch:epoch];
                 if(session.watchEpoch==epoch)[session finishRepair];
             });if(cancel)[self.watchCancels addObject:cancel];
         }
@@ -244,7 +247,7 @@
             typeof(self) s=weak;if(!s || s.watchEpoch!=epoch)return;
             NSArray *fields=SAPProtoFields(data);
             if(error.length || !fields || SAPProtoNumber(fields,2,0)){[s repairWatch:error.length?error:SAPL(@"settings.pixie.session.invalid_active_context",@"Spotify sent an invalid active context response.")];return;}
-            [s.watchPendingFirst removeObject:identifier];[s apply:data progress:NO live:YES owners:owners epoch:epoch];if(s.watchEpoch==epoch)[s finishRepair];
+            [s.watchPendingFirst removeObject:identifier];[s applyEnvelope:fields progress:NO live:YES owners:owners epoch:epoch];if(s.watchEpoch==epoch)[s finishRepair];
         });if(cancel)[self.watchCancels addObject:cancel];
         SAP_JOURNAL_ACTION(@"artist_native_context_observation",@{@"uris":ownedChunk,@"policy":@"native_default",@"owned_contexts":@(ownedURIs.count),@"mutations_sent":@0});
     }
@@ -271,15 +274,18 @@
                     // Initial modal snapshots can predate an enqueued mutation.
                     // Owned work is updated only by its current live stream or
                     // explicit epoch-checked reconciliation, never this read.
-                    NSMutableData *filtered=[NSMutableData data];
-                    for(NSDictionary *field in SAPProtoFields(data)) {
-                        if([field[@"number"]unsignedIntValue]!=1 || [field[@"wire"]unsignedIntValue]!=2){[filtered appendData:field[@"raw"]];continue;}
-                        NSArray *entry=SAPProtoFields(field[@"value"]),*info=progress?nil:SAPProtoFields(SAPProtoData(entry,1));
-                        NSString *uri=progress?SAPProtoString(entry,1):SAPProtoString(info,1);if(!uri)continue;NSDictionary *raw=s.states[uri];
-                        if([s.queuedURIs containsObject:uri] || s.operations[uri]!=nil || [raw[@"local_active"]boolValue] || [raw[@"stopping"]boolValue] || [raw[@"download_requested"]boolValue])continue;
-                        [filtered appendData:field[@"raw"]];
+                    NSArray *fields=data?SAPProtoFields(data):nil;
+                    if(fields) {
+                        NSMutableArray *filtered=[NSMutableArray arrayWithCapacity:fields.count];
+                        for(NSDictionary *field in fields) {
+                            if([field[@"number"]unsignedIntValue]!=1 || [field[@"wire"]unsignedIntValue]!=2){[filtered addObject:field];continue;}
+                            NSArray *entry=SAPProtoFields(field[@"value"]),*info=progress?nil:SAPProtoFields(SAPProtoData(entry,1));
+                            NSString *uri=progress?SAPProtoString(entry,1):SAPProtoString(info,1);if(!uri)continue;NSDictionary *raw=s.states[uri];
+                            if([s.queuedURIs containsObject:uri] || s.operations[uri]!=nil || [raw[@"local_active"]boolValue] || [raw[@"stopping"]boolValue] || [raw[@"download_requested"]boolValue])continue;
+                            [filtered addObject:field];
+                        }
+                        [s applyEnvelope:filtered progress:progress live:NO owners:nil epoch:0];
                     }
-                    if(data && SAPProtoFields(data))[s apply:filtered progress:progress];
                 }
                 [s startWatch];
             });if([self.initialReads containsObject:identifier] && cancel)self.initialCancels[identifier]=cancel;

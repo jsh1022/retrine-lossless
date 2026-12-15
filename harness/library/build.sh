@@ -5,7 +5,7 @@ SRC=${SRC:-$(cd "$(dirname "$0")/../../tweak/Sources" && pwd)}
 OUT=${HARNESS_BUILD_DIR:-$(dirname "$0")/build}
 rm -rf "$OUT"; mkdir -p "$OUT/gen" "$OUT/LibraryHarness.app"
 
-for f in Redesigned/Library/LibraryHeader.x; do
+for f in Redesigned/Library/LibraryHeader.x Redesigned/Library/LibraryPlayingColour.x; do
     name=$(basename "$f" .x)
     "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/$f" > "$OUT/gen/$name.m"
 done
@@ -16,6 +16,7 @@ xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fo
     -Wno-deprecated-declarations \
     "$(dirname "$0")/main.m" "$(dirname "$0")/kit-check.m" "$(dirname "$0")/settings-check.m" "$(dirname "$0")/stubs.m" \
     "$(dirname "$0")/../tabbar/touch.m" \
+    "$(dirname "$0")/../home/playing-colour.m" "$(dirname "$0")/../shared/bars-player.m" "$SRC/Redesigned/Kit/SGRPlayingColour.m" \
     "$OUT"/gen/*.m \
     "$SRC"/Redesigned/Library/LibraryMenu.m "$SRC"/Redesigned/Library/LibrarySettings.m "$SRC"/Redesigned/Kit/SGRPagePreview.m \
     "$SRC"/Settings/SGPage.m "$SRC"/Settings/SGModPage.m "$SRC"/Settings/SGSettingsSearch.m "$SRC"/Settings/SGSettingsIndex.m "$SRC"/Settings/SGGlowSwitch.m \

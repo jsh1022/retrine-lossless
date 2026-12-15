@@ -171,6 +171,7 @@ static id sg_seekResult;
 - (id)skipToNextTrackWithOptions:(id)options { return sg_seekResult; }
 - (id)skipToPreviousTrackWithOptions:(id)options { return sg_seekResult; }
 - (id)skipToNextTrackWithOptions:(id)options track:(id)track { return sg_seekResult; }
+- (id)skipToNextTrackWithOptions:(id)options track:(id)track loggingParams:(id)params { return sg_seekResult; }
 - (id)skipToPreviousTrackWithOptions:(id)options track:(id)track { return sg_seekResult; }
 - (id)stop { return sg_seekResult; }
 @end

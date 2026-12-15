@@ -78,10 +78,17 @@ NSArray<SGModSection *> *SGRAppearanceSections(void) {
     NSArray *tints = @[SGL(@"settings.appearance.glass_tint.none", @"None"),
                        SGL(@"settings.appearance.glass_tint.light", @"Light"),
                        SGL(@"settings.appearance.glass_tint.dark", @"Dark")];
+    BOOL systemGlass = SGRedesignAvailable();
+    if (systemGlass) tints = [tints arrayByAddingObject:SGL(@"settings.appearance.glass_tint.accent", @"Accent")];
     SGModRow *tint = SGMenuRow(SGL(@"settings.appearance.glass_tint.title", @"Glass tint"), tints,
         ^NSString *{ return tints[(NSUInteger)SGRStoredGlassTint()]; },
         ^(NSInteger index) { SGSetInt(SGRKeyGlassTint, index); });
+<<<<<<< HEAD
     tint.subtitle = SGL(@"settings.appearance.glass_tint.subtitle", @"A light or dark shade in the glass. On iOS 26");
+=======
+    tint.subtitle = systemGlass ? SGL(@"settings.appearance.glass_tint.system_subtitle", @"Tint the glass with a light shade, a dark shade, or 20% of your accent color.")
+                                : SGL(@"settings.appearance.glass_tint.subtitle", @"Add a light or dark shade to system or Legacy Liquid Glass.");
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     SGModRow *touch = SGSwitchRow(SGL(@"settings.appearance.glass_touch.title", @"Glass touch response"),
         SGL(@"settings.appearance.glass_touch.subtitle", @"The glass gives under your finger. Its button works either way"), SGRKeyGlassInteractive);
     // Saved mark took Plain checkmark's place: nothing stored keeps that switch's choice (SGRSavedMarkFrom), and a pick
@@ -99,7 +106,29 @@ NSArray<SGModSection *> *SGRAppearanceSections(void) {
         SGWithSymbol(SGSearchIdentified(colour, SGRKeyAccent), @"eyedropper"),
     ]);
     NSMutableArray *sections = [NSMutableArray arrayWithObject:accent];
+<<<<<<< HEAD
     if (SGRedesignAvailable()) [sections addObject:SGSection(SGL(@"settings.appearance.glass.header", @"Glass"), @[
+=======
+    NSMutableArray *glass = [NSMutableArray array];
+    BOOL choices = systemGlass;
+    if (!choices) {
+        NSString *title = SGL(@"settings.appearance.legacy_glass.title", @"Legacy Liquid Glass");
+        BOOL running = SGRedesignedUI();
+        BOOL capable = running && SGLegacyGlassAvailable();
+        SGModRow *row;
+        if (running && !capable) {
+            row = SGStatActionRow(title, SGL(@"settings.appearance.legacy_glass.unavailable", @"Unavailable on this device. Buttons use a dark blur instead."), nil, nil);
+        } else {
+            NSString *hint = running ? SGL(@"settings.appearance.legacy_glass.subtitle", @"Approximate Liquid Glass on this version of iOS. Off uses a dark blur.")
+                                     : SGL(@"settings.appearance.legacy_glass.pending", @"Restart in Redesigned UI to check device support.");
+            row = SGOptionRow(title, hint, SGKeyLegacyGlass);
+            row.changed = ^(BOOL on) { SGOfferRestart(SGL(@"settings.appearance.legacy_glass.restart", @"Restart Spotify to apply the glass setting.")); };
+        }
+        [glass addObject:SGWithSymbol(row, @"square.stack.3d.up")];
+        choices = capable;
+    }
+    if (choices) [glass addObjectsFromArray:@[
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
         SGWithSymbol(SGSearchIdentified(material, SGRKeyGlassMaterial), @"cube.transparent"),
         SGWithSymbol(SGSearchIdentified(tint, SGRKeyGlassTint), @"circle.lefthalf.filled"),
         SGWithSymbol(touch, @"hand.tap"),

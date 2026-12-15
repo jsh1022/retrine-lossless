@@ -23,7 +23,8 @@ static NSString *hexColor(CGColorRef color) {
     return [NSString stringWithFormat:@"#%02X%02X%02X@%.2f", (int)(r * 255), (int)(g * 255), (int)(b * 255), a];
 }
 
-static void appendTree(UIView *view, NSUInteger depth, NSMutableString *out) {
+static void appendTree(UIView *view, NSUInteger depth, NSMutableString *out, BOOL redacted) {
+    BOOL redact = redacted || SGViewRedactsDiagnosticText(view);
     NSMutableString *line = [NSMutableString stringWithFormat:@"%*s%@ %@", (int)depth * 2, "", NSStringFromClass(view.class), NSStringFromCGRect(view.frame)];
     CGColorRef bg = view.layer.backgroundColor;
     if (bg && CGColorGetAlpha(bg) > 0) [line appendFormat:@" bg=%@", hexColor(bg)];
@@ -35,11 +36,11 @@ static void appendTree(UIView *view, NSUInteger depth, NSMutableString *out) {
     if (view.accessibilityIdentifier.length) [line appendFormat:@" id=%@", view.accessibilityIdentifier];
     // Controls and accessibility elements, the views the phone driver's `tap --label` finds.
     if (([view isKindOfClass:UIControl.class] || (view.isAccessibilityElement && ![view isKindOfClass:UILabel.class])) && view.accessibilityLabel.length) {
-        [line appendFormat:@" a11y=\"%@\"", view.accessibilityLabel];
+        [line appendFormat:@" a11y=\"%@\"", redact ? @"[redacted]" : view.accessibilityLabel];
     }
     if ([view isKindOfClass:UILabel.class]) {
         UILabel *label = (UILabel *)view;
-        [line appendFormat:@" \"%@\" %.0fpt %@", label.text, label.font.pointSize, hexColor(label.textColor.CGColor)];
+        [line appendFormat:@" \"%@\" %.0fpt %@", redact ? @"[redacted]" : label.text, label.font.pointSize, hexColor(label.textColor.CGColor)];
     }
     if ([view isKindOfClass:UIImageView.class] && ((UIImageView *)view).image) {
         CGSize size = ((UIImageView *)view).image.size;
@@ -47,7 +48,7 @@ static void appendTree(UIView *view, NSUInteger depth, NSMutableString *out) {
     }
     [out appendString:line];
     [out appendString:@"\n"];
-    for (UIView *sub in view.subviews) appendTree(sub, depth + 1, out);
+    for (UIView *sub in view.subviews) appendTree(sub, depth + 1, out, redact);
 }
 
 BOOL SGIsDebugBuild(void) {
@@ -95,7 +96,7 @@ NSString *SGScreenTree(void) {
             if (window.hidden || [NSStringFromClass(window.class) containsString:@"FLEX"]) continue;
             if (!root || window.isKeyWindow) root = window.rootViewController;
             [out appendFormat:@"== window %@ level %.0f\n", window.class, window.windowLevel];
-            appendTree(window, 0, out);
+            appendTree(window, 0, out, NO);
         }
     }
     if ([root respondsToSelector:@selector(_printHierarchy)]) {

@@ -132,19 +132,23 @@ static NSString *Summary(NSDictionary *values) {
 
 NSArray<NSString *> *SGWGTransportReportLines(void) {
     os_unfair_lock_lock(&lock);
-    NSArray *lines = @[
-        [NSString stringWithFormat:@"spotify.completions: %@", Summary(completions)],
-        [NSString stringWithFormat:@"spotify.http-status: %@", Summary(statuses)],
-        [NSString stringWithFormat:@"spotify.errors: %@", Summary(errors)],
-        [NSString stringWithFormat:@"spotify.received-bytes: media %llu api %llu",
-            (unsigned long long)atomic_load_explicit(&mediaBytes, memory_order_relaxed),
-            (unsigned long long)atomic_load_explicit(&apiBytes, memory_order_relaxed)],
-        [NSString stringWithFormat:@"spotify.hooks: %lu installed | skipped: %@", (unsigned long)installed.count, [skipped componentsJoinedByString:@"; "] ?: @"none"],
+    NSDictionary *completionsSnapshot = [completions copy];
+    NSDictionary *statusesSnapshot = [statuses copy];
+    NSDictionary *errorsSnapshot = [errors copy];
+    NSUInteger installedCount = installed.count;
+    NSArray<NSString *> *skippedSnapshot = [skipped copy];
+    os_unfair_lock_unlock(&lock);
+    unsigned long long media = (unsigned long long)atomic_load_explicit(&mediaBytes, memory_order_relaxed);
+    unsigned long long api = (unsigned long long)atomic_load_explicit(&apiBytes, memory_order_relaxed);
+    return @[
+        [NSString stringWithFormat:@"spotify.completions: %@", Summary(completionsSnapshot)],
+        [NSString stringWithFormat:@"spotify.http-status: %@", Summary(statusesSnapshot)],
+        [NSString stringWithFormat:@"spotify.errors: %@", Summary(errorsSnapshot)],
+        [NSString stringWithFormat:@"spotify.received-bytes: media %llu api %llu", media, api],
+        [NSString stringWithFormat:@"spotify.hooks: %lu installed | skipped: %@", (unsigned long)installedCount, [skippedSnapshot componentsJoinedByString:@"; "] ?: @"none"],
         @"coverage: URLSession and Spotify main-image native TCP imports; remote UDP is blocked. Background services, remote Connect devices and playback are not device-verified.",
         [NSString stringWithFormat:@"input: Spotify %@; class/selector presence is static evidence, not proof of playback. Destination counters count connection attempts.", SGWGAppVersion()]
     ];
-    os_unfair_lock_unlock(&lock);
-    return lines;
 }
 
 NSArray<NSString *> *SGWGScanTransportClasses(void) {

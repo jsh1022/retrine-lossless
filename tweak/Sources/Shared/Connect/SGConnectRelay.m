@@ -38,13 +38,14 @@ enum { kMaxRounds = 4, kMaxAddresses = 64, kMaxReplies = 32, kMaxRecords = 64 };
 static uint64_t now(void) { return clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW); }
 
 static os_unfair_lock sg_lock = OS_UNFAIR_LOCK_INIT;
-static _Atomic BOOL sg_discoveryActive = YES;
+static _Atomic NSUInteger sg_generation; // Odd while discovery is stopped.
 static NSNotificationName const SGConnectReceiversChanged = @"SGConnectReceiversChanged";
-static NSNotificationName const SGConnectDiscoveryStopped = @"SGConnectDiscoveryStopped";
 
-void SGConnectSetDiscoveryActive(BOOL active) {
-    BOOL was = atomic_exchange(&sg_discoveryActive, active);
-    if (was && !active) [NSNotificationCenter.defaultCenter postNotificationName:SGConnectDiscoveryStopped object:nil];
+static dispatch_queue_t relayQueue(void) {
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ queue = dispatch_queue_create("spotifyglass.connect.relay", DISPATCH_QUEUE_SERIAL); });
+    return queue;
 }
 
 #pragma mark - receivers
@@ -210,7 +211,9 @@ static void fixSource(int socket, const void *buffer, size_t length, int flags, 
 
 #pragma mark - rounds
 
-static NSMutableSet<NSData *> *sg_rounds;
+@class SGConnectRound;
+static NSMutableDictionary<NSData *, SGConnectRound *> *sg_rounds;
+static NSMutableDictionary<NSData *, NSNumber *> *lastRun;
 
 static int openSocket(int family) {
     int s = socket(family, SOCK_DGRAM, IPPROTO_UDP);
@@ -226,14 +229,18 @@ static int openSocket(int family) {
     int sockets[2], sender, spotify, sentCount, replies;
     struct sockaddr_storage loopback, sent[kMaxAddresses];
     dispatch_source_t readers[2], deadline;
-    dispatch_queue_t queue;
     NSData *query, *key;
     BOOL finished;
 }
-- (void)start:(int)socket family:(int)family port:(in_port_t)port query:(NSData *)bytes key:(NSData *)roundKey;
+- (instancetype)initWithKey:(NSData *)roundKey;
+- (void)start:(int)socket family:(int)family port:(in_port_t)port query:(NSData *)bytes;
 @end
 
 @implementation SGConnectRound
+- (instancetype)initWithKey:(NSData *)roundKey {
+    if ((self = [super init])) key = roundKey;
+    return self;
+}
 - (void)finish {
     if (finished) return;
     finished = YES;
@@ -242,19 +249,13 @@ static int openSocket(int family) {
         if (readers[k]) { dispatch_source_cancel(readers[k]); readers[k] = nil; }
     }
     if (deadline) { dispatch_source_cancel(deadline); deadline = nil; }
-    os_unfair_lock_lock(&sg_lock);
-    [sg_rounds removeObject:key];
-    os_unfair_lock_unlock(&sg_lock);
+    [sg_rounds removeObjectForKey:key];
 }
 - (void)changed {
-    dispatch_async(queue, ^{ [self send]; });
-}
-- (void)stopped {
-    dispatch_async(queue, ^{ [self finish]; });
+    dispatch_async(relayQueue(), ^{ [self send]; });
 }
 - (void)send {
     if (finished) return;
-    if (!atomic_load(&sg_discoveryActive)) { [self finish]; return; }
     for (NSData *address in SGConnectReceiverAddresses()) {
         if (sentCount == kMaxAddresses) break;
         const struct sockaddr *to = address.bytes;
@@ -274,7 +275,9 @@ static int openSocket(int family) {
     uint8_t buffer[SGMDNSMaxLength + 1];
     const uint8_t *bytes = query.bytes;
     uint16_t queryID = (uint16_t)(bytes[0] << 8 | bytes[1]);
-    while (replies < kMaxReplies) {
+    // Discarded packets must yield to lifecycle changes and the round deadline too.
+    const unsigned maxDatagramsPerCallback = 16;
+    for (unsigned read = 0; read < maxDatagramsPerCallback && replies < kMaxReplies; read++) {
         struct sockaddr_storage from = {0};
         struct iovec part = {buffer, sizeof buffer};
         struct msghdr message = {.msg_name = &from, .msg_namelen = sizeof from, .msg_iov = &part, .msg_iovlen = 1};
@@ -289,11 +292,9 @@ static int openSocket(int family) {
     }
     if (replies == kMaxReplies) [self finish];
 }
-- (void)start:(int)socket family:(int)family port:(in_port_t)port query:(NSData *)bytes key:(NSData *)roundKey {
-    spotify = socket; query = bytes; key = roundKey;
-    queue = dispatch_queue_create("spotifyglass.connect.round", DISPATCH_QUEUE_SERIAL);
-    // Register and resume every source before a lifecycle notification may tear them down.
-    dispatch_sync(queue, ^{
+- (void)start:(int)socket family:(int)family port:(in_port_t)port query:(NSData *)bytes {
+    spotify = socket; query = bytes;
+    dispatch_queue_t queue = relayQueue();
     sockets[0] = openSocket(AF_INET);
     sockets[1] = family == AF_INET6 ? openSocket(AF_INET6) : -1;
     sender = sockets[family == AF_INET6];
@@ -323,15 +324,27 @@ static int openSocket(int family) {
     dispatch_source_set_timer(deadline, dispatch_time(DISPATCH_TIME_NOW, kRoundLength), DISPATCH_TIME_FOREVER, 0);
     dispatch_source_set_event_handler(deadline, ^{ [self finish]; });
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(changed) name:SGConnectReceiversChanged object:nil];
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(stopped) name:SGConnectDiscoveryStopped object:nil];
     dispatch_resume(deadline);
-    [self changed];
-    });
+    [self send];
 }
 @end
 
+void SGConnectSetDiscoveryActive(BOOL active) {
+    if ((atomic_load(&sg_generation) % 2 == 0) == active) return;
+    dispatch_sync(relayQueue(), ^{
+        if ((atomic_load(&sg_generation) % 2 == 0) == active) return;
+        atomic_fetch_add(&sg_generation, 1);
+        if (active) return;
+        for (SGConnectRound *round in sg_rounds.allValues) [round finish];
+        [lastRun removeAllObjects];
+    });
+}
+
+static BOOL allowQuestion(int family, const void *query, size_t length);
+
 BOOL SGConnectRelayQuery(int socket, const void *query, size_t length) {
-    if (!atomic_load(&sg_discoveryActive)) return NO;
+    NSUInteger generation = atomic_load(&sg_generation);
+    if (generation % 2) return NO;
     int type = 0;
     socklen_t typeLength = sizeof type;
     if (getsockopt(socket, SOL_SOCKET, SO_TYPE, &type, &typeLength) != 0 || type != SOCK_DGRAM) return NO;
@@ -349,18 +362,26 @@ BOOL SGConnectRelayQuery(int socket, const void *query, size_t length) {
     NSData *bytes = [NSData dataWithBytes:query length:length];
     NSMutableData *key = [NSMutableData dataWithBytes:&socket length:sizeof socket];
     [key appendData:bytes];
-    os_unfair_lock_lock(&sg_lock);
-    if (!sg_rounds) sg_rounds = [NSMutableSet set];
-    BOOL start = sg_rounds.count < kMaxRounds && ![sg_rounds containsObject:key];
-    if (start) [sg_rounds addObject:key];
-    os_unfair_lock_unlock(&sg_lock);
-    if (!start) return YES;
-
     int family = address.ss_family;
+    __block BOOL accepted = NO;
+    dispatch_sync(relayQueue(), ^{
+        if (generation != atomic_load(&sg_generation)) return;
+        accepted = YES;
+        if (!sg_rounds) sg_rounds = [NSMutableDictionary dictionary];
+        if (sg_rounds.count >= kMaxRounds || sg_rounds[key]) return;
+        if (!allowQuestion(family, query, length)) return;
+        SGConnectRound *round = [[SGConnectRound alloc] initWithKey:key];
+        sg_rounds[key] = round;
+        dispatch_async(relayQueue(), ^{
+            if (generation == atomic_load(&sg_generation)) [round start:socket family:family port:port query:bytes];
+        });
+    });
+    return accepted;
+}
+
+static BOOL allowQuestion(int family, const void *query, size_t length) {
     // Counted, and said once a minute, so the limit's effect shows in the log.
     static uint64_t ran, skipped, countedFrom;
-    static NSMutableDictionary<NSData *, NSNumber *> *lastRun;
-    os_unfair_lock_lock(&sg_lock);
     uint64_t time = now();
     if (!lastRun) lastRun = [NSMutableDictionary dictionary];
     // The question for its address family, whatever socket asked it: Spotify sends the same query from two sockets
@@ -374,7 +395,6 @@ BOOL SGConnectRelayQuery(int socket, const void *query, size_t length) {
         ran++;
     } else {
         skipped++;
-        [sg_rounds removeObject:key];
     }
     uint64_t saidRan = 0, saidSkipped = 0;
     BOOL say = NO;
@@ -387,13 +407,8 @@ BOOL SGConnectRelayQuery(int socket, const void *query, size_t length) {
         // Questions not asked in the last minute are forgotten.
         for (NSData *old in lastRun.allKeys) if (time - lastRun[old].unsignedLongLongValue >= 60 * NSEC_PER_SEC) [lastRun removeObjectForKey:old];
     }
-    os_unfair_lock_unlock(&sg_lock);
     if (say) SGLog(@"connect: %llu rounds and %llu repeats held back in the last minute", saidRan, saidSkipped);
-    if (!allowed) return YES;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        [[SGConnectRound new] start:socket family:family port:port query:bytes key:key];
-    });
-    return YES;
+    return allowed;
 }
 
 #pragma mark - the replacements

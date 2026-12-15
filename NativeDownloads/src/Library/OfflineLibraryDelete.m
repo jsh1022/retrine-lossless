@@ -1,6 +1,7 @@
 #import "OfflineLibraryDelete.h"
 #import "Localization.h"
 #import "TrackDownload.h"
+#import "OfflineLyrics.h"
 #import "SpotifyTransport.h"
 #import "WireProto.h"
 #import "PlaylistDownloads.h"
@@ -175,6 +176,7 @@ static NSArray *albumTracks(NSData *data,NSString *uri,NSMutableDictionary *proo
 - (void)finish:(NSString *)error{if(self.finished)return;self.finished=YES;[self stopRead];for(dispatch_source_t timer in @[self.retry?:NSNull.null,self.phaseDeadline?:NSNull.null])if((id)timer!=NSNull.null)dispatch_source_cancel(timer);self.retry=nil;self.phaseDeadline=nil;
  NSMutableArray *results=NSMutableArray.array;BOOL retained=NO;
  for(NSString *u in self.uris){BOOL offline=self.latestStates[u]&&[self.latestStates[u]unsignedIntegerValue]==0;BOOL library=self.latestSaved[u]&&![self.latestSaved[u]boolValue];for(NSString *album in self.albumMembership[u])if([self.saved[album]boolValue]&&(!self.latestSaved[album]||[self.latestSaved[album]boolValue]))library=NO;
+  if(offline)SAPRemoveOfflineLyrics(u,@[u]);
   if(!offline){retained=YES;[self note:self.latestStates[u]?SAPL(@"settings.pixie.delete.download_retained",@"Spotify still reports a download, pending policy, expired item, or error state."):SAPL(@"settings.pixie.delete.offline_unconfirmed",@"Offline removal was not confirmed by an exact native readback.") uri:u reason:self.latestStates[u]?SAPRemovalDownloadRetained:SAPRemovalStateUnreadable];}
   if(!library){retained=YES;[self note:SAPL(@"settings.pixie.delete.library_unconfirmed",@"Saved-library removal was not confirmed by an exact native readback.") uri:u reason:SAPRemovalLibraryUnconfirmed];}
   NSString *detail=[self.notes[u]array]?[[self.notes[u]array]componentsJoinedByString:@" "]:@"";

@@ -10,7 +10,10 @@ for f in Redesigned/Player/PlayerLyrics.x Redesigned/Player/PlayerLyricLine.x Re
          Redesigned/Player/PlayerScroll.x Redesigned/Player/PlayerField.x Redesigned/Player/PlayerMotion.x Redesigned/Player/PlayerLandscape.x Redesigned/Player/PlayerControls.x Redesigned/Player/PlayerHeader.x Redesigned/Player/PlayerCoverAccent.x Redesigned/Player/DJPlayer.x Redesigned/Player/PlayerMix.x Redesigned/Kit/SGRBridges.x \
          Shared/Player/AudioQuality.x Shared/Player/VideoSwitch.x Shared/AnimatedArtwork/SGListCoverHook.x; do
     name=$(basename "$f" .x)
-    "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/$f" > "$OUT/gen/$name.m.new"
+    {
+        if [ "$name" = PlayerControls ]; then printf '#import "seek-deadline.inc"\n'; fi
+        "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/$f"
+    } > "$OUT/gen/$name.m.new"
     if ! cmp -s "$OUT/gen/$name.m.new" "$OUT/gen/$name.m"; then
         mv "$OUT/gen/$name.m.new" "$OUT/gen/$name.m"
     else
@@ -87,7 +90,12 @@ compile -target $(uname -m)-apple-ios17.0-simulator -fobjc-arc -g -O0 -DSG_DRIVE
     -I"$SRC" -I"$SRC/Redesigned/Player" -I"$SRC/Redesigned/Kit" -I"$SRC/Shared/Player" -I"$OUT/gen" -I"$(dirname "$0")" -isysroot "$SDK" \
     -include "$SRC/Core/SGLocalize.h" -DSG_FIXTURE_REAL_OVERLAY -I"$SRC/Shared/AnimatedArtwork" -framework ImageIO \
     -Wno-deprecated-declarations \
+<<<<<<< HEAD
     "$(dirname "$0")/main.m" "$(dirname "$0")/preview-tap-check.m" "$(dirname "$0")/../scene.m" "$(dirname "$0")/stubs.m" "$(dirname "$0")/../tabbar/touch.m" \
+=======
+    "${PLAYER_MAIN:-$(dirname "$0")/main.m}" "$(dirname "$0")/preview-tap-check.m" "$(dirname "$0")/../scene.m" "$(dirname "$0")/stubs.m" "$(dirname "$0")/../tabbar/touch.m" \
+    "$(dirname "$0")/keep-paused-check.m" \
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     "$(dirname "$0")/stubs-automix.m" "$(dirname "$0")/automix-scenario.m" "$(dirname "$0")/share-check.m" "$(dirname "$0")/background-check.m" \
     "$(dirname "$0")/../sponsorblock/markers-check.m" "$SRC"/Shared/SponsorBlock/SponsorBlockMarkers.m \
     "$SRC"/Shared/SponsorBlock/SponsorBlockModel.m "$SRC"/Shared/SponsorBlock/SponsorBlockPrefs.m \
@@ -95,8 +103,13 @@ compile -target $(uname -m)-apple-ios17.0-simulator -fobjc-arc -g -O0 -DSG_DRIVE
     "$SRC"/Redesigned/Player/PlayerQueue.m "$SRC"/Shared/AutoMix/AutoMixSettings.m "$SRC"/Shared/AutoMix/AutoMixPreview.m \
     "$SRC/Redesigned/Kit/SGRPlayingBarsView.m" \
     "$OUT"/gen/*.m "$SRC/Shared/Navigation/TabIcons.m" "$OUT/gen/fields.o" -L"$(dirname "$(xcrun --find swiftc)")/../lib/swift/iphonesimulator" -L"$SDK/usr/lib/swift" \
+<<<<<<< HEAD
     "$SRC"/Redesigned/Player/PlayerCoverCD.m "$SRC"/Redesigned/Player/PlayerLyricFit.m "$SRC"/Redesigned/Player/PlayerProgress.m \
     "$SRC"/Core/SGLog.m "$SRC"/Core/SGPrefs.m "$SRC"/Core/SGViewTree.m "$SRC"/Core/SGGlass.m "$SRC"/Core/SGLocalize.m \
+=======
+    "$SRC"/Redesigned/Player/PlayerCoverCD.m "$SRC"/Redesigned/Player/PlayerLyricFit.m "$SRC"/Redesigned/Player/PlayerProgress.m "$SRC"/Shared/Lyrics/SGLyricsClockHold.m \
+    "$SRC"/Core/SGLog.m "$SRC"/Core/SGPrefs.m "$SRC"/Core/SGViewTree.m "$SRC"/Core/SG*Glass*.m "$SRC"/Core/SGLocalize.m \
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     "$SRC"/Core/SGBackdrop.m "$SRC"/Core/SGFlagForce.m "$SRC"/Core/SGUIMode.m "$SRC"/Core/SGFileHash.m "$SRC"/Core/SGOptionalWork.m \
     "$SRC"/Shared/Gestures/GestureHold.m \
     "$SRC"/Redesigned/Kit/SGRRollingDigits.m "$SRC"/Redesigned/Kit/SGRRefinements.m \

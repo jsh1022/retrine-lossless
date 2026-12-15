@@ -90,7 +90,11 @@ static BOOL setText(UILabel *label, NSString *text) {
     return YES;
 }
 
+<<<<<<< HEAD
 // The bounds for the artist's title picture before applying its saved adjustments.
+=======
+// The most a title picture takes: a share of the text's width, and a height near three lines of the title.
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
 static const CGFloat kLogoWidthShare = 0.9, kLogoMaxHeight = 96;
 static const NSUInteger kMeasuredWidths = 3;
 typedef struct { CGSize slot; CGRect pixels, visible; } LogoLayout;
@@ -823,6 +827,16 @@ NSArray<UIImageView *> *SGRCreatorFaces(UIView *root) {
     return CGRectContainsPoint(CGRectInset(line, -8, -6), point) ? _creator : nil;
 }
 
+- (void)setShowActions:(BOOL)showActions {
+    if (_showActions == showActions) return;
+    _showActions = showActions;
+    [_shuffle feedFrom:nil];
+    [_trailing feedFrom:nil];
+    _play.wordOnly = showActions;
+    _shuffle.fallbackGlyph = [UIImage systemImageNamed:showActions ? @"gearshape" : @"shuffle"];
+    [self setNeedsLayout];
+}
+
 - (void)showShuffle:(UIView *)shuffle play:(UIView *)play trailing:(UIView *)trailing
    trailingFallback:(UIImage *)trailingFallback playColor:(UIColor *)playColor {
     _trailing.fallbackGlyph = trailingFallback;
@@ -1086,6 +1100,10 @@ static CGFloat stackedTextWidth(CGFloat width) { return MAX(0, width - 2 * kSide
     CGFloat playWidth = MAX(kPlayWidth, [_play sgr_width]);
     CGFloat flank = _shuffle.hidden && _trailing.hidden ? 0 : row + kRowSpacing;
     BOOL narrow = !_roundPlay && !_beside && playWidth > width - 2 * (kSide + flank);
+    if (_showActions && narrow) {
+        playWidth = MAX(row, width - 2 * (kSide + flank));
+        narrow = NO;
+    }
     if (_play.round != (_roundPlay || narrow)) _play.round = _roundPlay || narrow;
     if (narrow) playWidth = row;
     if (_roundPlay) {
@@ -1101,6 +1119,11 @@ static CGFloat stackedTextWidth(CGFloat width) { return MAX(0, width - 2 * kSide
         _play.frame = play;
         _shuffle.frame = CGRectMake(CGRectGetMinX(play) - kRowSpacing - side, y, side, side);
         _trailing.frame = CGRectMake(CGRectGetMaxX(play) + kRowSpacing, y, side, side);
+        if (_showActions && rtl && !_beside) {
+            CGRect leading = _shuffle.frame;
+            _shuffle.frame = _trailing.frame;
+            _trailing.frame = leading;
+        }
     }
     if (_beside) {
         NSMutableArray<UIView *> *buttons = [NSMutableArray array];

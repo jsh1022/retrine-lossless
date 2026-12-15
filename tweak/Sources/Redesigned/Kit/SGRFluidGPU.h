@@ -14,16 +14,19 @@
 
 // A Metal device exists (every iPhone the mod runs on; checked so a simulator without one falls back).
 BOOL SGRFluidGPUAvailable(void);
+extern const CFTimeInterval SGRFluidCoverFadeDuration;
 // The color table: side^3 RGBA8 texels, red fastest, then green, then blue, each the backdrop's grade of its center
 // (SGRFluid.m).
 NSData *SGRFluidGradeTable(int side);
 
 @interface SGRFluidGPULayer : CAMetalLayer
 // The cover itself, upright, as it is (the shaders treat it). Animated, the new one comes in over the shown one;
-// otherwise it replaces it at once. NULL discards the cover and its drawing/analysis demand.
-- (void)setCover:(CGImageRef)cover animated:(BOOL)animated;
+// otherwise it replaces it at once. Returns the fade duration, or zero for a cut.
+// NULL discards the cover and its drawing/analysis demand.
+- (CFTimeInterval)setCover:(CGImageRef)cover animated:(BOOL)animated;
 // The destination itself has been presented, not an older cover or an unfinished crossfade.
 @property (nonatomic, readonly) BOOL hasPresentedCover;
+@property (nonatomic, readonly) BOOL ready;
 // Flowing, or held still where it is. Off to begin with.
 @property (nonatomic) BOOL moving;
 // Hidden by its owner: nothing is drawn, not even a running transition, until it is NO again.
@@ -40,4 +43,5 @@ NSData *SGRFluidGradeTable(int side);
 @property (nonatomic) CGRect visibleRect;
 // Called in the transaction that presents the destination cover.
 @property (nonatomic, copy) void (^drawn)(void);
+@property (nonatomic, copy) dispatch_block_t presentationFailed;
 @end

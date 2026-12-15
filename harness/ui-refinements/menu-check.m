@@ -88,14 +88,18 @@ UIFont *SGCategoryCappedFont(UIFontTextStyle style, UIFontWeight weight, UIConte
 UIFont *SGMonospacedDigitsFont(UIFont *font) { return font; }
 // AlbumRows.x's ⋯ in the page's colour: the mock page has no field, and nothing watches its glyphs.
 UIColor *SGRAlbumFieldColor(UIView *view) { return nil; }
+UIColor *SGRAlbumResolvedColor(UIView *view) { return nil; }
+void SGRFieldStyleTrack(UIView *cell, UILabel *title, UIView *indicator, UIView *bars, UIView *row, UIColor *color) {}
+void SGRFieldForgetTrack(UIView *cell) {}
 NSNotificationName const SGRFieldColorDidChangeNotification = @"SGRFieldColorDidChange";
 BOOL SGRIncreaseContrast(void) { return NO; }
 SGRLab SGRLabFromRGB(CGFloat red, CGFloat green, CGFloat blue) { return (SGRLab){0, 0, 0}; }
 void SGRLabToRGB(SGRLab lab, CGFloat *red, CGFloat *green, CGFloat *blue) { *red = *green = *blue = 0; }
 SGRLab SGRLabInSRGB(CGFloat L, CGFloat chroma, CGFloat hue) { return (SGRLab){L, 0, 0}; }
 BOOL SGRObserveImage(UIImageView *view, void (^changed)(UIImageView *view)) { return NO; }
-// Track numbers (the only layout observer AlbumRows.x asks for) stay off here.
+// Track numbers (the only layout/visibility observers AlbumRows.x asks for) stay off here.
 BOOL SGRObserveLayout(UIView *view, void (^laidOut)(UIView *view)) { return NO; }
+void SGRObserveVisibilityForKey(UIView *view, const void *key, dispatch_block_t changed) {}
 
 #pragma mark - an album's track cell
 

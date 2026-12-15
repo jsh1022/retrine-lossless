@@ -25,8 +25,7 @@ NSString *SGBingTargetLanguage(NSString *tag) {
     return base;
 }
 
-static NSString *capture(NSString *html, NSString *pattern) {
-    NSRegularExpression *regex = [NSRegularExpression regularExpressionWithPattern:pattern options:0 error:nil];
+static NSString *capture(NSString *html, NSRegularExpression *regex) {
     NSTextCheckingResult *match = [regex firstMatchInString:html options:0 range:NSMakeRange(0, html.length)];
     return match ? [html substringWithRange:[match rangeAtIndex:1]] : nil;
 }
@@ -35,9 +34,16 @@ static BOOL number(id value) {
 }
 NSDictionary *SGBingConfigurationIn(NSString *html) {
     if (![html isKindOfClass:NSString.class] || html.length > 2 * 1024 * 1024) return nil;
-    NSString *ig = capture(html, @"IG:\\s*\"([^\"]+)\"");
-    NSString *iid = capture(html, @"data-iid=\"([^\"]+)\"");
-    NSString *raw = capture(html, @"params_AbusePreventionHelper\\s*=\\s*(\\[[^\\]]+\\])");
+    static NSRegularExpression *igRegex, *iidRegex, *paramsRegex;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        igRegex = [NSRegularExpression regularExpressionWithPattern:@"IG:\\s*\"([^\"]+)\"" options:0 error:nil];
+        iidRegex = [NSRegularExpression regularExpressionWithPattern:@"data-iid=\"([^\"]+)\"" options:0 error:nil];
+        paramsRegex = [NSRegularExpression regularExpressionWithPattern:@"params_AbusePreventionHelper\\s*=\\s*(\\[[^\\]]+\\])" options:0 error:nil];
+    });
+    NSString *ig = capture(html, igRegex);
+    NSString *iid = capture(html, iidRegex);
+    NSString *raw = capture(html, paramsRegex);
     if (!ig.length || ig.length > 1024 || !iid.length || iid.length > 1024 || !raw || raw.length > 8192) return nil;
     id tuple = [NSJSONSerialization JSONObjectWithData:[raw dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
     if (![tuple isKindOfClass:NSArray.class] || [tuple count] < 2 || [tuple count] > 3 || !number(tuple[0])) return nil;

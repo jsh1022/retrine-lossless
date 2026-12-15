@@ -36,3 +36,4 @@ void SGSetPlayerSpeed(double speed) {}
 void SGPlayFeedback(SGFeedback feedback) {}
 // The audio quality badge (Shared/Player/AudioQuality.x), off until switched on: off, Player.x's time unit places none.
 void SGAudioQualityPlaceBadge(UIView *unitView) {}
+void SGNowPlayingSetHideExplicit(BOOL hide) {}

@@ -6,6 +6,7 @@
 #import "Core/SGGlass.h"
 #import "Settings/SGPageStyle.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <stdatomic.h>
 
 typedef NS_ENUM(NSInteger, WGSection) { WGSectionTunnel, WGSectionServer, WGSectionProfile, WGSectionLyrics, WGSectionChecks, WGSectionResult, WGSectionCount };
 typedef NS_ENUM(NSInteger, WGCheckRow) { WGCheckCountry, WGCheckConnection, WGCheckScan, WGCheckCopy, WGCheckCount };
@@ -15,6 +16,7 @@ typedef NS_ENUM(NSInteger, WGCheckRow) { WGCheckCountry, WGCheckConnection, WGCh
 @property (nonatomic, strong) UISegmentedControl *kindControl;
 @property (nonatomic, strong) UITextField *hostField, *portField, *userField, *passField;
 @property (nonatomic, copy) NSDictionary *profile;
+@property (nonatomic, copy) NSDictionary *lastEngineStatus;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *checks;
 @property (nonatomic, copy) NSString *resultText;
 @property (nonatomic, copy) NSArray<NSString *> *scanLines;
@@ -22,25 +24,96 @@ typedef NS_ENUM(NSInteger, WGCheckRow) { WGCheckCountry, WGCheckConnection, WGCh
 @property (nonatomic) BOOL busy;
 @end
 
-@implementation SGWGSettingsController
+static NSString *SGWGFormatStateLine(NSDictionary *status) {
+    SGWGState state = SGWGCurrentState();
+    NSString *text;
+    switch (state) {
+        case SGWGStateOff: text = SGL(@"settings.wireguard.state_off", @"Off in this launch"); break;
+        case SGWGStateUnsupported: text = SGL(@"settings.wireguard.state_unsupported", @"Requires iOS 17 or later"); break;
+        case SGWGStateWaitingProfile: text = SGL(@"settings.wireguard.state_waiting", @"Waiting for Keychain (unlock the device)"); break;
+        case SGWGStateStarting: text = SGL(@"settings.wireguard.state_starting", @"Starting"); break;
+        case SGWGStateRunning: text = SGL(@"settings.wireguard.state_running", @"Engine started"); break;
+        case SGWGStateFailed: text = SGL(@"settings.wireguard.state_failed", @"Failed — proxied requests are blocked"); break;
+        case SGWGStateExternalProxy: text = [NSString stringWithFormat:SGL(@"settings.wireguard.state_proxy", @"%@ proxy applied"), SGWGActiveKind().uppercaseString]; break;
+        case SGWGStateBlocked: text = SGL(@"settings.wireguard.state_blocked", @"Settings unusable — proxied requests are blocked"); break;
+    }
+    if (state == SGWGStateRunning && status) {
+        long long age = [status[@"handshakeAgeSec"] longLongValue];
+        NSString *handshake = age < 0 ? SGL(@"settings.wireguard.handshake_none", @"Tunnel health unconfirmed — no handshake")
+                                      : [NSString stringWithFormat:SGL(@"settings.wireguard.handshake_ago", @"handshake %lld s ago"), age];
+        text = [NSString stringWithFormat:@"%@ · %@", text, handshake];
+    }
+    if (SGWGActiveThisLaunch())
+        text = [NSString stringWithFormat:@"%@\n%@", SGWGGuardsInstalled()
+            ? SGL(@"settings.wireguard.guards_installed", @"Inspected-path guards installed")
+            : SGL(@"settings.wireguard.guards_incomplete", @"Guard installation incomplete — protection unavailable"), text];
+    BOOL kindChanged = SGWGActiveThisLaunch() && ![SGWGActiveKind() isEqualToString:SGWGSettingKind()];
+    if ((SGWGSettingEnabled() != SGWGActiveThisLaunch() || kindChanged) && state != SGWGStateUnsupported)
+        text = [text stringByAppendingFormat:@"\n%@", SGL(@"settings.wireguard.restart_needed", @"Restart the app to apply the change")];
+    return text;
+}
+
+@implementation SGWGSettingsController {
+    BOOL _freshFromLoad;
+    BOOL _visible;
+    atomic_bool _statusPollInFlight;
+    dispatch_queue_t _statusQueue;
+}
 
 - (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    [self reloadState];
+    _visible = YES;
+    if (_freshFromLoad) _freshFromLoad = NO;
+    else [self reloadState];
     self.refreshSelector = @selector(refreshStatus);
+    if (SGWGCurrentState() == SGWGStateRunning) [self refreshStatus];
 }
 
-- (void)refreshStatus {
+- (void)viewDidDisappear:(BOOL)animated {
+    [super viewDidDisappear:animated];
+    _visible = NO;
+}
+
+- (void)applyStatusLine:(NSString *)line {
     UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:2 inSection:WGSectionTunnel]];
     UIListContentConfiguration *content = (UIListContentConfiguration *)cell.contentConfiguration;
-    NSString *line = [self stateLine];
     if (![content isKindOfClass:UIListContentConfiguration.class] || [content.secondaryText isEqualToString:line]) return;
     BOOL taller = [content.secondaryText componentsSeparatedByString:@"\n"].count != [line componentsSeparatedByString:@"\n"].count;
     content.secondaryText = line;
     cell.contentConfiguration = content;
     if (taller) { [self.tableView beginUpdates]; [self.tableView endUpdates]; }
+}
+
+- (void)refreshStatus {
+    if (!_visible) return;
+    UITableViewCell *cell = [self.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:2 inSection:WGSectionTunnel]];
+    UIListContentConfiguration *content = (UIListContentConfiguration *)cell.contentConfiguration;
+    BOOL cellVisible = [content isKindOfClass:UIListContentConfiguration.class];
+    if (SGWGCurrentState() != SGWGStateRunning) {
+        self.lastEngineStatus = nil;
+        if (cellVisible) [self applyStatusLine:SGWGFormatStateLine(nil)];
+        return;
+    }
+    if (!cellVisible && self.lastEngineStatus != nil) return;
+    NSString *displayed = cellVisible ? content.secondaryText : nil;
+    if (atomic_exchange_explicit(&_statusPollInFlight, true, memory_order_acq_rel)) return;
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(_statusQueue, ^{
+        NSDictionary *status = SGWGCurrentState() == SGWGStateRunning ? SGWGEngineStatus() : nil;
+        NSString *line = SGWGFormatStateLine(status);
+        __strong SGWGSettingsController *strongSelf = weakSelf;
+        if (!strongSelf) return;
+        atomic_store_explicit(&strongSelf->_statusPollInFlight, false, memory_order_release);
+        if (displayed && [displayed isEqualToString:line]) return;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            __strong SGWGSettingsController *innerSelf = weakSelf;
+            if (!innerSelf || !innerSelf->_visible) return;
+            innerSelf.lastEngineStatus = status;
+            [innerSelf applyStatusLine:line];
+        });
+    });
 }
 
 - (void)dealloc {
@@ -49,6 +122,7 @@ typedef NS_ENUM(NSInteger, WGCheckRow) { WGCheckCountry, WGCheckConnection, WGCh
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    _statusQueue = dispatch_queue_create("retrine.wireguard.status", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
     self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     self.title = SGL(@"settings.main.wireguard.title", @"WireGuard & proxy");
     self.checks = [NSMutableDictionary dictionary];
@@ -73,6 +147,7 @@ typedef NS_ENUM(NSInteger, WGCheckRow) { WGCheckCountry, WGCheckConnection, WGCh
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 56;
     [self reloadState];
+    _freshFromLoad = YES;
 }
 
 - (void)viewDidLayoutSubviews {
@@ -122,36 +197,6 @@ static NSArray<NSString *> *Kinds(void) { return @[SGWGKindWireGuard, SGWGKindHT
 }
 
 #pragma mark - Text
-
-- (NSString *)stateLine {
-    SGWGState state = SGWGCurrentState();
-    NSString *text;
-    switch (state) {
-        case SGWGStateOff: text = SGL(@"settings.wireguard.state_off", @"Off in this launch"); break;
-        case SGWGStateUnsupported: text = SGL(@"settings.wireguard.state_unsupported", @"Requires iOS 17 or later"); break;
-        case SGWGStateWaitingProfile: text = SGL(@"settings.wireguard.state_waiting", @"Waiting for Keychain (unlock the device)"); break;
-        case SGWGStateStarting: text = SGL(@"settings.wireguard.state_starting", @"Starting"); break;
-        case SGWGStateRunning: text = SGL(@"settings.wireguard.state_running", @"Engine started"); break;
-        case SGWGStateFailed: text = SGL(@"settings.wireguard.state_failed", @"Failed — proxied requests are blocked"); break;
-        case SGWGStateExternalProxy: text = [NSString stringWithFormat:SGL(@"settings.wireguard.state_proxy", @"%@ proxy applied"), SGWGActiveKind().uppercaseString]; break;
-        case SGWGStateBlocked: text = SGL(@"settings.wireguard.state_blocked", @"Settings unusable — proxied requests are blocked"); break;
-    }
-    if (state == SGWGStateRunning) {
-        NSDictionary *status = SGWGEngineStatus();
-        long long age = [status[@"handshakeAgeSec"] longLongValue];
-        NSString *handshake = age < 0 ? SGL(@"settings.wireguard.handshake_none", @"Tunnel health unconfirmed — no handshake")
-                                      : [NSString stringWithFormat:SGL(@"settings.wireguard.handshake_ago", @"handshake %lld s ago"), age];
-        text = [NSString stringWithFormat:@"%@ · %@", text, handshake];
-    }
-    if (SGWGActiveThisLaunch())
-        text = [NSString stringWithFormat:@"%@\n%@", SGWGGuardsInstalled()
-            ? SGL(@"settings.wireguard.guards_installed", @"Inspected-path guards installed")
-            : SGL(@"settings.wireguard.guards_incomplete", @"Guard installation incomplete — protection unavailable"), text];
-    BOOL kindChanged = SGWGActiveThisLaunch() && ![SGWGActiveKind() isEqualToString:SGWGSettingKind()];
-    if ((SGWGSettingEnabled() != SGWGActiveThisLaunch() || kindChanged) && state != SGWGStateUnsupported)
-        text = [text stringByAppendingFormat:@"\n%@", SGL(@"settings.wireguard.restart_needed", @"Restart the app to apply the change")];
-    return text;
-}
 
 - (NSArray<NSArray<NSString *> *> *)profileRows {
     if (!self.profile) return @[];
@@ -287,7 +332,7 @@ static NSArray<NSString *> *Kinds(void) { return @[SGWGKindWireGuard, SGWGKindHT
                 [self.kindControl.heightAnchor constraintGreaterThanOrEqualToConstant:32]]];
             cell.separatorInset = UIEdgeInsetsMake(0, 16, 0, 0);
         } else {
-            cell = [self cellTitled:SGL(@"settings.wireguard.status", @"Status") subtitle:[self stateLine] color:nil];
+            cell = [self cellTitled:SGL(@"settings.wireguard.status", @"Status") subtitle:SGWGFormatStateLine(self.lastEngineStatus) color:nil];
         }
     } else if (indexPath.section == WGSectionServer) {
         if (self.selectedWireGuard || row == 4) {

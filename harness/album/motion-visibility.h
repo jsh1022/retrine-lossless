@@ -404,13 +404,18 @@ static void exerciseMotion(UINavigationController *nav, BOOL artist) {
     }
     untilMotion(@"seek held", ^BOOL{ return pendingSeek != nil; });
     shot(@"seeking", h);
+    // While held (!mayPlay), a failed seek must preserve the saved frame and not attach frame zero.
+    reduce = YES;
+    postMotion(UIAccessibilityReduceMotionStatusDidChangeNotification);
+    drainMotionCallbacks();
     pendingSeek(NO); pendingSeek = nil;
-    // A failed seek must not expose the replica's frame zero.
     drainMotionCallbacks();
     if ([h valueForKeyPath:@"clip.video"]) awaitPausedFrame(h);
     shot(@"failed-seek", h);
     HARNESS_CHECK(![h valueForKeyPath:@"clip.video"]);
     list.hidden = YES;
+    reduce = NO;
+    postMotion(UIAccessibilityReduceMotionStatusDidChangeNotification);
     list.hidden = NO;
     untilMotion(@"second seek held", ^BOOL{ return pendingSeek != nil; });
     delayLayer = YES;
@@ -465,6 +470,41 @@ static void exerciseMotion(UINavigationController *nav, BOOL artist) {
     pendingLayer.player = pendingPlayer;
     pendingLayer = nil;
     failCapture = reduce = NO;
+    postMotion(UIAccessibilityReduceMotionStatusDidChangeNotification);
+    awaitPlaying(h);
+    void (^awaitDecodedAdvance)(NSString *) = ^(NSString *label) {
+        untilMotion(label, ^BOOL{
+            AVPlayerItem *item = graph(h).currentItem;
+            AVPlayerItemVideoOutput *out = [h valueForKeyPath:@"clip.output"];
+            return item && CMTimeGetSeconds(item.currentTime) >= 1 && [out hasNewPixelBufferForItemTime:item.currentTime];
+        });
+    };
+    awaitDecodedAdvance(@"pre-recovery frame decoded");
+    // Held failed-seek -> preserves saved frame while held, then lifting the hold recovers once without hide/show.
+    delaySeek = YES;
+    releaseCheck(h, ^{ list.hidden = YES; });
+    list.hidden = NO;
+    untilMotion(@"held-recovery seek held", ^BOOL{ return pendingSeek != nil; });
+    reduce = YES;
+    postMotion(UIAccessibilityReduceMotionStatusDidChangeNotification);
+    drainMotionCallbacks();
+    pendingSeek(NO); pendingSeek = nil;
+    drainMotionCallbacks();
+    HARNESS_CHECK(![h valueForKeyPath:@"clip.video"] && !graph(h) && surface(h).contents);
+    delaySeek = NO;
+    reduce = NO;
+    postMotion(UIAccessibilityReduceMotionStatusDidChangeNotification);
+    awaitPlaying(h);
+    awaitDecodedAdvance(@"held-recovery frame decoded");
+    // Playable failed-seek -> recovers once cleanly without hide/show.
+    delaySeek = YES;
+    releaseCheck(h, ^{ list.hidden = YES; });
+    list.hidden = NO;
+    untilMotion(@"playable-recovery seek held", ^BOOL{ return pendingSeek != nil; });
+    delaySeek = NO;
+    pendingSeek(NO); pendingSeek = nil;
+    awaitPlaying(h);
+    awaitDecodedAdvance(@"playable-recovery frame decoded");
 
     // Warm process, same mounted page/view count for both readings. Spin the
     // outer run loop between pages so autoreleased AV/CA resources drain.

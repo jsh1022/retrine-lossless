@@ -2,16 +2,16 @@
 #import "../harness-fail.h"
 
 dispatch_block_t artistEditReadAdmitted;
-static void readForEditor(SGArtistLogoEdit *edit, void (^done)(UIImage *, NSError *)) {
-    SGArtistLogoRead(edit, ^(UIImage *image, NSError *error) {
+static void readForEditor(SGArtistLogoEdit *edit, void (^done)(UIImage *, CGRect, NSError *)) {
+    SGArtistLogoReadOriginal(edit, ^(UIImage *image, CGRect originalInkRect, NSError *error) {
         dispatch_block_t admitted = artistEditReadAdmitted;
         artistEditReadAdmitted = nil;
         if (image && admitted) admitted();
-        done(image, error);
+        done(image, originalInkRect, error);
     });
 }
 
-#define SGArtistLogoRead readForEditor
+#define SGArtistLogoReadOriginal readForEditor
 @implementation SGArtistLogoEdit (EditorWriteFixture)
 - (BOOL)workerRemove:(NSError **)error {
     HARNESS_CHECK(!NSThread.isMainThread);

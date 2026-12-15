@@ -16,6 +16,7 @@ Python 3 standard library only: the plan job runs on ubuntu with no Apple SDK.
 import argparse
 import ast
 import fcntl
+import io
 import json
 import os
 import posixpath
@@ -25,6 +26,8 @@ import signal
 import stat
 import subprocess
 import sys
+import tempfile
+import threading
 import time
 from contextlib import ExitStack, contextmanager
 from pathlib import Path
@@ -41,11 +44,16 @@ HARNESSES = [
      "run": "sh harness/dj-queue/check.sh"},
     {"name": "Tab organizer backup", "dir": "backup",
      "run": "sh harness/backup/build.sh"},
-    {"name": "Tab organizer editor", "dir": "addtab", "theos": True, "simulator": True,
+    {"name": "Tab organizer editor", "dir": "addtab", "theos": True, "weight": 8, "simulator": True,
      "builders": ["harness/addtab/build.sh"], "run": "sh harness/addtab/check.sh"},
-    {"name": "Tab bar rendering", "dir": "tabbar", "theos": True, "simulator": True,
+    {"name": "Tab bar rendering", "dir": "tabbar", "theos": True, "weight": 16, "simulator": True,
      "builders": ["harness/tabbar/build.sh"],
      "run": "sh harness/tabbar/fade-check.sh && sh harness/tabbar/bar-check.sh"},
+<<<<<<< HEAD
+=======
+    {"name": "Legacy tab bar", "dir": "tabbar", "theos": True, "weight": 8, "simulator": True,
+     "builders": ["harness/tabbar/build.sh"], "run": "sh harness/tabbar/legacy-check.sh"},
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     {"name": "Data migration", "dir": "data-migration",
      "run": "bash harness/data-migration/build.sh"},
     {"name": "Unavailable clip storage", "dir": "data-migration", "theos": True,
@@ -64,14 +72,17 @@ HARNESSES = [
      "run": "sh harness/album-cover-menu/check.sh"},
     {"name": "Album cover choices", "dir": "album-covers",
      "run": "python3 harness/album-covers/check.py"},
-    {"name": "Local cover election", "dir": "animated-covers", "theos": True, "simulator": True,
+    {"name": "Local cover election", "dir": "animated-covers", "theos": True, "weight": 12, "simulator": True,
      "run": "python3 harness/animated-covers/check.py"},
     {"name": "Artist logo choices", "dir": "artist-logos",
      "builders": ["harness/artist-logos/build.sh"],
      "run": "python3 harness/artist-logos/check.py"},
-    {"name": "Artist logo editor", "dir": "artist", "theos": True, "simulator": True,
+    {"name": "Artist logo editor", "dir": "artist", "theos": True, "weight": 10, "simulator": True,
      "builders": ["harness/artist/build.sh"],
      "run": "python3 harness/artist/title-check.py --logos"},
+    {"name": "Artist hidden releases", "dir": "artist", "theos": True, "weight": 10, "simulator": True,
+     "builders": ["harness/artist/build.sh"],
+     "run": "python3 harness/artist/hidden-releases-check.py"},
     {"name": "Header decoder suspension", "dir": "album", "theos": True, "weight": 19, "simulator": True,
      "builders": ["harness/album/build.sh", "harness/artist/build.sh"],
      "run": "bash harness/album/motion-visibility.sh"},
@@ -81,6 +92,11 @@ HARNESSES = [
      "run": "bash harness/appearance-accent/check.sh"},
     {"name": "Appearance rows", "dir": "appearance-page",
      "run": "bash harness/appearance-page/rows-check.sh"},
+<<<<<<< HEAD
+=======
+    {"name": "Floating settings bar", "dir": "appearance-page", "theos": True, "weight": 8, "simulator": True,
+     "run": "sh harness/appearance-page/bar-check.sh"},
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     {"name": "Explicit badges", "dir": "ui-refinements", "theos": True,
      "run": "bash harness/ui-refinements/badge-check.sh"},
     {"name": "Settings search", "dir": "settings-search",
@@ -191,13 +207,18 @@ HARNESSES = [
      "run": "sh harness/player/repeat-check.sh"},
     {"name": "Player lyrics layout", "dir": "player", "theos": True, "weight": 24, "simulator": True,
      "run": "sh harness/player/lyrics-layout-check.sh"},
+<<<<<<< HEAD
+=======
+    {"name": "Player lyrics open", "dir": "player", "theos": True, "weight": 9, "simulator": True,
+     "builders": ["harness/player/build.sh"], "run": "python3 harness/player/ui-check.py lyrics-open lyrics-open-offline"},
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     {"name": "Player Connect volume", "dir": "player", "theos": True,
      "run": "sh harness/player/volume-check.sh"},
     {"name": "Player volume layout", "dir": "player",
      "run": "sh harness/player/volume-layout-check.sh"},
     {"name": "Player progress timers", "dir": "player", "theos": True,
      "run": "sh harness/player/progress-check.sh"},
-    {"name": "Player progress tail", "dir": "player", "theos": True, "simulator": True,
+    {"name": "Player progress tail", "dir": "player", "theos": True, "weight": 9, "simulator": True,
      "builders": ["harness/player/build.sh"], "run": "python3 harness/player/ui-check.py rail-tail"},
     {"name": "Player backdrop ink", "dir": "player",
      "run": "sh harness/player/backdrop-ink-check.sh"},
@@ -209,15 +230,32 @@ HARNESSES = [
      "run": "sh harness/player/route-check.sh"},
     {"name": "Player podcast buffering", "dir": "player", "theos": True,
      "run": "sh harness/player/buffering-check.sh"},
+    {"name": "Player scroll layout", "dir": "player", "theos": True,
+     "run": "sh harness/player/scroll-layout-check.sh"},
+    {"name": "Player video and podcast", "dir": "player", "theos": True,
+     "run": "sh harness/player/video-podcast-check.sh"},
+    {"name": "Player DJ title slot", "dir": "player", "theos": True,
+     "run": "sh harness/player/dj-title-slot-check.sh"},
+    {"name": "Player floating pills", "dir": "player", "theos": True,
+     "run": "sh harness/player/floating-pills-check.sh"},
     {"name": "Queue history", "dir": "queue-history",
      "run": "sh harness/queue-history/check.sh"},
     {"name": "Queue playing bars", "dir": "player",
      "run": "sh harness/player/queue-check.sh"},
-    {"name": "Page playing bars", "dir": "album", "theos": True, "simulator": True,
+    {"name": "Page playing bars", "dir": "album", "theos": True, "weight": 16, "simulator": True,
      "builders": ["harness/album/build.sh", "harness/artist/build.sh", "harness/playlist/build.sh"],
      "run": "python3 harness/album/playing-bars-check.py"},
     {"name": "Pinned menu claim", "dir": "system-menu", "theos": True,
      "run": "bash harness/system-menu/pinned-check.sh"},
+<<<<<<< HEAD
+=======
+    {"name": "Legacy dropdown and alert", "dir": "system-menu", "theos": True,
+     "run": "bash harness/system-menu/group-check.sh"},
+    {"name": "Legacy sheet menus", "dir": "system-menu", "theos": True, "weight": 8, "simulator": True,
+     "builders": ["harness/system-menu/build.sh"], "run": "sh harness/system-menu/legacy-check.sh"},
+    {"name": "Podcast chapters menu", "dir": "system-menu", "theos": True,
+     "run": "sh harness/system-menu/chapters-check.sh"},
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     {"name": "Home hooks on other pages", "dir": "home-tiles", "theos": True,
      "run": "bash harness/home-tiles/label-scroll-check.sh"},
     {"name": "Volume bar haptics", "dir": "haptics-page",
@@ -270,6 +308,8 @@ HARNESSES = [
      "run": "sh harness/update/offline-check.sh"},
     {"name": "Visualizer", "dir": "visualiser",
      "run": "sh harness/visualiser/build.sh && harness/visualiser/build/spectrum"},
+    {"name": "Plan label", "dir": "plan-label", "theos": True,
+     "run": "bash harness/plan-label/check.sh"},
 ]
 
 SOURCE_SUFFIXES = {".m", ".mm", ".h", ".x", ".inc", ".c", ".cc", ".cpp"}
@@ -280,7 +320,7 @@ SKIP_PARTS = {"build", ".build"}
 # use their process name even when CFFIXED_USER_HOME points somewhere else.
 SHARED_PREFERENCE_DOMAINS = {
     "check": {
-        "appearance-page", "driver", "fonts", "genius-lyrics", "gesture-hold", "home-tiles", "local-files", "lyrics-sources",
+        "appearance-page", "driver", "genius-lyrics", "gesture-hold", "home-tiles", "local-files", "lyrics-sources",
         "lyrics-translation", "native-declutter", "player",
         "prefs", "radio-modes", "spicy-lyrics", "ui-refinements", "update",
     },
@@ -738,7 +778,9 @@ def build_index():
         entry = dict(harness)
         entry["files"] = own
         entry["deps"] = deps
-        entry["weight"] = harness.get("weight") or (3 if harness.get("theos") else 1 + min(3, len(deps) // 6))
+        entry["weight"] = harness.get("weight") or (
+            8 if harness.get("simulator") is True else (3 if harness.get("theos") else 1 + min(3, len(deps) // 6))
+        )
         entry["always"] = not any(rel.startswith(TWEAK + "/") for rel in deps)
         index.append(entry)
     return index
@@ -1044,11 +1086,24 @@ def check_preference_lock_coverage():
                              % (domain, ", ".join(sorted(directories))))
 
 
-@contextmanager
-def harness_locks(harness):
+DEFAULT_JOBS = min(os.cpu_count() or 1, 4)
+
+
+def is_simulator_harness(harness):
+    simulator = harness.get("simulator")
+    return simulator is True or (isinstance(simulator, str) and os.environ.get(simulator) == "1")
+
+
+def harness_lock_resources(harness):
     resources = ["dir-" + harness["dir"]]
     resources.extend("prefs-" + domain for domain, directories in SHARED_PREFERENCE_DOMAINS.items()
                      if harness["dir"] in directories)
+    return sorted(resources)
+
+
+@contextmanager
+def harness_locks(harness, *, cancel_event=None):
+    resources = harness_lock_resources(harness)
     waiting = False
     with ExitStack() as stack:
         directory = Path("/tmp") / ("vitrine-harness-%s" % os.getuid())
@@ -1061,17 +1116,24 @@ def harness_locks(harness):
         # Keep lock files: unlinking lets a new runner lock a different inode
         # while an existing waiter still holds the old one. Use /tmp rather
         # than caller-specific TMPDIR so runners agree on the same resources.
-        for resource in sorted(resources):
+        for resource in resources:
             fd = os.open(resource + ".lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW,
                          0o600, dir_fd=directory_fd)
             lock = stack.enter_context(os.fdopen(fd, "a"))
-            try:
-                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                if not waiting:
-                    print("=== %s: waiting for shared harness resources" % harness["name"], flush=True)
-                    waiting = True
-                fcntl.flock(lock, fcntl.LOCK_EX)
+            while True:
+                try:
+                    fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if cancel_event is not None and cancel_event.is_set():
+                        raise HarnessInterrupted(signal.SIGINT)
+                    if not waiting:
+                        print("=== %s: waiting for shared harness resources" % harness["name"], flush=True)
+                        waiting = True
+                    if cancel_event is None:
+                        fcntl.flock(lock, fcntl.LOCK_EX)
+                        break
+                    cancel_event.wait(HARNESS_GROUP_POLL_SECONDS)
         yield
 
 
@@ -1111,7 +1173,7 @@ def terminate_harness(process):
         time.sleep(HARNESS_GROUP_POLL_SECONDS)
 
 
-def run_harness(command):
+def run_harness(command, *, output=None, cancel_event=None):
     process = None
     pending_signal = None
     returncode = None
@@ -1122,15 +1184,24 @@ def run_harness(command):
         # must not escape before we own (or have reaped) the entire group.
         pending_signal = signum
 
-    previous = {sig: signal.signal(sig, interrupted) for sig in (signal.SIGINT, signal.SIGTERM)}
+    previous = (
+        {sig: signal.signal(sig, interrupted) for sig in (signal.SIGINT, signal.SIGTERM)}
+        if cancel_event is None else {}
+    )
     # Most harness scripts read $THEOS with no fallback; a local run without it
     # would fail on /bin/logos.pl before checking anything. CI sets its own.
     env = dict(os.environ)
     env.setdefault("THEOS", os.path.expanduser("~/theos"))
     try:
+        if cancel_event is not None and cancel_event.is_set():
+            raise HarnessInterrupted(signal.SIGINT)
+        popen_kwargs = {}
+        if output is not None:
+            popen_kwargs["stdout"] = output
+            popen_kwargs["stderr"] = subprocess.STDOUT
         process = subprocess.Popen(command, shell=True, executable="/bin/bash",
-                                   cwd=REPO, start_new_session=True, env=env)
-        while pending_signal is None:
+                                   cwd=REPO, start_new_session=True, env=env, **popen_kwargs)
+        while pending_signal is None and not (cancel_event is not None and cancel_event.is_set()):
             try:
                 returncode = process.wait(timeout=HARNESS_GROUP_POLL_SECONDS)
                 break
@@ -1138,6 +1209,8 @@ def run_harness(command):
                 continue
         if pending_signal is not None:
             raise HarnessInterrupted(pending_signal)
+        if cancel_event is not None and cancel_event.is_set():
+            raise HarnessInterrupted(signal.SIGINT)
         return returncode
     except BaseException:
         returncode = None
@@ -1185,26 +1258,146 @@ def crash_summary(report):
     return lines
 
 
-def scan_crashes(directory, existing, started, printed):
+_GENERIC_CRASH_PROCS = frozenset({
+    "sh", "bash", "zsh", "env", "python", "python3", "ruby", "perl", "node",
+    "make", "gmake", "xcrun", "xcodebuild", "clang", "clang++", "swift",
+    "swiftc", "true", "false", "sleep", "echo", "test",
+    "check", "main", "run", "build", "cli", "app",
+})
+
+
+def _is_new_ips(path, existing, started):
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        return False
+    # macOS has creation time. On filesystems without it, a newly created
+    # file's coarse mtime can trail time.time() by a kernel tick, so rely on
+    # the pre-run snapshot instead.
+    created = getattr(info, "st_birthtime", None)
+    if created is None:
+        return path not in existing
+    return created >= started
+
+
+def _read_ips_report(path):
+    with path.open(encoding="utf-8") as f:
+        first_line = f.readline()  # IPS metadata; the crash payload is the second JSON document.
+        payload = json.load(f)
+    try:
+        header = json.loads(first_line) if first_line.strip() else {}
+    except ValueError:
+        header = {}
+    if not isinstance(header, dict):
+        header = {}
+    return header, payload
+
+
+def _harness_crash_identity(harness):
+    cmd_paths = set()
+    cmd_names = set()
+    run = harness.get("run", "")
+    try:
+        tokens = shlex.split(run)
+    except ValueError:
+        tokens = run.split()
+    for token in tokens:
+        if token in ("&&", "||", ";", "|", "&") or token.startswith("-"):
+            continue
+        if "=" in token and "/" not in token:
+            continue
+        if "/" in token:
+            norm = posixpath.normpath(token)
+            if not norm.endswith((".sh", ".py")):
+                cmd_paths.add(norm)
+                base = posixpath.basename(norm).lower()
+                if base and base not in _GENERIC_CRASH_PROCS:
+                    cmd_names.add(base)
+        elif not token.endswith((".sh", ".py")):
+            low = token.lower()
+            if low and low not in _GENERIC_CRASH_PROCS:
+                cmd_names.add(low)
+    name = harness.get("name", "")
+    if name and name.lower() not in _GENERIC_CRASH_PROCS:
+        cmd_names.add(name.lower())
+    return cmd_paths, cmd_names, harness.get("dir", "")
+
+
+def _name_matches_token(proc_name, stem, token):
+    low = token.lower()
+    if proc_name and proc_name.lower() == low:
+        return True
+    stem_low = stem.lower()
+    return stem_low == low or stem_low.startswith((low + "-", low + "_", low + "."))
+
+
+def _path_in_harness_dir(proc_path, dir_name):
+    if not proc_path or not dir_name:
+        return False
+    return f"/harness/{dir_name}/" in proc_path or proc_path.startswith(f"harness/{dir_name}/")
+
+
+def _attribute_crash_report(path, header, payload, batch_harnesses):
+    proc_path = payload.get("procPath") if isinstance(payload.get("procPath"), str) else ""
+    if not proc_path:
+        images = payload.get("usedImages", [])
+        if isinstance(images, list) and images and isinstance(images[0], dict):
+            first_path = images[0].get("path")
+            if isinstance(first_path, str):
+                proc_path = first_path
+    proc_path = posixpath.normpath(proc_path) if proc_path else ""
+    proc_name = ""
+    for candidate in (payload.get("procName"), header.get("app_name"), header.get("name")):
+        if isinstance(candidate, str) and candidate:
+            proc_name = candidate
+            break
+    stem = path.stem
+
+    identities = [(h["name"], *_harness_crash_identity(h)) for h in batch_harnesses]
+    if proc_path:
+        tier1 = [
+            name for name, cmd_paths, _, _ in identities
+            if any(proc_path == p or proc_path.endswith("/" + p) for p in cmd_paths)
+        ]
+        if tier1:
+            return tier1[0] if len(tier1) == 1 else None
+
+        dir_matches = [
+            entry for entry in identities
+            if _path_in_harness_dir(proc_path, entry[3])
+        ]
+        if dir_matches:
+            if len(dir_matches) == 1:
+                return dir_matches[0][0]
+            narrowed = [
+                name for name, _, cmd_names, _ in dir_matches
+                if any(_name_matches_token(proc_name, stem, tok) for tok in cmd_names)
+            ]
+            return narrowed[0] if len(narrowed) == 1 else None
+
+        if "/harness/" in proc_path or proc_path.startswith("harness/"):
+            return None
+
+    name_matches = [
+        name for name, _, cmd_names, dir_name in identities
+        if any(_name_matches_token(proc_name, stem, tok) for tok in cmd_names)
+        or (dir_name and _name_matches_token(proc_name, stem, dir_name))
+    ]
+    if len(name_matches) == 1:
+        return name_matches[0]
+    return None
+
+
+def scan_crashes(directory, existing, started, printed, stream=None):
     errors = {}
     for path in sorted(directory.rglob("*.ips")):
         if path in printed:
             continue
         try:
-            info = path.lstat()
-            if not stat.S_ISREG(info.st_mode):
+            if not _is_new_ips(path, existing, started):
                 continue
-            # macOS has creation time. On filesystems without it, never take an
-            # updated pre-existing report for a new one.
-            created = getattr(info, "st_birthtime", None)
-            if created is None and path in existing:
-                continue
-            if (info.st_mtime if created is None else created) < started:
-                continue
-            with path.open(encoding="utf-8") as f:
-                f.readline()  # IPS metadata; the crash payload is the second JSON document.
-                summary = crash_summary(json.load(f))
-            print("Crash report %r:\n%s" % (path.name, "\n".join(summary)), flush=True)
+            _, payload = _read_ips_report(path)
+            summary = crash_summary(payload)
+            print("Crash report %r:\n%s" % (path.name, "\n".join(summary)), file=stream, flush=True)
             printed.add(path)
         except (OSError, ValueError, TypeError, AttributeError, RecursionError) as error:
             # Report generation/rotation is asynchronous. Keep the harness verdict
@@ -1213,31 +1406,258 @@ def scan_crashes(directory, existing, started, printed):
     return errors
 
 
+def _scan_parallel_crashes(directory, existing, started, harness, batch_harnesses,
+                           claimed, crash_lock, seen_unattributed, stream):
+    errors = {}
+    claimed_count = 0
+    for path in sorted(directory.rglob("*.ips")):
+        with crash_lock:
+            if path in claimed:
+                continue
+        if path in seen_unattributed:
+            continue
+        try:
+            if not _is_new_ips(path, existing, started):
+                continue
+            header, payload = _read_ips_report(path)
+            summary = crash_summary(payload)
+        except (OSError, ValueError, TypeError, AttributeError, RecursionError) as error:
+            errors[path] = type(error).__name__
+            continue
+        owner = _attribute_crash_report(path, header, payload, batch_harnesses)
+        if owner == harness["name"]:
+            with crash_lock:
+                if path in claimed:
+                    continue
+                claimed.add(path)
+            print("Crash report %r:\n%s" % (path.name, "\n".join(summary)), file=stream, flush=True)
+            claimed_count += 1
+        elif owner is None:
+            seen_unattributed.add(path)
+    return errors, claimed_count
+
+
 CRASH_REPORT_WAIT_SECONDS = 10
 CRASH_REPORT_QUIET_SECONDS = 2
 CRASH_REPORT_POLL_SECONDS = 0.5
 
 
-def print_new_crashes(directory, existing, started, watch):
+def print_new_crashes(directory, existing, started, watch, stream=None):
     deadline = time.monotonic() + (CRASH_REPORT_WAIT_SECONDS if watch else 0)
     quiet_until = deadline  # An initially empty directory is not a settled batch.
     printed = set()
     while True:
         count = len(printed)
-        errors = scan_crashes(directory, existing, started, printed)
+        errors = scan_crashes(directory, existing, started, printed, stream=stream)
         now = time.monotonic()
         if len(printed) != count:
             quiet_until = min(deadline, now + CRASH_REPORT_QUIET_SECONDS)
         remaining = (deadline if errors else quiet_until) - now
         if remaining <= 0:
             for path, error in errors.items():
-                print("Cannot summarize crash report %r (%s)" % (path.name, error), flush=True)
+                print("Cannot summarize crash report %r (%s)" % (path.name, error), file=stream, flush=True)
             return
         time.sleep(min(CRASH_REPORT_POLL_SECONDS, remaining))
 
 
+def _print_parallel_worker_crashes(directory, existing, started, watch, harness, batch_harnesses,
+                                   claimed, crash_lock, stream):
+    deadline = time.monotonic() + (CRASH_REPORT_WAIT_SECONDS if watch else 0)
+    quiet_until = deadline
+    seen_unattributed = set()
+    while True:
+        unattributed_before = len(seen_unattributed)
+        errors, claimed_count = _scan_parallel_crashes(
+            directory, existing, started, harness, batch_harnesses,
+            claimed, crash_lock, seen_unattributed, stream,
+        )
+        now = time.monotonic()
+        if claimed_count or len(seen_unattributed) != unattributed_before:
+            quiet_until = min(deadline, now + CRASH_REPORT_QUIET_SECONDS)
+        remaining = (deadline if errors else quiet_until) - now
+        if remaining <= 0:
+            return
+        time.sleep(min(CRASH_REPORT_POLL_SECONDS, remaining))
+
+
+def _print_unclaimed_parallel_crashes(directory, existing, started, batch_harnesses,
+                                      passed_names, claimed, stream=None):
+    reports_out = []
+    errors = {}
+    for path in sorted(directory.rglob("*.ips")):
+        if path in claimed:
+            continue
+        try:
+            if not _is_new_ips(path, existing, started):
+                continue
+            header, payload = _read_ips_report(path)
+            summary = crash_summary(payload)
+        except (OSError, ValueError, TypeError, AttributeError, RecursionError) as error:
+            errors[path] = type(error).__name__
+            continue
+        owner = _attribute_crash_report(path, header, payload, batch_harnesses)
+        if owner in passed_names:
+            continue
+        claimed.add(path)
+        reports_out.append((path.name, summary))
+    if reports_out or errors:
+        print("=== Unattributed crash reports:", file=stream, flush=True)
+        for name, summary in reports_out:
+            print("Crash report %r:\n%s" % (name, "\n".join(summary)), file=stream, flush=True)
+        for path, error in errors.items():
+            print("Cannot summarize crash report %r (%s)" % (path.name, error), file=stream, flush=True)
+
+
+def _run_sequential_harness(harness, reports):
+    start = time.monotonic()
+    with harness_locks(harness):
+        print("=== %s: %s" % (harness["name"], harness["run"]), flush=True)
+        existing = set(reports.rglob("*.ips"))
+        started = time.time()
+        returncode = run_harness(harness["run"])
+        if returncode:
+            watch = returncode < 0 or returncode > 128 or is_simulator_harness(harness)
+            print_new_crashes(reports, existing, started, watch)
+    seconds = time.monotonic() - start
+    print("=== %s: %s (%.1fs)" % (harness["name"], "PASS" if returncode == 0 else "FAIL", seconds),
+          flush=True)
+    return (harness["name"], returncode == 0, seconds)
+
+
+def _run_parallel_host_harnesses(harnesses, reports, jobs):
+    pending = list(harnesses)
+    active_resources = set()
+    results_by_name = {}
+    completed = []
+    threads = []
+    in_flight = 0
+    worker_error = None
+    pending_signal = None
+    cancel_event = threading.Event()
+    cond = threading.Condition()
+    batch_existing = set(reports.rglob("*.ips"))
+    batch_started = time.time()
+    crash_lock = threading.Lock()
+    claimed_reports = set()
+
+    def interrupted(signum, frame):
+        nonlocal pending_signal
+        pending_signal = signum
+        cancel_event.set()
+
+    def flush_completed(items):
+        for harness, returncode, seconds, captured, crash_text in items:
+            print("=== %s: %s" % (harness["name"], harness["run"]), flush=True)
+            if captured:
+                sys.stdout.write(captured)
+                if not captured.endswith("\n"):
+                    sys.stdout.write("\n")
+                sys.stdout.flush()
+            if crash_text:
+                sys.stdout.write(crash_text)
+                if not crash_text.endswith("\n"):
+                    sys.stdout.write("\n")
+                sys.stdout.flush()
+            print("=== %s: %s (%.1fs)" % (harness["name"], "PASS" if returncode == 0 else "FAIL", seconds),
+                  flush=True)
+            results_by_name[harness["name"]] = (harness["name"], returncode == 0, seconds)
+
+    def worker(harness, resources):
+        nonlocal in_flight, worker_error
+        start = time.monotonic()
+        captured = ""
+        crash_buf = io.StringIO()
+        returncode = None
+        try:
+            with tempfile.TemporaryFile(mode="w+b") as log_file:
+                with harness_locks(harness, cancel_event=cancel_event):
+                    existing = set(reports.rglob("*.ips"))
+                    started = time.time()
+                    returncode = run_harness(harness["run"], output=log_file, cancel_event=cancel_event)
+                    if returncode:
+                        watch = returncode < 0 or returncode > 128
+                        _print_parallel_worker_crashes(
+                            reports, existing, started, watch, harness, harnesses,
+                            claimed_reports, crash_lock, crash_buf,
+                        )
+                log_file.seek(0)
+                captured = log_file.read().decode("utf-8", errors="replace")
+        except HarnessInterrupted:
+            pass
+        except (OSError, ValueError) as exc:
+            with cond:
+                if worker_error is None:
+                    worker_error = exc
+                cancel_event.set()
+        else:
+            seconds = time.monotonic() - start
+            with cond:
+                completed.append((harness, returncode, seconds, captured, crash_buf.getvalue()))
+        finally:
+            with cond:
+                active_resources.difference_update(resources)
+                in_flight -= 1
+                cond.notify_all()
+
+    previous = {sig: signal.signal(sig, interrupted) for sig in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        while True:
+            to_print = []
+            with cond:
+                if completed:
+                    to_print, completed = completed, []
+                while pending_signal is None and worker_error is None and in_flight < jobs:
+                    chosen_idx = None
+                    chosen_reqs = None
+                    for idx, harness in enumerate(pending):
+                        reqs = set(harness_lock_resources(harness))
+                        if reqs.isdisjoint(active_resources):
+                            chosen_idx = idx
+                            chosen_reqs = reqs
+                            break
+                    if chosen_idx is None:
+                        break
+                    harness = pending.pop(chosen_idx)
+                    active_resources.update(chosen_reqs)
+                    in_flight += 1
+                    thread = threading.Thread(target=worker, args=(harness, chosen_reqs), daemon=False)
+                    threads.append(thread)
+                    thread.start()
+                done = in_flight == 0 and (not pending or pending_signal is not None or worker_error is not None)
+                if not done and not to_print:
+                    cond.wait(timeout=HARNESS_GROUP_POLL_SECONDS)
+            if to_print:
+                flush_completed(to_print)
+            if done:
+                break
+    finally:
+        if pending_signal is not None or worker_error is not None:
+            cancel_event.set()
+        for thread in threads:
+            thread.join()
+        for sig, handler in previous.items():
+            signal.signal(sig, handler)
+
+    if pending_signal is not None:
+        raise HarnessInterrupted(pending_signal)
+    if worker_error is not None:
+        raise worker_error
+    if completed:
+        flush_completed(completed)
+    passed_names = {name for name, (_, passed, _) in results_by_name.items() if passed}
+    if len(passed_names) < len(results_by_name):
+        _print_unclaimed_parallel_crashes(
+            reports, batch_existing, batch_started, harnesses, passed_names, claimed_reports,
+        )
+    return results_by_name
+
+
 def cmd_run(args):
-    index = build_index()
+    jobs = getattr(args, "jobs", 1)
+    if jobs < 1:
+        print("error: --jobs must be at least 1", file=sys.stderr)
+        return 2
+
     tokens = []
     if args.names:
         for value in args.names:
@@ -1248,7 +1668,7 @@ def cmd_run(args):
 
     chosen = []
     for token in tokens:
-        harness = find_harness(token, index)
+        harness = find_harness(token, HARNESSES)
         if not harness:
             # Names contain spaces and --names may receive them split apart.
             print("error: unknown harness %r" % token, file=sys.stderr)
@@ -1264,31 +1684,27 @@ def cmd_run(args):
 
     label = args.shard or "local"
     reports = Path.home() / "Library/Logs/DiagnosticReports"
-    results = []
-    for harness in chosen:
-        start = time.monotonic()
-        try:
-            with harness_locks(harness):
-                print("=== %s: %s" % (harness["name"], harness["run"]), flush=True)
-                existing = set(reports.rglob("*.ips"))
-                started = time.time()
-                returncode = run_harness(harness["run"])
-                if returncode:
-                    simulator = harness.get("simulator")
-                    watch = (returncode < 0 or returncode > 128 or simulator is True
-                             or (isinstance(simulator, str) and os.environ.get(simulator) == "1"))
-                    print_new_crashes(reports, existing, started, watch)
-        except HarnessInterrupted as error:
-            print("error: interrupted by %s" % signal.Signals(error.signum).name, file=sys.stderr)
-            return 128 + error.signum
-        except (OSError, ValueError) as error:
-            print("error: %s" % error, file=sys.stderr)
-            return 2
-        seconds = time.monotonic() - start
-        results.append((harness["name"], returncode == 0, seconds))
-        print("=== %s: %s (%.1fs)" % (harness["name"], "PASS" if returncode == 0 else "FAIL", seconds),
-              flush=True)
+    results_by_name = {}
+    host = [h for h in chosen if not is_simulator_harness(h)]
+    sims = [h for h in chosen if is_simulator_harness(h)]
+    try:
+        if jobs == 1 or len(host) <= 1:
+            for harness in chosen:
+                res = _run_sequential_harness(harness, reports)
+                results_by_name[harness["name"]] = res
+        else:
+            results_by_name.update(_run_parallel_host_harnesses(host, reports, jobs))
+            for harness in sims:
+                res = _run_sequential_harness(harness, reports)
+                results_by_name[harness["name"]] = res
+    except HarnessInterrupted as error:
+        print("error: interrupted by %s" % signal.Signals(error.signum).name, file=sys.stderr)
+        return 128 + error.signum
+    except (OSError, ValueError) as error:
+        print("error: %s" % error, file=sys.stderr)
+        return 2
 
+    results = [results_by_name[harness["name"]] for harness in chosen]
     lines = ["", "| Harness | Result | Seconds |", "| --- | --- | --- |"]
     for name, passed, seconds in results:
         lines.append("| %s | %s | %.1f |" % (name, "PASS" if passed else "FAIL", seconds))
@@ -1326,9 +1742,11 @@ def main(argv=None):
     plan_parser.add_argument("--github-output", metavar="PATH", help="append matrix and any outputs")
     plan_parser.set_defaults(func=cmd_plan)
 
-    run_parser = sub.add_parser("run", help="run harnesses sequentially")
+    run_parser = sub.add_parser("run", help="run harnesses (host harnesses in parallel up to --jobs)")
     run_parser.add_argument("--shard", metavar="SPEC", help="shard label such as 1/5")
     run_parser.add_argument("--names", nargs="+", metavar="NAME", help="harness names or directory ids")
+    run_parser.add_argument("-j", "--jobs", type=int, default=DEFAULT_JOBS, metavar="N",
+                            help="parallel host harnesses (default: %d; 1 for sequential)" % DEFAULT_JOBS)
     run_parser.set_defaults(func=cmd_run)
 
     explain_parser = sub.add_parser("explain", help="show which harnesses each path selects")

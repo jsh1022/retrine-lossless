@@ -2,6 +2,7 @@
 import argparse
 import os
 from pathlib import Path
+import plistlib
 import shutil
 import subprocess
 import sys
@@ -9,7 +10,13 @@ import tempfile
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+CROSS = ("9.2.2", "920002054")
+REPRESENTATIVE = ("9.2.0", "920002054")
 CASES = {
+    "independent-pair-matching": (
+        [("!version || ![verified[version] isEqual:build]",
+          "!version || !verified[version] || ![verified.allValues containsObject:build]")],
+        f"{'/'.join(CROSS)} native"),
     "anchor-before-mounted-update": (
         [("if (mountedRail((UISlider *)self, rail)) placeRestingRail((UISlider *)self, rail);",
           "if (mountedRail((UISlider *)self, rail)) { anchorTail(rail, receiverModel((UISlider *)self, rail)); "
@@ -47,7 +54,7 @@ CASES = {
         "buffering stops extrapolation even with a rate"),
     "no-clamp": (
         [("MIN(position, model.duration) / model.duration", "position / model.duration")],
-        "elapsed past maximum stays full"),
+        "replacement clock clamps an overshooting tick to the endpoint"),
     "keep-link-on-reset": (
         [("SGRSliderModel920 model) {\n    [rail stopTail];", "SGRSliderModel920 model) {")],
         "old link survived a receiver model reset"),
@@ -72,6 +79,51 @@ with tempfile.TemporaryDirectory(prefix="rail-mutations-") as temp:
     pristine = target.read_text()
     env = dict(os.environ, SRC=str(sources), OUT=str(work / "build"), PLAYER_INCREMENTAL="1",
                SIMCTL_CHILD_HARNESS_SCENARIO="rail-tail", SIMCTL_CHILD_HARNESS_NO_ARTWORK="1")
+    app = work / "build/PlayerHarness.app"
+
+    def build(driver=HERE / "main.m"):
+        subprocess.run(["sh", HERE / "build.sh"], env=dict(env, PLAYER_MAIN=str(driver)), check=True)
+
+    def launch(pair, expectation=None):
+        plist = app / "Info.plist"
+        info = plistlib.loads(plist.read_bytes())
+        info["CFBundleShortVersionString"], info["CFBundleVersion"] = pair
+        plist.write_bytes(plistlib.dumps(info))
+        subprocess.run(["xcrun", "simctl", "install", args.udid, app], check=True)
+        child = env.copy()
+        if expectation:
+            child["SIMCTL_CHILD_HARNESS_RAIL_EXPECT"] = expectation
+        return subprocess.run([sys.executable, HERE.parent / "sim-launch.py", args.udid, "com.vojta.playerharness"],
+                              env=child, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+
+    def check_pair(pair, expectation):
+        run = launch(pair, expectation)
+        step = f"{'/'.join(pair)} {expectation}"
+        if run.returncode or not any(step in line and "-- ok" in line for line in run.stdout.splitlines()):
+            sys.exit(f"{step}: expected measured rail cut, got status {run.returncode}\n{run.stdout}")
+        print(f"{step}: PASS", flush=True)
+
+    if not args.only:
+        build()
+        for pair in (("9.1.90", "919002269"), REPRESENTATIVE, ("9.2.2", "920202587"), ("9.2.4", "920402656")):
+            check_pair(pair, "advance")
+        for pair in (CROSS, ("9.3.0", "930000001")):
+            check_pair(pair, "native")
+        driver = (HERE / "main.m").read_text()
+        for name, old, new in (
+            ("other-class", "@interface _TtCO17NowPlaying_ECMKit11ProgressBar6Slider :",
+             "#define _TtCO17NowPlaying_ECMKit11ProgressBar6Slider HarnessOtherSlider\n"
+             "@interface HarnessOtherSlider :"),
+            ("missing-ivar", "void *seekHandler;", "void *otherHandler;"),
+            ("wrong-offset", "void *seekHandler;", "void *padding, *seekHandler;"),
+        ):
+            if driver.count(old) != 1:
+                sys.exit(f"{name}: receiver fixture site is not unique: {old}")
+            fixture = work / f"{name}.m"
+            fixture.write_text(driver.replace(old, new))
+            build(fixture)
+            check_pair(REPRESENTATIVE, "native")
+
     for name in args.only or CASES:
         edits, symptom = CASES[name]
         text = pristine
@@ -80,10 +132,8 @@ with tempfile.TemporaryDirectory(prefix="rail-mutations-") as temp:
                 sys.exit(f"{name}: mutation site is not unique: {old}")
             text = text.replace(old, new)
         target.write_text(text)
-        subprocess.run(["sh", HERE / "build.sh"], env=env, check=True)
-        subprocess.run(["xcrun", "simctl", "install", args.udid, work / "build/PlayerHarness.app"], check=True)
-        run = subprocess.run([sys.executable, HERE.parent / "sim-launch.py", args.udid, "com.vojta.playerharness"],
-                             env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+        build()
+        run = launch(CROSS, "native") if name == "independent-pair-matching" else launch(REPRESENTATIVE)
         if run.returncode != 1 or not any(symptom in line and ("-- WRONG" in line or "[harness] FAIL " in line)
                                            for line in run.stdout.splitlines()):
             sys.exit(f"{name}: expected {symptom!r}, got status {run.returncode}\n{run.stdout}")

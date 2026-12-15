@@ -14,9 +14,9 @@
 // lock screen widget's star (LockScreenStar.x) can swap the two without a restart. Moving artwork with
 // lyrics looks the track up too and hands its clip to LyricsArtwork.x, which draws the lines over it.
 #import <MediaPlayer/MediaPlayer.h>
+#import <os/lock.h>
 #import <stdatomic.h>
 #import "Core/SGCore.h"
-#import <CommonCrypto/CommonDigest.h>
 #import "AnimatedArtwork.h"
 #import "SGLockArtworkStart.h"
 #import "SGFluidClip.h"
@@ -31,6 +31,19 @@
 
 // How far a clip's width over height may be from its key's and still be taken as it is.
 static const CGFloat kSameShape = 0.02;
+// Speculative next-track motion prefetch runs only while the lock screen has recently asked.
+static const NSTimeInterval kMotionDemandWindow = 15;
+
+// Shared lazy backdrop state for a single Every Song offer.
+@interface SGLockCoverOffer : NSObject {
+@public
+    os_unfair_lock lock;
+    UIImage *backdrop;
+    BOOL attempted;
+}
+@end
+@implementation SGLockCoverOffer
+@end
 
 static NSString *sg_title;
 static NSString *sg_trackURI;
@@ -43,6 +56,7 @@ static NSString *sg_coverPublishedID;
 static NSString *sg_picture;   // the picture the track names, for the cover's clip
 static NSUInteger sg_walk;   // presentation generation: track, choice and plain/lyrics ownership
 static _Atomic(SGLockArtwork) sg_choice; // applied on main, sampled by defaults posters
+static _Atomic(CFAbsoluteTime) sg_demandAt;
 static dispatch_queue_t sg_queue;   // cuts clips and makes the cover's, one at a time
 static SGMotionFollower *sg_follower;
 // A source is fetched once. Only its presentation waits for MediaPlayer's capabilities/cover.
@@ -54,9 +68,17 @@ static NSString *sg_fallbackPicture;
 static UIImage *sg_fallbackCover;
 static BOOL sg_loadingCover, sg_settingsPending;
 static NSProgress *sg_presentation;
+static NSProgress *sg_offered;
+static NSDictionary *sg_publishedExtras;
 static SGLyricsBackgroundStyle sg_background;
 
-static void cancelPresentation(void) {
+static void clearLivePresentation(void) {
+    [sg_offered cancel];
+    sg_offered = nil;
+    sg_publishedExtras = nil;
+}
+
+static void cancelPresentation(BOOL keepLive) {
     [sg_presentation cancel];
     sg_presentation = [NSProgress progressWithTotalUnitCount:1];
     sg_walk++;
@@ -66,25 +88,44 @@ static void cancelPresentation(void) {
     sg_loadingPoster = NO;
     sg_loadingCover = NO;
     sg_coverPublishedID = nil;
+    if (!keepLive) clearLivePresentation();
+}
+
+static void publishExtras(NSDictionary *extras) {
+    sg_publishedExtras = extras;
+    if (extras.count && sg_title.length) SGNowPlayingSetExtras(@"motion", extras, sg_title);
 }
 
 API_AVAILABLE(ios(26.0))
 static void retryPresentation(void);
+API_AVAILABLE(ios(26.0))
+static void showCover(NSString *picture);
 
 // Moving artwork with lyrics walks the sources too, and hands the clip to LyricsArtwork.x.
 static BOOL motionOn(SGLockArtwork choice) {
     return choice == SGLockArtworkMotion || choice == SGLockArtworkEverySong || choice == SGLockArtworkMotionLyrics;
 }
 
-// The key a clip shown at `shown` goes under, and the shape it is cut to (width over height): 1:1 for a
-// square clip, else 3:4, each where the system lists it, else the other. nil while it lists neither, before
-// MediaPlayer has started: a later now-playing update retries the pending presentation.
+void SGLockMotionNoteDemand(void) {
+    if (!motionOn(atomic_load(&sg_choice))) return;
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    CFAbsoluteTime previous = atomic_exchange(&sg_demandAt, now);
+    if (previous <= 0 || now - previous > kMotionDemandWindow) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [sg_follower refreshAhead]; });
+    }
+}
+
+// The key a clip shown at `shown` goes under, and the shape it is cut to (width over height): 3:4 under
+// Every song when the system lists it, otherwise 1:1 for a square clip and 3:4 for others, each where the
+// system lists it, else the other. nil while it lists neither, before MediaPlayer has started: a later
+// now-playing update retries the pending presentation.
 API_AVAILABLE(ios(26.0))
 static NSString *keyFor(CGSize shown, CGFloat *ratio) {
     NSArray<NSString *> *keys = MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys;
     BOOL square = shown.height > 0 && fabs(shown.width / shown.height - 1) <= kSameShape;
     BOOL tall = [keys containsObject:MPNowPlayingInfoProperty3x4AnimatedArtwork];
-    if ([keys containsObject:MPNowPlayingInfoProperty1x1AnimatedArtwork] && (square || !tall)) {
+    BOOL wantSquare = square && sg_choice != SGLockArtworkEverySong;
+    if ([keys containsObject:MPNowPlayingInfoProperty1x1AnimatedArtwork] && (wantSquare || !tall)) {
         *ratio = 1;
         return MPNowPlayingInfoProperty1x1AnimatedArtwork;
     }
@@ -108,16 +149,27 @@ static UIImage *filled(UIImage *image, CGSize size) {
 
 API_AVAILABLE(ios(26.0))
 static void show(NSURL *file) {
-    cancelPresentation();
+    cancelPresentation(YES);
     sg_pendingFile = file;
     retryPresentation();
+}
+
+API_AVAILABLE(ios(26.0))
+static void fallbackVideoToCover(NSProgress *offered, NSUInteger walk) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (offered.cancelled || walk != sg_walk) return;
+        if (sg_choice == SGLockArtworkEverySong && SGLockScreenArtwork() == SGLockArtworkEverySong && sg_picture.length) {
+            [offered cancel];
+            clearLivePresentation();
+            showCover(sg_picture);
+        }
+    });
 }
 
 API_AVAILABLE(ios(26.0))
 static void offerVideo(void) {
     NSURL *file = sg_pendingFile;
     NSUInteger walk = sg_walk;
-    NSString *title = sg_title;
     if (!sg_poster) {
         if (sg_loadingPoster) return;
         sg_loadingPoster = YES;
@@ -125,8 +177,14 @@ static void offerVideo(void) {
             if (walk != sg_walk) return;
             sg_loadingPoster = NO;
             // A bad file is not retried on every info update.
-            if (!poster || poster.size.height <= 0) {
+            if (!poster || poster.size.width <= 0 || poster.size.height <= 0) {
                 sg_pendingFile = nil;
+                if (sg_choice == SGLockArtworkEverySong && SGLockScreenArtwork() == SGLockArtworkEverySong && sg_picture.length) {
+                    showCover(sg_picture);
+                } else {
+                    clearLivePresentation();
+                    if (sg_title.length) SGNowPlayingSetExtras(@"motion", nil, sg_title);
+                }
                 return;
             }
             sg_poster = poster;
@@ -135,28 +193,49 @@ static void offerVideo(void) {
         return;
     }
     UIImage *poster = sg_poster;
-        CGFloat ratio;
-        NSString *key = keyFor(poster.size, &ratio);
-        if (!key) return;
-        BOOL fits = fabs(poster.size.width / poster.size.height - ratio) <= kSameShape;
-        NSURL *crop = fits ? nil : SGAlbumCoverCropURL(file, ratio);
-        NSURL *shaped = fits ? file : crop ?: SGMotionMadeFile([NSString stringWithFormat:@"cut\n%@\n%g", file.lastPathComponent, ratio]);
-        MPMediaItemAnimatedArtwork *artwork = [[MPMediaItemAnimatedArtwork alloc] initWithArtworkID:shaped.lastPathComponent
-            previewImageRequestHandler:^(CGSize wanted, void (^completion)(UIImage *)) { completion(filled(poster, wanted)); }
-            videoAssetFileURLRequestHandler:^(CGSize wanted, void (^completion)(NSURL *)) {
-                if (fits) {
-                    completion(file);
-                    return;
-                }
-                if (crop) { SGAlbumCoverMakeCrop(file, crop, ratio, completion); return; }
-                SGMotionMakeFile(shaped, ^BOOL { return SGMotionClipShape(file, ratio, shaped); },
-                                ^(BOOL ok) { completion(ok ? shaped : nil); });
-            }];
-        SGNowPlayingSetExtras(@"motion", @{key: artwork}, title);
-        sg_pendingFile = nil;
-        sg_poster = nil;
-        SGLog(@"lock motion: %@, %.0fx%.0f, as %@%@", file.lastPathComponent, poster.size.width, poster.size.height,
-              ratio == 1 ? @"1:1" : @"3:4", fits ? @"" : @", cut to fit");
+    CGFloat ratio;
+    NSString *key = keyFor(poster.size, &ratio);
+    if (!key) return;
+    BOOL fits = fabs(poster.size.width / poster.size.height - ratio) <= kSameShape;
+    NSURL *crop = fits ? nil : SGAlbumCoverCropURL(file, ratio);
+    NSURL *shaped = fits ? file : crop ?: SGMotionMadeFile([NSString stringWithFormat:@"cut\n%@\n%g", file.lastPathComponent, ratio]);
+    [sg_offered cancel];
+    NSProgress *offered = [NSProgress progressWithTotalUnitCount:1];
+    sg_offered = offered;
+    MPMediaItemAnimatedArtwork *artwork = [[MPMediaItemAnimatedArtwork alloc] initWithArtworkID:shaped.lastPathComponent
+        previewImageRequestHandler:^(CGSize wanted, void (^completion)(UIImage *)) {
+            if (offered.cancelled) { completion(nil); return; }
+            SGLockMotionNoteDemand();
+            UIImage *resized = filled(poster, wanted);
+            completion(offered.cancelled ? nil : resized);
+        }
+        videoAssetFileURLRequestHandler:^(CGSize wanted, void (^completion)(NSURL *)) {
+            if (offered.cancelled) { completion(nil); return; }
+            SGLockMotionNoteDemand();
+            if (fits) {
+                completion(file);
+                return;
+            }
+            if (crop) {
+                SGAlbumCoverMakeCrop(file, crop, ratio, ^(NSURL *made) {
+                    NSURL *result = offered.cancelled ? nil : made;
+                    completion(result);
+                    if (!result && !offered.cancelled) fallbackVideoToCover(offered, walk);
+                });
+                return;
+            }
+            SGMotionMakeFile(shaped, ^BOOL { return !offered.cancelled && SGMotionClipShape(file, ratio, shaped); },
+                            ^(BOOL ok) {
+                                BOOL ready = ok && !offered.cancelled;
+                                completion(ready ? shaped : nil);
+                                if (!ready && !offered.cancelled) fallbackVideoToCover(offered, walk);
+                            });
+        }];
+    publishExtras(@{key: artwork});
+    sg_pendingFile = nil;
+    sg_poster = nil;
+    SGLog(@"lock motion: %@, %.0fx%.0f, as %@%@", file.lastPathComponent, poster.size.width, poster.size.height,
+          ratio == 1 ? @"1:1" : @"3:4", fits ? @"" : @", cut to fit");
 }
 
 // Under Moving artwork with lyrics: the clip found for the track, and whether LyricsArtwork.x asked for it
@@ -168,11 +247,18 @@ void SGLockMotionShowPlain(BOOL plain) {
     if (@available(iOS 26.0, *)) {
         sg_plain = plain;
         BOOL want = plain && sg_choice == SGLockArtworkMotionLyrics && sg_lyricsFile;
-        if (want == sg_plainShown) return;
-        cancelPresentation();
+        BOOL retireRetained = !plain && sg_choice == SGLockArtworkMotionLyrics && (sg_offered || sg_publishedExtras.count);
+        if (want == sg_plainShown && !retireRetained) return;
+        cancelPresentation(want);
         sg_plainShown = want;
         if (want) show(sg_lyricsFile);
-        else SGNowPlayingSetExtras(@"motion", nil, nil);
+        else {
+            SPTPlayerState *state = SGPlayerState();
+            NSString *uri = SGURIString(state.track.URI);
+            if (!sg_trackURI.length || [uri isEqualToString:sg_trackURI]) {
+                if (sg_title.length) SGNowPlayingSetExtras(@"motion", nil, sg_title);
+            } else SGNowPlayingClearExtrasForTrack(@"motion", state.track.trackTitle);
+        }
         SGLog(@"lock motion: %@", want ? [NSString stringWithFormat:@"%@ shown plain, the track has no synced lines", sg_lyricsFile.lastPathComponent]
                                        : @"the plain clip taken off for the lyrics");
     }
@@ -190,7 +276,7 @@ static NSString *pictureOf(SPTPlayerTrack *track, NSDictionary *metadata) {
 // The cover's clip is 3:4 (SGLyricsClipSize), so it goes only where the system lists that key.
 API_AVAILABLE(ios(26.0))
 static void showCover(NSString *picture) {
-    cancelPresentation();
+    cancelPresentation(YES);
     sg_fallbackPicture = picture;
     sg_pendingPicture = picture;
     retryPresentation();
@@ -218,7 +304,7 @@ static void refreshNativeCover(void) {
     if (![info[MPMediaItemPropertyTitle] isEqual:sg_title] || ![native isKindOfClass:MPMediaItemArtwork.class]
         || native == sg_nativeArtwork) return;
     sg_nativeArtwork = native;
-    CGSize size = SGLyricsClipSize(UIScreen.mainScreen.nativeBounds.size.width);
+    CGSize size = SGFluidClipSize(UIScreen.mainScreen.nativeBounds.size.width);
     UIImage *cover = [native imageWithSize:CGSizeMake(size.height, size.height)];
     if (cover.CGImage) setFallbackCover(cover);
 }
@@ -255,33 +341,9 @@ static NSString *coverSource(CGImageRef cover, NSUInteger revision) {
     static NSUInteger lastRevision;
     static NSString *digest;
     if (digest && lastRevision == revision) return digest;
-    // Hash every pixel (including small edits a thumbnail could miss) in fixed-size tiles.
-    enum { side = 128 };
-    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
-    CGContextRef ctx = CGBitmapContextCreate(NULL, side, side, 8, side * 4, space,
-                                             kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
-    CGColorSpaceRelease(space);
-    if (!ctx) return nil;
-    size_t width = CGImageGetWidth(cover), height = CGImageGetHeight(cover);
-    CC_SHA256_CTX hash;
-    CC_SHA256_Init(&hash);
-    CGContextSetBlendMode(ctx, kCGBlendModeCopy);
-    for (size_t y = 0; y < height; y += side) {
-        for (size_t x = 0; x < width; x += side) {
-            size_t w = MIN(side, width - x), h = MIN(side, height - y);
-            CGImageRef tile = CGImageCreateWithImageInRect(cover, CGRectMake(x, y, w, h));
-            if (!tile) { CGContextRelease(ctx); return nil; }
-            CGContextClearRect(ctx, CGRectMake(0, 0, side, side));
-            CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), tile);
-            CGImageRelease(tile);
-            CC_SHA256_Update(&hash, CGBitmapContextGetData(ctx), side * side * 4);
-        }
-    }
-    CGContextRelease(ctx);
-    unsigned char bytes[CC_SHA256_DIGEST_LENGTH];
-    CC_SHA256_Final(bytes, &hash);
-    digest = [NSString stringWithFormat:@"%zux%zu:%@", width, height,
-              [[NSData dataWithBytes:bytes length:sizeof bytes] base64EncodedStringWithOptions:0]];
+    NSString *fresh = SGLyricsBackgroundCoverDigest(cover);
+    if (!fresh) return nil;
+    digest = fresh;
     lastRevision = revision;
     return digest;
 }
@@ -290,7 +352,7 @@ API_AVAILABLE(ios(26.0))
 static void offerCover(void) {
     if (![MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys containsObject:MPNowPlayingInfoProperty3x4AnimatedArtwork]) return;
     if (sg_loadingCover) return;
-    CGSize size = SGLyricsClipSize(UIScreen.mainScreen.nativeBounds.size.width);
+    CGSize size = SGFluidClipSize(UIScreen.mainScreen.nativeBounds.size.width);
     UIImage *cover = sg_fallbackCover;
     sg_loadingCover = YES;
     NSUInteger walk = sg_walk;
@@ -299,16 +361,12 @@ static void offerCover(void) {
     NSString *publishedID = sg_coverPublishedID;
     SGLyricsBackgroundStyle background = sg_background;
     NSString *picture = sg_pendingPicture;
-    NSString *title = sg_title;
     dispatch_async(sg_queue, ^{
         if (token.cancelled) return;
         NSString *source = coverSource(cover.CGImage, revision);
-        NSURL *file = source ? SGMotionMadeFile([NSString stringWithFormat:@"background\n%@\n%@\n%gx%g\n%@",
-                                      picture, SGLyricsBackgroundIdentity(background), size.width, size.height, source]) : nil;
+        NSURL *file = source ? SGMotionMadeFile([NSString stringWithFormat:@"background\n%@\n%@\n%gx%g\n%@\n%d",
+                                      picture, SGLyricsBackgroundIdentity(background), size.width, size.height, source, SGFluidClipFPS]) : nil;
         BOOL unchanged = [file.lastPathComponent isEqual:publishedID];
-        CGImageRef rendered = !file || unchanged ? nil : SGLyricsBackgroundCreate(cover.CGImage, size, background);
-        UIImage *backdrop = rendered ? [UIImage imageWithCGImage:rendered] : nil;
-        CGImageRelease(rendered);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (token.cancelled || walk != sg_walk || SGLockScreenArtwork() != sg_choice) return;
             sg_loadingCover = NO;
@@ -321,27 +379,74 @@ static void offerCover(void) {
                 sg_pendingPicture = nil;
                 return;
             }
-            if (!backdrop) return;
+            if (!file) return;
             // Retire lazy work only for a different content identity, not for another
             // native wrapper of the same pixels. One worker coalesces intervening changes.
-            [sg_presentation cancel];
+            [sg_offered cancel];
             NSProgress *offered = [NSProgress progressWithTotalUnitCount:1];
-            sg_presentation = offered;
+            sg_offered = offered;
             sg_coverPublishedID = file.lastPathComponent;
             sg_pendingPicture = nil;
+            SGLockCoverOffer *offer = [SGLockCoverOffer new];
+            offer->lock = OS_UNFAIR_LOCK_INIT;
+            UIImage *(^renderBackdropOnQueue)(void) = ^UIImage *{
+                if (offered.cancelled) return nil;
+                os_unfair_lock_lock(&offer->lock);
+                BOOL have = offer->attempted;
+                UIImage *image = offer->backdrop;
+                os_unfair_lock_unlock(&offer->lock);
+                if (!have) {
+                    CGImageRef rendered = SGLyricsBackgroundCreate(cover.CGImage, size, background);
+                    image = rendered ? [UIImage imageWithCGImage:rendered] : nil;
+                    CGImageRelease(rendered);
+                    os_unfair_lock_lock(&offer->lock);
+                    offer->backdrop = image;
+                    offer->attempted = YES;
+                    os_unfair_lock_unlock(&offer->lock);
+                }
+                return offered.cancelled ? nil : image;
+            };
+            UIImage *(^resolveBackdrop)(void) = ^UIImage *{
+                os_unfair_lock_lock(&offer->lock);
+                BOOL ready = offer->attempted;
+                UIImage *cached = offer->backdrop;
+                os_unfair_lock_unlock(&offer->lock);
+                if (ready) return offered.cancelled ? nil : cached;
+                __block UIImage *image = nil;
+                dispatch_sync(sg_queue, ^{ image = renderBackdropOnQueue(); });
+                return image;
+            };
             MPMediaItemAnimatedArtwork *artwork = [[MPMediaItemAnimatedArtwork alloc] initWithArtworkID:file.lastPathComponent
                 previewImageRequestHandler:^(CGSize wanted, void (^completion)(UIImage *)) {
-                    // Already rendered at the clip's exact 3:4 raster; never reshape it to an arbitrary request.
-                    completion(offered.cancelled ? nil : backdrop);
+                    if (offered.cancelled) { completion(nil); return; }
+                    SGLockMotionNoteDemand();
+                    os_unfair_lock_lock(&offer->lock);
+                    BOOL ready = offer->attempted;
+                    UIImage *cached = offer->backdrop;
+                    os_unfair_lock_unlock(&offer->lock);
+                    if (ready) {
+                        completion(offered.cancelled ? nil : cached);
+                        return;
+                    }
+                    dispatch_async(sg_queue, ^{
+                        // Already rendered at the clip's exact 3:4 raster; never reshape it to an arbitrary request.
+                        completion(renderBackdropOnQueue());
+                    });
                 }
                 videoAssetFileURLRequestHandler:^(CGSize wanted, void (^completion)(NSURL *)) {
+                    if (offered.cancelled) { completion(nil); return; }
+                    SGLockMotionNoteDemand();
                     SGMotionMakeFile(file, ^BOOL {
-                        return !offered.cancelled && SGFluidClipWrite(file, backdrop.CGImage, size);
+                        if (offered.cancelled) return NO;
+                        UIImage *image = resolveBackdrop();
+                        return image && !offered.cancelled && SGFluidClipWrite(file, image.CGImage, size, ^BOOL {
+                            return !offered.cancelled;
+                        });
                     }, ^(BOOL ok) {
                         completion(ok && !offered.cancelled ? file : nil);
                     });
                 }];
-            SGNowPlayingSetExtras(@"motion", @{MPNowPlayingInfoProperty3x4AnimatedArtwork: artwork}, title);
+            publishExtras(@{MPNowPlayingInfoProperty3x4AnimatedArtwork: artwork});
         });
     });
 }
@@ -372,8 +477,25 @@ static void retryPresentation(void) {
 }
 - (void)playerStateDidReport:(SPTPlayerState *)state {
     if (@available(iOS 26.0, *)) {
-        // Cover metadata can arrive on a paused report without a now-playing setter.
-        if (sg_fallbackPicture) retryPresentation();
+        BOOL titleChanged = NO;
+        NSString *uri = SGURIString(state.track.URI);
+        if (sg_trackURI.length && [uri isEqualToString:sg_trackURI]) {
+            NSDictionary *metadata = [state.track.metadata isKindOfClass:NSDictionary.class] ? state.track.metadata : nil;
+            NSString *freshPicture = pictureOf(state.track, metadata);
+            if ([sg_picture isEqualToString:sg_trackURI] && freshPicture.length && ![freshPicture isEqualToString:sg_trackURI]) {
+                sg_picture = freshPicture;
+            }
+            NSString *title = state.track.trackTitle;
+            if (title.length && ![title isEqualToString:sg_title]) {
+                sg_title = title;
+                titleChanged = YES;
+                if (sg_publishedExtras.count && !sg_settingsPending && SGLockScreenArtwork() == sg_choice && motionOn(sg_choice)) {
+                    SGNowPlayingSetExtras(@"motion", sg_publishedExtras, sg_title);
+                }
+            }
+        }
+        // Cover metadata or a late title can arrive on a paused report without a now-playing setter.
+        if (sg_fallbackPicture || titleChanged) retryPresentation();
     }
 }
 @end
@@ -386,10 +508,17 @@ static void startLockMotion(void) {
         static SGLockMotionPresentation *presentationObserver;
         presentationObserver = [SGLockMotionPresentation new];
         SGAddPlayerStateObserver(presentationObserver);
-        // Each walk takes the last one's clip off first, so the lock screen falls back to the still cover.
+        // Turning motion off or switching modes on the same track clears in place; track changes defer
+        // stripping until Spotify publishes the next track; same-track unchanged-mode re-walks keep live
+        // artwork attached until the replacement publishes or clears.
         sg_follower = [[SGMotionFollower alloc] initWithBegin:^BOOL(NSString *uri, SPTPlayerState *state) {
-            cancelPresentation();
-            SGNowPlayingSetExtras(@"motion", nil, nil);
+            SGLockArtwork nextChoice = SGLockScreenArtwork();
+            BOOL sameTrack = [uri isEqualToString:sg_trackURI];
+            BOOL keepLive = motionOn(nextChoice) && sameTrack && nextChoice == sg_choice;
+            cancelPresentation(keepLive);
+            if (!motionOn(nextChoice)) SGNowPlayingSetExtras(@"motion", nil, nil);
+            else if (sameTrack && nextChoice != sg_choice) SGNowPlayingSetExtras(@"motion", nil, state.track.trackTitle.length ? state.track.trackTitle : sg_title);
+            else if (!keepLive) SGNowPlayingClearExtrasForTrack(@"motion", state.track.trackTitle);
             sg_lyricsFile = nil;
             sg_plainShown = NO;
             sg_fallbackPicture = nil;
@@ -400,10 +529,12 @@ static void startLockMotion(void) {
             sg_authoritativeCover = NO;
             sg_settingsPending = NO;
             NSDictionary *metadata = [state.track.metadata isKindOfClass:NSDictionary.class] ? state.track.metadata : nil;
-            sg_title = state.track.trackTitle;
+            NSString *title = state.track.trackTitle;
+            sg_title = (sameTrack && !title.length) ? sg_title : title;
             sg_trackURI = uri;
             sg_picture = pictureOf(state.track, metadata);
-            sg_choice = SGLockScreenArtwork();
+            sg_choice = nextChoice;
+            if (!motionOn(sg_choice)) atomic_store(&sg_demandAt, 0);
             return motionOn(sg_choice);
         } found:^(NSString *uri, NSURL *file) {
             // Under the lyrics instead, and never as this file's extra too: both would fill the same 3:4 key.
@@ -412,12 +543,28 @@ static void startLockMotion(void) {
                 // A track with no synced lines shows it plain, as Moving artwork would; LyricsArtwork.x says which.
                 sg_lyricsFile = file;
                 SGLockMotionShowPlain(sg_plain);
+                if (!sg_plainShown) {
+                    clearLivePresentation();
+                    if (sg_title.length) SGNowPlayingSetExtras(@"motion", nil, sg_title);
+                }
                 SGLog(@"lock motion: %@ for the lyrics of %@", file ? file.lastPathComponent : @"no clip", uri);
             } else if (file) show(file);
             else if (sg_choice == SGLockArtworkEverySong) showCover(sg_picture);
+            else {
+                clearLivePresentation();
+                if (sg_title.length) SGNowPlayingSetExtras(@"motion", nil, sg_title);
+            }
         }];
+        sg_follower.allowFetchAhead = ^BOOL {
+            CFAbsoluteTime asked = atomic_load(&sg_demandAt);
+            return asked > 0 && CFAbsoluteTimeGetCurrent() - asked <= kMotionDemandWindow;
+        };
         // Observer registration does not replay a track that was already playing.
         [sg_follower restart];
+        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidReceiveMemoryWarningNotification object:nil queue:nil
+                                                    usingBlock:^(NSNotification *note) {
+            atomic_store(&sg_demandAt, 0);
+        }];
         [NSNotificationCenter.defaultCenter addObserverForName:SGAlbumCoverChanged object:nil queue:nil usingBlock:^(NSNotification *note) {
             if ([note.userInfo[SGAlbumCoverChangeKindKey] isEqual:SGAlbumCoverChangeKeys]) return;
             dispatch_async(dispatch_get_main_queue(), ^{
@@ -442,8 +589,8 @@ static void startLockMotion(void) {
                 sg_background = background;
                 if (choice == sg_choice) {
                     if (!changed || !sg_fallbackPicture) return;
-                    cancelPresentation();
-                    SGNowPlayingSetExtras(@"motion", nil, nil);
+                    cancelPresentation(NO);
+                    if (sg_title.length) SGNowPlayingSetExtras(@"motion", nil, sg_title);
                     sg_pendingPicture = sg_fallbackPicture;
                     sg_settingsPending = YES;
                     NSUInteger walk = sg_walk;
@@ -455,8 +602,15 @@ static void startLockMotion(void) {
                     return;
                 }
                 SGLog(@"lock motion: the choice changed to %ld, the playing track looked up again", (long)choice);
-                sg_choice = choice;
                 [sg_follower restart];
+                if (sg_choice != choice) {
+                    sg_choice = choice;
+                    if (!motionOn(choice)) {
+                        cancelPresentation(NO);
+                        atomic_store(&sg_demandAt, 0);
+                        SGNowPlayingSetExtras(@"motion", nil, nil);
+                    }
+                }
             });
         }];
     }

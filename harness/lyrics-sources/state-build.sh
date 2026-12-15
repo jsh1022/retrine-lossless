@@ -14,11 +14,12 @@ sed '/^#pragma mark - hooks/,$d' "$SRC/Shared/LyricsSources/LyricsHook.x" > "$OU
 SDK=$(xcrun --sdk macosx --show-sdk-path)
 xcrun -sdk macosx clang -target $(uname -m)-apple-ios17.0-macabi -isysroot "$SDK" \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -fobjc-arc -g -Wall -Wno-unused-function -Wno-unused-variable \
-    -I"$SRC" -I"$SRC/Shared/Lyrics" -I"$SRC/Shared/LyricsSources" -I"$OUT" -DSG_VERSION=\"0.0.0\" \
+    -I"$SRC" -I"$SRC/Shared/Lyrics" -I"$SRC/Shared/LyricsSources" -I"$OUT" -DSG_VERSION=\"0.0.0\" -DSG_LYRICS_DELIVERY_TEST -DSG_LYRICS_PUBLICATION_TEST \
     "$SRC/Shared/LyricsSources/SGBoundedRequest.m" "$HERE/pixie-boundaries.m" \
     "$HERE/state-check.m" "$HERE/netease-check.m" "$SRC/Shared/LyricsSources/LyricsRequest.m" "$SRC/Shared/LyricsSources/LyricsHosts.m" "$SRC/Shared/LyricsSources/TTMLResult.m" "$SRC/Shared/LyricsSources/LrcLib.m" "$SRC/Shared/LyricsSources/Lyricsfile.m" "$SRC/Shared/LyricsSources/SongMatch.m" "$SRC/Shared/LyricsSources/LyricsPick.m" "$SRC/Shared/Lyrics/KaraokeTiming.m" \
     "$SRC/Shared/Lyrics/LyricsLanguage.m" "$SRC/Shared/Lyrics/Romanise.m" "$SRC/Shared/Lyrics/LyricsStore.m" "$SRC/Shared/AdBlock/Protobuf.m" "$SRC/Core/SGPrefs.m" "$SRC/Core/SGFileHash.m" "$SRC/Core/SGOptionalWork.m" "$SRC/Core/SGLog.m" "$SRC/Core/SGGlass.m" "$SRC/Shared/LyricsSources/SGTTML.m" \
     -framework UIKit -framework QuartzCore -framework Foundation -framework NaturalLanguage -framework AVFoundation -framework Security -framework Network "$SRC/Core/SGDataRoot.m" -o "$OUT/state-check"
+if [ "${1:-}" = "--freshness" ]; then RETRINE_FRESHNESS_ONLY=1 "$OUT/state-check"; exit; fi
 "$OUT/state-check"
 RETRINE_PIXIE_ONLY=1 "$OUT/state-check"
 for mode in reset coldRemoval deleteOff enableDuringDelete responsive largeLedger byteBudget; do RETRINE_PIXIE_COLD=$mode "$OUT/state-check"; done

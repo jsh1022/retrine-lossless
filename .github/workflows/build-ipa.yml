@@ -48,7 +48,10 @@ permissions:
 
 env:
   THEOS: ${{ github.workspace }}/theos
-
+  HOMEBREW_NO_AUTO_UPDATE: 1
+  HOMEBREW_NO_INSTALL_UPGRADE: 1
+  HOMEBREW_NO_INSTALL_CLEANUP: 1
+  
 jobs:
   # GitHub has no fallback for a runner label that is not acquired: the job waits in the queue (runs 13 to 16 sat
   # there 15 min and were cancelled without a runner). This job watches the build; if it is still queued

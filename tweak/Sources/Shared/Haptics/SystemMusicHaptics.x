@@ -31,8 +31,6 @@
 // ponytail: the identifier rides on Spotify's info by title, as NowPlayingExtras matches it, so a next track
 // with the same title can carry the last one's for the moment before the player reports it. Matching by the
 // info's external content identifier would close that, in NowPlayingExtras for every owner.
-// ponytail: an answer for an earlier track is dropped rather than its request canceled; the lookups are
-// kept and shared, and a cancel would take the answer from another asker waiting on it.
 #import <MediaAccessibility/MediaAccessibility.h>
 #import <MediaPlayer/MediaPlayer.h>
 #import <dlfcn.h>
@@ -166,11 +164,16 @@ API_AVAILABLE(ios(18.0))
     NSUInteger _revision;
     SGNativePhase _phase;
     NSString *_isrc, *_songID;   // what the track is known by, and Apple's song when one matched
-    BOOL _known, _enabled, _active;
+    BOOL _known, _enabled, _active, _listed;
     id _observer;
     NSString *_observedCode;
     BOOL _observedActive;
     BOOL _graceOver;   // Ready for kReadyGrace with no report that iOS plays the song
+    dispatch_block_t _cancelISRC;
+}
+
+- (BOOL)eligible {
+    return SGMusicHapticsInBackground() && SGMusicHapticsListedByInstall() && _enabled && _active;
 }
 
 - (void)playerStateDidChange:(SPTPlayerState *)state {
@@ -186,6 +189,7 @@ API_AVAILABLE(ios(18.0))
             if (revision != self->_revision || self->_phase != SGNativeChecking) return;
             // Answers still to come for this track are dropped, so a late one cannot undo this.
             self->_revision++;
+            if (self->_cancelISRC) { self->_cancelISRC(); self->_cancelISRC = nil; }
             SGLog(@"music haptics: no answer for %@ in %.0f s, unavailable", self->_track, kCheckingFor);
             self.phase = SGNativeUnavailable;
         });
@@ -232,13 +236,14 @@ API_AVAILABLE(ios(18.0))
     if (!again && (track == _track || [track isEqualToString:_track])) return;
     _track = track;
     NSUInteger revision = ++_revision;
+    if (_cancelISRC) { _cancelISRC(); _cancelISRC = nil; }
     _isrc = _songID = nil;
     _observedCode = nil;
     _observedActive = NO;
     _graceOver = NO;
     // Off before anything is asked, so no answer can arrive while the last track's is still named.
     SGNowPlayingSetExtras(@"haptics", nil, nil);
-    if (!SGMusicHapticsInBackground() || !_enabled || !track) {
+    if (![self eligible] || !track) {
         self.phase = SGNativeWaiting;
         return;
     }
@@ -251,30 +256,37 @@ API_AVAILABLE(ios(18.0))
     id length = state.track.metadata[@"duration"];
     double ms = [length respondsToSelector:@selector(doubleValue)] && [length doubleValue] > 0 ? [length doubleValue] : state.duration * 1000;
     self.phase = SGNativeChecking;
-    SGSpotifyISRC(track, kSpotifyTries, ^(NSString *isrc) {
-        if (revision != self->_revision) return;
+    __weak SGNativeMusicHaptics *weakSelf = self;
+    dispatch_block_t cancel = SGSpotifyISRCWithOutcome(track, kSpotifyTries, ^(NSString *isrc, BOOL failed) {
+        SGNativeMusicHaptics *strongSelf = weakSelf;
+        if (!strongSelf || revision != strongSelf->_revision || ![strongSelf eligible]) return;
+        strongSelf->_cancelISRC = nil;
         if (!isrc) {
-            self.phase = SGNativeUnavailable;
+            strongSelf.phase = SGNativeUnavailable;
             return;
         }
-        self->_isrc = isrc;
+        strongSelf->_isrc = isrc;
         SGMotionSongsWithISRC(isrc, ^(NSArray *songs) {
-            if (revision != self->_revision) return;
+            SGNativeMusicHaptics *inner = weakSelf;
+            if (!inner || revision != inner->_revision || ![inner eligible]) return;
             NSString *song = SGHapticSongIn(songs, isrc, ms), *key = storeIDKey();
             if (song && key) {
-                self->_songID = song;
-                [self publish:@{key: @(song.longLongValue)} title:title];
-                self.phase = SGNativeReady;
+                inner->_songID = song;
+                [inner publish:@{key: @(song.longLongValue)} title:title];
+                inner.phase = SGNativeReady;
                 return;
             }
-            [self publish:@{MPNowPlayingInfoPropertyInternationalStandardRecordingCode: isrc} title:title];
+            [inner publish:@{MPNowPlayingInfoPropertyInternationalStandardRecordingCode: isrc} title:title];
             [MAMusicHapticsManager.sharedManager checkHapticTrackAvailabilityForMediaMatchingCode:isrc completionHandler:^(BOOL available) {
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    if (revision == self->_revision) self.phase = available ? SGNativeReady : SGNativeUnavailable;
+                    SGNativeMusicHaptics *checked = weakSelf;
+                    if (checked && revision == checked->_revision && [checked eligible])
+                        checked.phase = available ? SGNativeReady : SGNativeUnavailable;
                 });
             }];
         });
     });
+    if (revision == _revision && _phase == SGNativeChecking && !_isrc) _cancelISRC = cancel;
 }
 
 // addStatusObserver: can answer nil while the switch in Accessibility is off, so it is asked again whenever
@@ -299,9 +311,9 @@ API_AVAILABLE(ios(18.0))
 - (void)refreshSystemFollowingTrack:(BOOL)force {
     if (!SGMusicHapticsInBackground()) return;
     MAMusicHapticsManager *manager = MAMusicHapticsManager.sharedManager;
-    BOOL enabled = systemEnabled(manager), active = manager.isActive;
-    BOOL first = !_known, wasEnabled = _enabled;
-    if (!first && enabled == _enabled && active == _active) {
+    BOOL enabled = systemEnabled(manager), active = manager.isActive, listed = SGMusicHapticsListedByInstall();
+    BOOL first = !_known;
+    if (!first && enabled == _enabled && active == _active && listed == _listed) {
         [self observe];
         if (force) [self follow:SGPlayerState() again:YES];
         return;
@@ -309,11 +321,11 @@ API_AVAILABLE(ios(18.0))
     _known = YES;
     _enabled = enabled;
     _active = active;
+    _listed = listed;
     SGSetSystemMusicHapticsOn(enabled);
     SGLog(@"music haptics: iOS's Music Haptics %@, %@", enabled ? @"on" : @"off", active ? @"active" : @"paused");
     [self observe];
-    if (force || first || enabled != wasEnabled) [self follow:SGPlayerState() again:YES];
-    else [self showStatus];
+    [self follow:SGPlayerState() again:YES];
 }
 
 @end

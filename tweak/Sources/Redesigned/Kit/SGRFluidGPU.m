@@ -47,9 +47,8 @@ static const float kContrastPerBass = 0.076f, kSaturationPerTreble = 0.166f, kGr
 static const double kSettleClock = 0.8;
 static const float kHeldZoom = 1.25f;
 static const double kBreathPeriod = 3.5;
-static const CFTimeInterval kRunIn = 1.4;
-// Held still, a new cover crossfades in over the Music app's backdrop crossfade (0.8 s).
-static const CFTimeInterval kBackdropCrossfade = 0.8;
+const CFTimeInterval SGRFluidCoverFadeDuration = 0.8;
+enum { kFirstFailureLimit = 3, kAcquireMissLimit = 30 };
 static const double kDrawFramesPerSecond = 30;
 // The blur works on a picture small enough that its Gaussian spans about this many texels: the Music app blurs 160 pt,
 // which leaves nothing finer than tens of points, so a picture of 16 pt texels holds all of it. Drawn a quarter of the
@@ -89,7 +88,7 @@ typedef struct {
     float white;
     float gain;            // the Brightness setting, on linear light
     float cap;             // the most linear luminance (Increase Contrast), 0 for none
-    float grain;           // the noise's spread in eight-bit steps
+    float grain;           // slider factor
     float zoom;
     float shadeFrom, shadeEase, shadePeak;   // the foot's shade (kShade*)
 } ShowUniforms;
@@ -184,16 +183,6 @@ static void makeMesh(MeshUniforms *mesh) {
     }
 }
 
-// At its standard the Grain setting adds no noise, as the Music app's backdrop has none; above it, up to 24 steps.
-static const float kGrainStandardSteps = 0, kGrainMostSteps = 24;
-
-static float grainSteps(float factor) {
-    SGRFluidLimits limits = SGRFluidLimitsOf(SGRFluidGrain);
-    float most = (float)limits.most / (float)limits.standard;
-    if (factor <= 1) return factor * kGrainStandardSteps;
-    return kGrainStandardSteps + (MIN(factor, most) - 1) / (most - 1) * (kGrainMostSteps - kGrainStandardSteps);
-}
-
 static NSString *const kShader = @"#include <metal_stdlib>\n"
 "using namespace metal;\n"
 "struct CopyU { float2 center; float2 scale; float halfSide; float angle; float scrim; float saturation; float contrast; float progress; };\n"
@@ -282,6 +271,10 @@ static NSString *const kShader = @"#include <metal_stdlib>\n"
 "}\n"
 "static float3 decodeSRGB(float3 c) { return select(pow((c + 0.055) / 1.055, 2.4), c / 12.92, c <= 0.04045); }\n"
 "static float3 encodeSRGB(float3 c) { return select(1.055 * pow(c, 1.0 / 2.4) - 0.055, c * 12.92, c <= 0.0031308); }\n"
+"static float pixelHash(uint h) {\n"
+"    h = (h ^ (h >> 13)) * 1274126177u;\n"
+"    return float((h ^ (h >> 16)) & 0xffffu) / 65535.0;\n"
+"}\n"
 "fragment float4 showFragment(SV in [[stage_in]], constant ShowU &u [[buffer(0)]], texture2d<float> picture [[texture(0)]],\n"
 "                             texture3d<float> table [[texture(1)]], sampler s [[sampler(0)]]) {\n"
 "    float3 c = picture.sample(s, in.uv).rgb;\n"
@@ -298,10 +291,10 @@ static NSString *const kShader = @"#include <metal_stdlib>\n"
 "    c *= 1.0 - u.shadePeak * pow(foot, u.shadeEase);\n"
 "    uint2 ip = uint2(in.position.xy);\n"
 "    uint h = ip.x * 1973u + ip.y * 9277u;\n"
-"    h = (h ^ (h >> 13)) * 1274126177u;\n"
-"    h ^= h >> 16;\n"
-"    float noise = float(h & 0xffffu) / 65535.0 - 0.5;\n"
-"    return float4(c + min(noise * u.grain, 0.5) / 255.0, 1.0);\n"
+"    float h1 = pixelHash(h), h2 = pixelHash(h ^ 0xa511e9b3u);\n"
+"    float dither = saturate(u.grain) * (h1 - h2);\n"
+"    float decorative = min((h1 - 0.5) * 24.0 * saturate(u.grain - 1.0), 0.5);\n"
+"    return float4(c + (dither + decorative) / 255.0, 1.0);\n"
 "}\n";
 
 BOOL SGRFluidGPUAvailable(void) {
@@ -451,7 +444,7 @@ static id<MTLTexture> target(NSUInteger width, NSUInteger height) {
     id<MTLTexture> _from, _to;
     id<MTLTexture> _copies, _across, _blurred;   // the small picture, its blur's first pass, and the blurred one
     float _progress;
-    CFTimeInterval _length, _last;
+    CFTimeInterval _fadeStart, _last;
     double _time;
     float _settle;
     float _history[4][3];   // the last four readings of the bands, oldest first
@@ -500,6 +493,8 @@ static id<MTLTexture> target(NSUInteger width, NSUInteger height) {
         name:UIApplicationDidBecomeActiveNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(resigning)
         name:UIApplicationWillResignActiveNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(resigning)
+        name:UIApplicationDidEnterBackgroundNotification object:nil];
     // Hold the work while the player opens or closes, and resume its clock only after the transition has finished.
     SGRObservePlayerTransition(self, ^(id owner) { [owner update]; });
     return self;
@@ -532,16 +527,17 @@ static id<MTLTexture> target(NSUInteger width, NSUInteger height) {
     return _toPicture && _pictureRevision == _presentedRevision;
 }
 
-- (void)setCover:(CGImageRef)cover animated:(BOOL)animated {
+- (CFTimeInterval)setCover:(CGImageRef)cover animated:(BOOL)animated {
     BOOL fade = cover && animated && _toPicture && (_progress < 1 || self.hasPresentedCover) && [self mayDraw];
     _pictureRevision++;
+    _misses = 0;
     _firstPending = NO;
     _firstFailures = 0;
     if (fade) {
         // One still coming in is cut short: the new one comes in over the one it was bringing.
         _fromPicture = _toPicture;
         _from = _to;
-        _length = _moving && !SGRReduceMotion() ? kRunIn : kBackdropCrossfade;
+        _fadeStart = CACurrentMediaTime();
         _progress = 0;
     } else {
         _fromPicture = nil;
@@ -552,6 +548,7 @@ static id<MTLTexture> target(NSUInteger width, NSUInteger height) {
     _to = nil;
     _dirty = YES;
     [self update];
+    return fade ? SGRFluidCoverFadeDuration : 0;
 }
 
 - (void)setMoving:(BOOL)moving {
@@ -697,7 +694,8 @@ static float easeInOut(float x) {
         _progress = 1;
         _dirty = YES;
     }
-    BOOL eligible = _ready && _toPicture && [self mayDraw] && _firstFailures < 3;
+    BOOL eligible = _ready && _toPicture && [self mayDraw] &&
+                    _firstFailures < kFirstFailureLimit && _misses < kAcquireMissLimit;
     BOOL wants = eligible && self.bounds.size.width >= 1 && self.bounds.size.height >= 1 &&
                  (_moving || _settle > 0 || _progress < 1 || _dirty);
     BOOL spectrum = wants && _moving;
@@ -734,7 +732,7 @@ static float easeInOut(float x) {
     _settle = (float)MAX(0.0, MIN(1.0, _settle + (_moving ? step : -step) / kSettleClock));
     [self hear];
     if (_progress < 1) {
-        _progress = (float)MIN(1.0, _progress + step / MAX(0.05, _length));
+        _progress = (float)fmin(1, fmax(0, (now - _fadeStart) / SGRFluidCoverFadeDuration));
         if (_progress >= 1) {
             _fromPicture = nil;
             _from = nil;
@@ -760,9 +758,10 @@ static float easeInOut(float x) {
             CGSize size = self.drawableSize;
             if (output && output.texture.width == (NSUInteger)size.width && output.texture.height == (NSUInteger)size.height
                 && [self draw:output]) self->_misses = 0;
-            else if (!self->_moving && self->_progress >= 1 && ++self->_misses >= 30) {
-                self->_dirty = NO;
-                self->_misses = 0;
+            else if (++self->_misses == kAcquireMissLimit) {
+                [self update];
+                if (self->_presentationFailed) self->_presentationFailed();
+                return;
             }
             [self update];
         });
@@ -826,8 +825,13 @@ static float easeInOut(float x) {
             .progress = _from ? _progress : 1,
         };
     }
-    id<MTLCommandBuffer> buffer = [sQueue commandBuffer];
-
+    id<MTLCommandQueue> queue = sQueue;
+#ifdef SGR_FLUID_FRAME_PROBE
+    extern BOOL SGRProbeNoCommandBuffer(CAMetalLayer *);
+    if (SGRProbeNoCommandBuffer(self)) queue = nil;
+#endif
+    id<MTLCommandBuffer> buffer = [queue commandBuffer];
+    if (!buffer) return NO;
     MTLRenderPassDescriptor *pass = [MTLRenderPassDescriptor renderPassDescriptor];
     pass.colorAttachments[0].texture = _copies;
     pass.colorAttachments[0].loadAction = MTLLoadActionClear;
@@ -878,7 +882,7 @@ static float easeInOut(float x) {
         .white = kWhite,
         .gain = _gain,
         .cap = _contrast ? 0.04f : 0,
-        .grain = grainSteps(_grain),
+        .grain = _grain,
         .zoom = kHeldZoom,
         .shadeFrom = kShadeFrom,
         .shadeEase = kShadeEase,
@@ -910,18 +914,25 @@ static float easeInOut(float x) {
         [buffer addCompletedHandler:^(id<MTLCommandBuffer> done) {
             BOOL completed = done.status == MTLCommandBufferStatusCompleted;
             dispatch_async(dispatch_get_main_queue(), ^{
-                SGRFluidGPULayer *layer = weakSelf;
-                if (!layer || revision != layer->_pictureRevision) return;
-                layer->_firstPending = NO;
-                if (![layer mayDraw] || !CGSizeEqualToSize(drawable, layer->_wantedSize)) {
-                    layer->_dirty = YES;
-                    [layer update];
-                    return;
-                }
-                [CATransaction begin];
-                if (completed) [output present];
-                [layer firstFrameCompleted:completed];
-                [CATransaction commit];
+                void (^present)(BOOL) = ^(BOOL success) {
+                    SGRFluidGPULayer *layer = weakSelf;
+                    if (!layer || revision != layer->_pictureRevision) return;
+                    layer->_firstPending = NO;
+                    if (![layer mayDraw] || !CGSizeEqualToSize(drawable, layer->_wantedSize)) {
+                        layer->_dirty = YES;
+                        [layer update];
+                        return;
+                    }
+                    [CATransaction begin];
+                    if (success) [output present];
+                    [layer firstFrameCompleted:success];
+                    [CATransaction commit];
+                };
+#ifdef SGR_FLUID_FRAME_PROBE
+                extern BOOL SGRProbeDestination(CAMetalLayer *, void (^)(BOOL));
+                if (completed && SGRProbeDestination(weakSelf, present)) return;
+#endif
+                present(completed);
             });
         }];
     } else [buffer presentDrawable:output];
@@ -936,9 +947,11 @@ static float easeInOut(float x) {
 
 - (void)firstFrameCompleted:(BOOL)completed {
     if (!completed) {
-        SGLog(@"redesign kit: Fluid's first frame failed on the GPU (%d), Light stays", ++_firstFailures);
+        ++_firstFailures;
+        SGLog(@"redesign kit: Fluid's first frame failed on the GPU (%d), Light stays", _firstFailures);
         _dirty = YES;
         [self update];
+        if (_firstFailures == kFirstFailureLimit && _presentationFailed) _presentationFailed();
         return;
     }
     _presentedRevision = _pictureRevision;

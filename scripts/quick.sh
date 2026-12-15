@@ -12,6 +12,7 @@ export WIREGUARD="${WIREGUARD-1}"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 CACHE="$ROOT/out/quick"
+TRANSPORT_STAMP="$ROOT/out/quick.transport-scan-ok"
 IPA="$(ls -t "$ROOT"/out/*.ipa 2>/dev/null | grep -v -- '-signed\.ipa$' | head -1 || true)"
 REF="$IPA"
 # With the IPA moved away, the app already unpacked from it still serves.
@@ -31,7 +32,7 @@ fi
 
 if [ ! -f "$CACHE/.from" ] || [ "$IPA" -nt "$CACHE/.from" ] || [ "$(cat "$CACHE/.from")" != "$IPA" ]; then
   echo "==> unpacking $IPA"
-  rm -rf "$CACHE"
+  rm -rf "$CACHE" "$TRANSPORT_STAMP"
   mkdir -p "$CACHE"
   unzip -q "$IPA" -d "$CACHE"
   # The App Store's DRM records, which a decrypted app does not need, and which make the phone refuse the
@@ -49,24 +50,32 @@ if [ "$cached_pixie" != "${PIXIE:-1}" ]; then
 fi
 
 if [ "$WIREGUARD" = 1 ]; then
-  python3 -B "$ROOT/scripts/spotify-transport-scan.py" "$APP" --wireguard-compatible
+  TRANSPORT_SIG=""
+  if [ -f "$APP/Spotify" ] && [ -f "$APP/Frameworks/SpotifyShared.framework/SpotifyShared" ] && [ -f "$APP/Info.plist" ]; then
+    if _t_sha="$(shasum -a 256 \
+          "$APP/Spotify" \
+          "$APP/Frameworks/SpotifyShared.framework/SpotifyShared" \
+          "$ROOT/tweak/Sources/Shared/WireGuard/SGWGTargets.inc" \
+          "$ROOT/scripts/spotify-transport-scan.py" \
+          "$APP/Info.plist" 2>/dev/null)"; then
+      TRANSPORT_SIG="$_t_sha"
+    fi
+  fi
+  if [ -z "$TRANSPORT_SIG" ] || [ ! -f "$TRANSPORT_STAMP" ] || [ "$(cat "$TRANSPORT_STAMP" 2>/dev/null)" != "$TRANSPORT_SIG" ]; then
+    rm -f "$TRANSPORT_STAMP"
+    python3 -B "$ROOT/scripts/spotify-transport-scan.py" "$APP" --wireguard-compatible
+    [ -n "$TRANSPORT_SIG" ] && printf '%s\n' "$TRANSPORT_SIG" > "$TRANSPORT_STAMP"
+  fi
 fi
 
-# A build with FLEX carries the phone driver (tweak/Makefile, SG_DRIVER). Theos rebuilds by file times
-# alone, so a change of the flag cleans first.
+# A build with FLEX carries the phone driver (tweak/Makefile, SG_DRIVER). tweak/Makefile's
+# .link-mode handles relinking on SG_DRIVER/WIREGUARD switches while reusing cached objects.
 DRIVER=0
 [ -f "$APP/Frameworks/autoflex.dylib" ] && DRIVER=1
-STAMP="$ROOT/tweak/.theos/quick-driver"
-if [ "$(cat "$STAMP" 2>/dev/null)" != "$DRIVER" ]; then
-  echo "==> SG_DRIVER is now $DRIVER: building from clean"
-  env -u MAKELEVEL gmake -C "$ROOT/tweak" clean >/dev/null
-fi
 
 # The linked dylib is taken from Theos's objects, with no .deb packed around it.
 echo "==> building tweak"
 env -u MAKELEVEL gmake -C "$ROOT/tweak" SG_DRIVER="$DRIVER" >/dev/null
-mkdir -p "$(dirname "$STAMP")"
-printf '%s' "$DRIVER" > "$STAMP"
 
 # The dylib as cyan puts it in the app: Substrate found through the app's Frameworks.
 DYLIB="$APP/Frameworks/spotifyglass.dylib"

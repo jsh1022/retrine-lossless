@@ -28,6 +28,10 @@ xcrun clang -target "$TARGET" -fobjc-arc -g -O0 -isysroot "$SDK" \
     "${SHEET_SOURCE:-$SRC/Redesigned/Lyrics/MeaningSheet.m}" "${TEXT_SOURCE:-$SRC/Shared/LyricsTranslation/TextTranslation.m}" \
     -I"$SRC/Shared/LyricsTranslation" \
     "$SRC/Shared/LyricsTranslation/ProseSegments.m" \
+<<<<<<< HEAD
+=======
+    "$SRC/Core/SGGlass.m" "$SRC/Core/SGLegacyGlass.m" "$SRC/Core/SGGlassTouch.m" "$SRC/Core/SGViewTree.m" \
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     "$SRC/Shared/Lyrics/KaraokeTiming.m" "$SRC/Shared/AdBlock/Protobuf.m" \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework CoreText -framework Foundation \
     -o "$APP/$INSIDE"

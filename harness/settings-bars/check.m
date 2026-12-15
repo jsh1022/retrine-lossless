@@ -141,6 +141,17 @@ static void runChecks(void) {
         EXPECT_INSET(table, 100, "tab bar shown");
         EXPECT_WALKS(0, "a bar resized, hidden and shown");
 
+<<<<<<< HEAD
+=======
+        UIView *late = addBar(bars, kNowPlaying, CGRectMake(0, 540, 400, 60));
+        UITableView *latePage = addTable(window);
+        EXPECT_INSET(latePage, 260, "bar class registered after first layout");
+        EXPECT_WALKS(1, "newly discovered bar");
+        [late removeFromSuperview];
+        EXPECT_INSET(latePage, 100, "late bar removed");
+        EXPECT_WALKS(1, "late bar removal");
+
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
         // A bar attached mid-page, beside the one remembered, is measured by the next layout.
         UIView *playing = addBar(bars, kNowPlaying, CGRectMake(0, 640, 400, 60));
         EXPECT_INSET(table, 160, "bar attached mid-page");
@@ -220,8 +231,16 @@ static void runChecks(void) {
         EXPECT_WALKS(1, "a table in another window");
 
         // A table in no window insets nothing.
+<<<<<<< HEAD
         UITableView *loose = [[UITableView alloc] initWithFrame:CGRectMake(0, 0, 400, 800)];
         EXPECT_INSET(loose, 0, "no window");
+=======
+        [next removeFromSuperview];
+        EXPECT_INSET(next, 0, "no window");
+        if (classScans || nameLookups || countQueries)
+            HARNESS_FAIL(@"objc_copyClassList: %lu, class_getName: %lu, objc_getClassList: %lu (expected zero)",
+                         (unsigned long)classScans, (unsigned long)nameLookups, (unsigned long)countQueries);
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     }
     TransitionPresenter *top = (id)SGTopController();
     SGPresentInformation(top, @"Information", @"Details");

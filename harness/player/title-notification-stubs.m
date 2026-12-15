@@ -66,7 +66,11 @@ NSNotificationName const SGRNowPlayingArtworkDidChangeNotification = @"harness.a
 BOOL SGRedesignedUI(void) { return YES; }
 NSInteger SGInt(NSString *key, NSInteger fallback) { return fallback; }
 void SGPresentDark(UIViewController *controller) {}
-BOOL SGEnabled(NSString *key) { return [key isEqualToString:SGRKeyLyricsAutoHide]; }
+void SGPrefsChanged(void) {}
+BOOL SGEnabled(NSString *key) {
+    if ([key isEqual:SGRKeyLyricsLandscape]) return [NSUserDefaults.standardUserDefaults boolForKey:key];
+    return [key isEqualToString:SGRKeyLyricsAutoHide];
+}
 SGRLyricsHide SGRLyricsHideMode(void) { return SGRLyricsHideAll; }
 BOOL SGTitleHarnessMissingLines;
 BOOL SGRPlayerLyricsAvailable(void) { return !SGTitleHarnessMissingLines; }
@@ -80,6 +84,7 @@ UIColor *SGRInkFor(UIView *view, CGFloat alpha, CGFloat lightAlpha, BOOL *plusL)
     return [UIColor.whiteColor colorWithAlphaComponent:alpha];
 }
 BOOL SGFlag(NSString *key, BOOL fallback) {
+    if ([key isEqual:SGRKeyPlayerLandscape]) return [NSUserDefaults.standardUserDefaults boolForKey:key];
     if ([key isEqual:SGRKeyPlayerCoverCD]) return YES;
     if ([key isEqual:SGKeyLyricsSimplifyTitles]) return simplify;
     if ([key isEqual:SGKeyLyricsTranslateTitles]) return translations;
@@ -92,7 +97,11 @@ NSString *const SGPlayerTransitionEndedNotification = @"harness.playerTransition
 void SGRequireClasses(NSArray<NSString *> *names) {}
 id SGKaraokePlayer(void) { return nil; }
 UIImage *SGTitleHarnessArtwork;
-UIImage *SGRNowPlayingArtwork(NSString **uri, NSString **identity) { return SGTitleHarnessArtwork; }
+NSString *SGTitleHarnessArtworkOwner;
+UIImage *SGRNowPlayingArtwork(NSString **uri, NSString **identity) {
+    if (uri) *uri = SGTitleHarnessArtwork ? (SGTitleHarnessArtworkOwner ?: SGURIString(state.track.URI)) : nil;
+    return SGTitleHarnessArtwork;
+}
 UIColor *SGRAccentColor(void) { return nil; }
 
 @implementation SGRArtworkField

@@ -12,6 +12,7 @@ enum { SGRLyricCardMostLines = 6 };
 @interface SGRLyricCardLine : NSObject
 @property (nonatomic, copy) NSString *text, *pronunciation;
 @property (nonatomic) BOOL rightToLeft;
+@property (nonatomic) BOOL redactsDiagnosticText;
 @end
 
 // The playing song's card (its cover, title and artist) through the share sheet, anchored on `source` on iPad.

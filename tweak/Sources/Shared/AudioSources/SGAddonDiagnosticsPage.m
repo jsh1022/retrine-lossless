@@ -105,6 +105,7 @@ void SGShowAddonPreparationDetails(void) {
 
 // Condense only the current player's view. The settings log keeps each original event.
 static NSString *SGCurrentSourceStatus(NSDictionary *event, BOOL selectedElsewhere) {
+<<<<<<< HEAD
     if (!event) return SGL(@"player.audio_quality.source_status.waiting", @"Waiting");
     NSString *stage = event[@"stage"], *message = event[@"event"];
     NSDictionary *details = event[@"details"];
@@ -139,6 +140,43 @@ static NSString *SGCurrentSourceStatus(NSDictionary *event, BOOL selectedElsewhe
         return SGL(@"player.audio_quality.source_status.downloading", @"Downloading");
     }
     return SGL(@"player.audio_quality.source_status.searching", @"Searching");
+=======
+    if (!event) return @"대기 중";
+    NSString *stage = event[@"stage"], *message = event[@"event"];
+    NSDictionary *details = event[@"details"];
+    NSInteger http = [details[@"httpStatus"] integerValue];
+    if ([details[@"timeout"] boolValue] || [message containsString:@"시간 초과"]) return @"시간 초과";
+    if (http == 429 || [message containsString:@"재시도 대기"]) return @"요청 제한";
+    if (http == 401 || http == 403) return @"접근 거부";
+    if ([details[@"cancelled"] boolValue] || [message containsString:@"취소"] || [message containsString:@"중단"]) return @"취소됨";
+    if ([message containsString:@"일치하는 녹음이 없습니다"] || [message containsString:@"ISRC가 일치"] || [message containsString:@"후보 없음"])
+        return @"일치 곡 없음";
+    if ([message containsString:@"지원하지 않는 코덱"] || [message containsString:@"지원하지 않는 스트림"] || [message containsString:@"암호화"])
+        return @"형식 미지원";
+    if ([message containsString:@"JSON 객체가 아님"]) return @"응답 형식 오류";
+    if ([message containsString:@"파일에 저장하지 못함"]) return @"파일 저장 실패";
+    if (http >= 500) return @"서버 오류";
+    if (http >= 400) return @"요청 실패";
+    if ([details[@"errorCode"] respondsToSelector:@selector(integerValue)])
+        return [details[@"receivedBytes"] unsignedLongLongValue] > 0 ? @"응답 불완전" : @"응답 없음";
+    // Once another source has been selected, an old progress event is no longer a live status.
+    if (selectedElsewhere)
+        return @"다른 소스 사용 중";
+    if ([message containsString:@"소리 비교 성공"])
+        return @"재생 준비 완료";
+    if ([stage isEqualToString:@"정렬 진행"] || [stage isEqualToString:@"정렬"])
+        return @"재생 확인 중";
+    if ([message containsString:@"선택 완료"] || [message containsString:@"형식 확인 완료"] ||
+        [stage isEqualToString:@"준비 결과"])
+        return @"준비 완료";
+    if ([stage containsString:@"다운로드"] || [message containsString:@"다운로드 계속"]) {
+        if ([message isEqualToString:@"응답 수신 완료"])
+            return @"응답 확인 중";
+        return @"다운로드 중";
+    }
+    if ([message containsString:@"요청 실패"] || [message containsString:@"연결 실패"]) return @"응답 없음";
+    return @"곡 검색 중";
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
 }
 
 @interface SGCurrentAddonPreparationController : UITableViewController
@@ -237,11 +275,24 @@ static BOOL SGCanRetryCurrentAddonTrack(NSString *uri) {
         }];
     }
     [sections addObject:@{@"title": SGL(@"settings.audio_sources.sources.title", @"Sources"), @"rows": sourceRows}];
+<<<<<<< HEAD
     [sections addObject:@{@"title": @"", @"rows": @[@{
         @"title": SGL(@"player.audio_quality.retry_current", @"Retry current song"),
         @"subtitle": @"",
         @"retry": @(SGCanRetryCurrentAddonTrack(uri))
     }]}];
+=======
+    [sections addObject:@{@"title": @"", @"rows": @[
+        @{
+            @"title": SGL(@"player.audio_quality.retry_current", @"Retry current song"),
+            @"subtitle": @"",
+            @"retry": @(SGCanRetryCurrentAddonTrack(uri))
+        },
+        @{@"title": @"준비 상태 및 로그", @"action": @"diagnostics"},
+        @{@"title": @"상세 재생 정보", @"action": @"playback"},
+        @{@"title": @"음원 소스 관리", @"action": @"sources"}
+    ]}];
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     if ([self.sections isEqualToArray:sections]) return;
     self.sections = sections;
     [self.tableView reloadData];
@@ -263,11 +314,20 @@ static BOOL SGCanRetryCurrentAddonTrack(NSString *uri) {
     NSArray *rows = self.sections[(NSUInteger)indexPath.section][@"rows"];
     NSDictionary *row = rows[(NSUInteger)indexPath.row];
     BOOL retryRow = row[@"retry"] != nil;
+<<<<<<< HEAD
     BOOL sourceRow = indexPath.section != 0 && !retryRow;
     NSString *cellID = retryRow ? @"retry-current-addon" : sourceRow ? @"source-status" : @"track-preparation";
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:cellID];
     if (!cell) {
         UITableViewCellStyle style = retryRow ? UITableViewCellStyleDefault :
+=======
+    BOOL actionRow = row[@"action"] != nil;
+    BOOL sourceRow = indexPath.section != 0 && !retryRow && !actionRow;
+    NSString *cellID = retryRow ? @"retry-current-addon" : actionRow ? @"source-action" : sourceRow ? @"source-status" : @"track-preparation";
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:cellID];
+    if (!cell) {
+        UITableViewCellStyle style = (retryRow || actionRow) ? UITableViewCellStyleDefault :
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
             sourceRow ? UITableViewCellStyleValue1 : UITableViewCellStyleSubtitle;
         cell = [[UITableViewCell alloc] initWithStyle:style reuseIdentifier:cellID];
     }
@@ -283,12 +343,21 @@ static BOOL SGCanRetryCurrentAddonTrack(NSString *uri) {
     cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
     cell.textLabel.text = row[@"title"];
     cell.detailTextLabel.text = row[@"subtitle"];
+<<<<<<< HEAD
     if (retryRow) {
         BOOL enabled = [row[@"retry"] boolValue];
         cell.textLabel.textColor = enabled ? self.view.tintColor : UIColor.tertiaryLabelColor;
         cell.selectionStyle = enabled ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
         cell.accessibilityTraits = UIAccessibilityTraitButton | (enabled ? 0 : UIAccessibilityTraitNotEnabled);
         cell.accessibilityIdentifier = @"retrine.lossless.retry-current";
+=======
+    if (retryRow || actionRow) {
+        BOOL enabled = [row[@"retry"] boolValue];
+        cell.textLabel.textColor = actionRow || enabled ? self.view.tintColor : UIColor.tertiaryLabelColor;
+        cell.selectionStyle = actionRow || enabled ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
+        cell.accessibilityTraits = UIAccessibilityTraitButton | ((actionRow || enabled) ? 0 : UIAccessibilityTraitNotEnabled);
+        cell.accessibilityIdentifier = actionRow ? [@"retrine.lossless." stringByAppendingString:row[@"action"]] : @"retrine.lossless.retry-current";
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     }
     return cell;
 }
@@ -296,6 +365,12 @@ static BOOL SGCanRetryCurrentAddonTrack(NSString *uri) {
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     NSDictionary *row = self.sections[(NSUInteger)indexPath.section][@"rows"][(NSUInteger)indexPath.row];
+<<<<<<< HEAD
+=======
+    if ([row[@"action"] isEqualToString:@"diagnostics"]) { SGShowAddonPreparationDetails(); return; }
+    if ([row[@"action"] isEqualToString:@"playback"]) { SGShowPlaybackDetails(); return; }
+    if ([row[@"action"] isEqualToString:@"sources"]) { SGShowAudioController(SGAudioSourcesPage()); return; }
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     if (![row[@"retry"] boolValue]) return;
     if (!SGCanRetryCurrentAddonTrack(SGURIString(SGPlayerState().track.URI))) return;
     SGAddonRetryCurrentTrack();

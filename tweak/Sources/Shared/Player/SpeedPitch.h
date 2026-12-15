@@ -100,10 +100,27 @@ void SGPlayerSetLeadReaders(SGPlayerHeldLead held, SGPlayerLeadOf of);
 typedef void (*SGPlayerSourceSelector)(AudioUnit output, uint64_t epoch, double sourceFrame,
                                       double sampleRate, UInt32 frames, AudioBufferList *data);
 void SGPlayerSetSourceSelector(SGPlayerSourceSelector selector);
+// Toggle selector demand without detaching or invalidating a retained process-lifetime callback.
+void SGPlayerSetSourceSelectorActive(BOOL active);
 uint64_t SGPlayerSourceEpoch(void);
 // Any thread, including render. Invalidate on every seek/skip/recording occurrence/policy cancellation.
 // Audio-output lifecycle changes also invalidate internally. An already admitted render may finish.
 void SGPlayerInvalidateSource(void);
+// Coalesced off-render callback after SGPlayerInvalidateSource() or first Unknown -> Sounding classification;
+// NULL disables observer work. Callback code must live for the process lifetime.
+typedef void (*SGPlayerSourceInvalidated)(void);
+void SGPlayerSetSourceInvalidatedObserver(SGPlayerSourceInvalidated observer);
+typedef NS_ENUM(NSInteger, SGPlayerSourceState) {
+    SGPlayerSourceStateUnknown = 0,
+    SGPlayerSourceStateSounding = 1,
+    SGPlayerSourceStateSilent = 2,
+};
+// Classification of the selected source, and optionally its current lifetime counter.
+SGPlayerSourceState SGPlayerSourceStatus(uint64_t *lifetime);
+// Atomically consumes a pending Unknown -> Sounding transition and returns its lifetime, or 0.
+uint64_t SGPlayerConsumeFirstSounding(void);
+// Whether the music output is currently in a silent/error pull run.
+BOOL SGPlayerSourceSilent(void);
 
 // The music's output: of the RemoteIO units Spotify runs at once (a chain per sample rate, and voice search's),
 // the one that carries every processor of its sound (speed and pitch, Sing's stage, the audio effects, Music
@@ -124,13 +141,18 @@ typedef void (*SGPlayerOutputProcessor)(AudioUnitRenderActionFlags *flags, UInt3
 // control and final quantization. False leaves the lanes unchanged.
 typedef BOOL (*SGPlayerOutputEffects)(float *left, float *right, UInt32 frames, double sampleRate);
 void SGPlayerSetOutputProcessing(SGPlayerOutputEffects effects, SGPlayerOutputProcessor reader);
+void SGPlayerSetOutputEffects(SGPlayerOutputEffects effects);
+void SGPlayerSetOutputReader(SGPlayerOutputProcessor reader);
 // Control side only. Gain/limiter settings for music outputs, independent of
 // shared-effect admission. Sleep-timer gain remains independent of this switch.
 void SGPlayerSetOutputControl(BOOL on, double gainDB, double thresholdDB, double releaseMS);
 // The format Spotify hands the music's output (its input scope, element 0), the one the stage's buffers are
 // in. NO when there is no such output. Not on the render thread.
 BOOL SGPlayerMusicClientFormat(AudioStreamBasicDescription *format);
+<<<<<<< HEAD
 // Worker-only wired output negotiation; identity rejects a replaced mixer/output.
+=======
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
 uint64_t SGPlayerMusicOutputIdentity(void);
 BOOL SGPlayerTryMusicSampleRate(double sampleRate, uint64_t expectedIdentity, NSString **error);
 // `watcher` is called with the music's output each time it changes (NULL when there is none any more), Spotify

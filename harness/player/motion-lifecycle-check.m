@@ -5,6 +5,7 @@
 // is dragged; a song without a clip keeps its Still or Colors field while it is walked again; and the field is Fluid
 // under the Visualizer and the full-screen cover, whatever was stored before them. Fails through harness-fail.h.
 #import <UIKit/UIKit.h>
+#import <QuartzCore/QuartzCore.h>
 #import "Redesigned/Kit/SGRRestyle.h"
 #import "Redesigned/Kit/SGRAnimatedCovers.h"
 #import "Shared/Player/PlayerState.h"
@@ -52,14 +53,21 @@ static int redraws;
 #pragma mark - doubles for PlayerMotion.x
 
 #define SGLog(...) do {} while (0)
-static const CGFloat kSquareAspect = 1.05;
+static const CGFloat kSquareAspect = 1.05, kStillLeastPixels = 300;
 
+<<<<<<< HEAD
 @interface SGRPlayerMotionView : NSObject
+=======
+@interface SGRPlayerMotionView : UIView
+@property (nonatomic, strong) UIImage *stillImage;
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
 - (void)playFile:(NSURL *)file poster:(UIImage *)poster;
+- (void)showStill:(UIImage *)cover;
 - (void)handover;
 @end
 @implementation SGRPlayerMotionView
 - (void)playFile:(NSURL *)file poster:(UIImage *)poster {}
+- (void)showStill:(UIImage *)cover { self.stillImage = cover; }
 - (void)handover {}
 @end
 
@@ -113,14 +121,30 @@ static void clearForReplacement(BOOL animated, BOOL fieldClipFollows) {
     forget();
 }
 
-static NSString *sg_noClip;
+static NSString *sg_noClip, *sg_handoverTimedOut;
 static const NSTimeInterval kHandOver = 0.4;
 static int visualiserUpdates;
+<<<<<<< HEAD
 static BOOL harnessClipWanted = YES;
 BOOL SGRPlayerTrackHasNoClip(void);
 static BOOL clipWanted(void) { return harnessClipWanted; }
 static BOOL seen(SGRPlayerMotionView *view) { return view && harnessAppState == UIApplicationStateActive; }
 static BOOL showStill(void) { return NO; }
+=======
+static BOOL harnessAnimated = YES, harnessMotionAllowed = YES;
+static BOOL holdPoster;
+static void (^pendingPoster)(UIImage *);
+static UIImage *harnessArtwork;
+static NSString *harnessArtworkURI, *harnessArtworkIdentity;
+static BOOL motionAllowed(void) { return harnessMotionAllowed; }
+static BOOL clipWanted(void) { return harnessAnimated && harnessMotionAllowed; }
+static BOOL stillWanted(void) { return harnessAnimated && stillOn; }
+static UIImage *SGRNowPlayingArtwork(NSString **uri, NSString **identity) {
+    if (uri) *uri = harnessArtworkURI;
+    if (identity) *identity = harnessArtworkIdentity;
+    return harnessArtwork;
+}
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
 static void SGRPlayerVisualiserUpdate(void) { visualiserUpdates++; }
 // PlayerField.x's, as far as what the field draws: configured for the playing track's answer.
 static void SGRPlayerHoldField(void) { SGRPlayerConfigureField(sg_field, SGRPlayerTrackHasNoClip()); }
@@ -134,6 +158,7 @@ static void showInCover(NSString *track, NSURL *file, UIImage *poster) {
     sg_coverClip = [SGRPlayerMotionView new];
     sg_shown = track;
     sg_motionFile = file;
+    sg_motionPoster = poster;
 }
 
 static void showBehind(NSString *track, NSString *name, void (^draw)(SGRPlayerMotionView *motion)) {
@@ -143,6 +168,80 @@ static void showBehind(NSString *track, NSString *name, void (^draw)(SGRPlayerMo
 }
 
 #include "motion.inc"
+#include "events.inc"
+
+@interface FixtureTransitionContext : NSObject
+@property (nonatomic) BOOL cancelled;
+@end
+@implementation FixtureTransitionContext
+- (BOOL)isCancelled { return self.cancelled; }
+@end
+
+@interface FixtureTransitionCoordinator : NSObject
+@property (nonatomic) NSTimeInterval transitionDuration;
+@property (nonatomic, copy) void (^completion)(id);
+- (BOOL)animateAlongsideTransition:(void (^)(id))animation completion:(void (^)(id))completion;
+@end
+@implementation FixtureTransitionCoordinator
+- (BOOL)animateAlongsideTransition:(void (^)(id))animation completion:(void (^)(id))completion {
+    self.completion = completion;
+    return YES;
+}
+@end
+
+@interface FixtureTransitionController : UIViewController
+@property (nonatomic, strong) id fixtureCoordinator;
+@end
+@implementation FixtureTransitionController
+- (id<UIViewControllerTransitionCoordinator>)transitionCoordinator { return self.fixtureCoordinator; }
+@end
+
+static void transitionProducer(void) {
+    __block int started = 0, ended = 0;
+    id startToken = [NSNotificationCenter.defaultCenter addObserverForName:SGPlayerTransitionNotification object:nil queue:nil
+        usingBlock:^(NSNotification *note) { started++; }];
+    id endToken = [NSNotificationCenter.defaultCenter addObserverForName:SGPlayerTransitionEndedNotification object:nil queue:nil
+        usingBlock:^(NSNotification *note) { ended++; }];
+
+    FixtureTransitionController *vc = [FixtureTransitionController new];
+    // 1. Non-animated open notifies ended once; a duplicate non-animated open does not spam ended.
+    announceTransition(vc, NO, YES, @"opens");
+    HARNESS_CHECK(SGPlayerTransitionEnds() == 0 && started == 0 && ended == 1);
+    announceTransition(vc, NO, YES, @"opens");
+    HARNESS_CHECK(SGPlayerTransitionEnds() == 0 && started == 0 && ended == 1);
+
+    // 2. Animated close interrupted by a coordinator-less open: clears sg_transitionEnds,
+    //    posts ended, and invalidates the stale animated completion.
+    FixtureTransitionCoordinator *closeCoord = [FixtureTransitionCoordinator new];
+    closeCoord.transitionDuration = 0.4;
+    vc.fixtureCoordinator = closeCoord;
+    announceTransition(vc, YES, NO, @"closes");
+    HARNESS_CHECK(SGPlayerTransitionEnds() > 0 && started == 1 && ended == 1 && closeCoord.completion != nil);
+    vc.fixtureCoordinator = nil;
+    announceTransition(vc, YES, YES, @"opens");
+    HARNESS_CHECK(SGPlayerTransitionEnds() == 0 && started == 1 && ended == 2);
+    FixtureTransitionContext *staleCtx = [FixtureTransitionContext new];
+    closeCoord.completion(staleCtx);
+    HARNESS_CHECK(SGPlayerTransitionEnds() == 0 && ended == 2);
+
+    // 3. Cancelled animated close restores open state so a following non-animated close notifies ended.
+    FixtureTransitionCoordinator *cancelCoord = [FixtureTransitionCoordinator new];
+    cancelCoord.transitionDuration = 0.3;
+    vc.fixtureCoordinator = cancelCoord;
+    announceTransition(vc, YES, NO, @"closes");
+    HARNESS_CHECK(SGPlayerTransitionEnds() > 0 && started == 2 && ended == 2);
+    FixtureTransitionContext *cancelledCtx = [FixtureTransitionContext new];
+    cancelledCtx.cancelled = YES;
+    cancelCoord.completion(cancelledCtx);
+    HARNESS_CHECK(SGPlayerTransitionEnds() == 0 && ended == 3);
+    vc.fixtureCoordinator = nil;
+    announceTransition(vc, NO, NO, @"closes");
+    HARNESS_CHECK(SGPlayerTransitionEnds() == 0 && ended == 4);
+
+    [NSNotificationCenter.defaultCenter removeObserver:startToken];
+    [NSNotificationCenter.defaultCenter removeObserver:endToken];
+    puts("motion lifecycle: PlayerEvents transition producer passed");
+}
 
 #pragma mark - the scenarios
 
@@ -428,6 +527,232 @@ static void inactiveWithoutClip(void) {
     HARNESS_CHECK(sg_follower.restarts == 2);
 }
 
+static void squareClipStillPreference(void) {
+    seat();
+    forget();
+    UIImage *savedPoster = tallPoster;
+    UIImage *squarePoster = imageOf(100, 100);
+    tallPoster = squarePoster;
+    stillOn = NO;
+    show(kTrack, fileA);
+    HARNESS_CHECK(sg_coverClip != nil && !sg_motion && [sg_motionFile isEqual:fileA] && alreadyShowing(kTrack, fileA));
+    stillOn = YES;
+    HARNESS_CHECK(!alreadyShowing(kTrack, fileA));
+    show(kTrack, fileA);
+    HARNESS_CHECK(sg_motion != nil && !sg_coverClip && [sg_motionFile isEqual:fileA] && alreadyShowing(kTrack, fileA));
+    stillOn = NO;
+    HARNESS_CHECK(!alreadyShowing(kTrack, fileA));
+    show(kTrack, fileA);
+    HARNESS_CHECK(sg_coverClip != nil && !sg_motion && [sg_motionFile isEqual:fileA] && alreadyShowing(kTrack, fileA));
+    tallPoster = savedPoster;
+    show(kTrack, fileB);
+    HARNESS_CHECK(sg_motion != nil && !sg_coverClip && alreadyShowing(kTrack, fileB));
+    stillOn = YES;
+    HARNESS_CHECK(alreadyShowing(kTrack, fileB));
+    stillOn = NO;
+    forget();
+    puts("motion lifecycle: 1:1 clips route full-screen when stillOn is enabled and in-cover when disabled");
+}
+
+static void motionHeldOffWithStill(void) {
+    seat();
+    forget();
+    UIImage *cover = imageOf(600, 600);
+    harnessArtwork = cover;
+    harnessArtworkURI = kTrack;
+    harnessArtworkIdentity = @"id-hold";
+    stillOn = YES;
+    harnessMotionAllowed = YES;
+    sg_noClip = kTrack;
+    HARNESS_CHECK(showStill() && sg_motion != nil && [sg_stillOf isEqualToString:@"id-hold"]);
+    SGRPlayerMotionView *existingStill = sg_motion;
+    clears = rebuilds = 0;
+    // Flipping motionAllowed off keeps an already-showing static still without lookup or rebuild.
+    harnessMotionAllowed = NO;
+    HARNESS_CHECK(!beginTrack(kTrack) && sg_motion == existingStill && clears == 0 && rebuilds == 0);
+    // Flipping motionAllowed off while a video clip plays tears down the clip and replaces it with the static still.
+    sg_noClip = nil;
+    sg_stillOf = nil;
+    sg_motionFile = fileA;
+    sg_motion = [SGRPlayerMotionView new];
+    sg_shown = kTrack;
+    HARNESS_CHECK(!beginTrack(kTrack) && sg_motion != nil && !sg_motionFile && [sg_stillOf isEqualToString:@"id-hold"]);
+    // With stillOn disabled, motionAllowed off clears an active clip and declines lookup.
+    stillOn = NO;
+    sg_stillOf = nil;
+    sg_motionFile = fileA;
+    sg_motion = [SGRPlayerMotionView new];
+    sg_shown = kTrack;
+    HARNESS_CHECK(!beginTrack(kTrack) && !sg_motion && !sg_coverClip);
+    harnessMotionAllowed = YES;
+    harnessArtwork = nil;
+    harnessArtworkURI = harnessArtworkIdentity = nil;
+    sg_noClip = nil;
+    forget();
+    puts("motion lifecycle: motion hold-off preserves or substitutes static stills and blocks clip lookups");
+}
+
+static void posterFailureFallsBackToStill(void) {
+    seat();
+    forget();
+    UIImage *cover = imageOf(600, 600);
+    harnessArtwork = cover;
+    harnessArtworkURI = kTrack;
+    harnessArtworkIdentity = @"id-poster-fail";
+    harnessPlayingURI = kTrack;
+    stillOn = YES;
+    holdPoster = YES;
+    int updates = visualiserUpdates;
+    motion_found(kTrack, fileA);
+    HARNESS_CHECK(pendingPoster != nil);
+    pendingPoster(nil);
+    pendingPoster = nil;
+    holdPoster = NO;
+    HARNESS_CHECK(SGRPlayerTrackHasNoClip() && sg_motion != nil && [sg_stillOf isEqualToString:@"id-poster-fail"]
+                  && sg_motion.stillImage == cover && visualiserUpdates > updates);
+    stillOn = NO;
+    harnessPlayingURI = nil;
+    harnessArtwork = nil;
+    harnessArtworkURI = harnessArtworkIdentity = nil;
+    sg_noClip = nil;
+    forget();
+    puts("motion lifecycle: clip poster failure falls back to the full-screen still");
+}
+
+static void stillSurvivesBackgroundAndHandover(void) {
+    seat();
+    forget();
+    UIImage *coverA = imageOf(600, 600), *coverB = imageOf(600, 600);
+    stillOn = YES;
+    harnessPlayingURI = kTrack;
+    harnessArtwork = coverA;
+    harnessArtworkURI = kTrack;
+    harnessArtworkIdentity = @"id-bg-a";
+    sg_noClip = kTrack;
+    HARNESS_CHECK(showStill() && sg_motion != nil && [sg_stillOf isEqualToString:@"id-bg-a"]);
+    SGRPlayerMotionView *stillA = sg_motion;
+    clears = rebuilds = 0;
+    sg_follower.walks = sg_follower.lookup = YES;
+
+    // Backgrounding preserves the static still and cancels follower lookups; returning keeps it.
+    post(UIApplicationWillResignActiveNotification);
+    harnessAppState = UIApplicationStateBackground;
+    post(UIApplicationDidEnterBackgroundNotification);
+    HARNESS_CHECK(sg_motion == stillA && [sg_stillOf isEqualToString:@"id-bg-a"] && clears == 0
+                  && !sg_follower.lookup && SGRPlayerCoverHidden());
+    harnessAppState = UIApplicationStateActive;
+    post(UIApplicationDidBecomeActiveNotification);
+    HARNESS_CHECK(sg_motion == stillA && [sg_stillOf isEqualToString:@"id-bg-a"] && clears == 0 && sg_follower.lookup);
+
+    // Backgrounding under motion hold-off preserves the still and resumes without starting a video lookup.
+    harnessMotionAllowed = NO;
+    post(UIApplicationWillResignActiveNotification);
+    harnessAppState = UIApplicationStateBackground;
+    post(UIApplicationDidEnterBackgroundNotification);
+    HARNESS_CHECK(sg_motion == stillA && !sg_follower.lookup);
+    harnessAppState = UIApplicationStateActive;
+    post(UIApplicationDidBecomeActiveNotification);
+    HARNESS_CHECK(sg_motion == stillA && !sg_follower.lookup);
+    harnessMotionAllowed = YES;
+
+    // B2: Valid replacement artwork for the same track arriving while backgrounded retains the still without
+    // clearing, and updates it in place on resume (even when the still is shown without a confirmed miss).
+    UIImage *coverA2 = imageOf(600, 600);
+    sg_noClip = nil;
+    clears = rebuilds = 0;
+    post(UIApplicationWillResignActiveNotification);
+    harnessAppState = UIApplicationStateBackground;
+    post(UIApplicationDidEnterBackgroundNotification);
+    HARNESS_CHECK(sg_motion == stillA && [sg_stillOf isEqualToString:@"id-bg-a"] && clears == 0);
+    harnessArtwork = coverA2;
+    harnessArtworkURI = kTrack;
+    harnessArtworkIdentity = @"id-bg-a2";
+    HARNESS_CHECK(!showStill() && sg_motion == stillA && [sg_stillOf isEqualToString:@"id-bg-a"] && clears == 0
+                  && SGRPlayerCoverHidden());
+    harnessAppState = UIApplicationStateActive;
+    post(UIApplicationDidBecomeActiveNotification);
+    HARNESS_CHECK(sg_motion == stillA && sg_motion.stillImage == coverA2 && [sg_stillOf isEqualToString:@"id-bg-a2"]
+                  && clears == 0 && rebuilds == 0);
+
+    // Invalid/removed artwork while backgrounded revokes the retained still immediately.
+    post(UIApplicationWillResignActiveNotification);
+    harnessAppState = UIApplicationStateBackground;
+    post(UIApplicationDidEnterBackgroundNotification);
+    harnessArtwork = nil;
+    harnessArtworkURI = harnessArtworkIdentity = nil;
+    HARNESS_CHECK(!showStill() && !sg_motion && !sg_stillOf && !SGRPlayerCoverHidden() && !lastClearAnimated);
+    harnessAppState = UIApplicationStateActive;
+    harnessArtwork = coverA;
+    harnessArtworkURI = kTrack;
+    harnessArtworkIdentity = @"id-bg-a";
+    sg_noClip = kTrack;
+    post(UIApplicationDidBecomeActiveNotification);
+    HARNESS_CHECK(sg_motion != nil && [sg_stillOf isEqualToString:@"id-bg-a"] && SGRPlayerCoverHidden());
+
+    // Memory warning releases the backgrounded still, and returning restores it immediately for a confirmed no-clip track.
+    post(UIApplicationWillResignActiveNotification);
+    harnessAppState = UIApplicationStateBackground;
+    post(UIApplicationDidEnterBackgroundNotification);
+    post(UIApplicationDidReceiveMemoryWarningNotification);
+    HARNESS_CHECK(!sg_motion && !sg_stillOf && !SGRPlayerCoverHidden());
+    harnessAppState = UIApplicationStateActive;
+    post(UIApplicationDidBecomeActiveNotification);
+    HARNESS_CHECK(sg_motion != nil && [sg_stillOf isEqualToString:@"id-bg-a"] && SGRPlayerCoverHidden());
+
+    // Handover to track B: track B's artwork arriving while lookup is pending must not clear track A's outgoing still,
+    // and handover timeout transitions to track B's full-screen still instead of snapping to the small cover.
+    SGRPlayerMotionView *outgoingStill = sg_motion;
+    NSString *trackB = @"spotify:track:handover-b";
+    harnessPlayingURI = trackB;
+    clears = 0;
+    HARNESS_CHECK(beginTrack(trackB) && sg_motion == outgoingStill && clears == 0);
+    harnessArtwork = coverB;
+    harnessArtworkURI = trackB;
+    harnessArtworkIdentity = @"id-bg-b";
+    HARNESS_CHECK(!showStill() && sg_motion == outgoingStill && clears == 0);
+    HARNESS_AWAIT([sg_shown isEqualToString:trackB] && [sg_stillOf isEqualToString:@"id-bg-b"]);
+    HARNESS_CHECK(sg_motion != nil && [sg_stillOf isEqualToString:@"id-bg-b"] && clears == 0 && SGRPlayerCoverHidden());
+
+    // A late-arriving clip replaces the handover still cleanly.
+    motion_found(trackB, fileB);
+    HARNESS_CHECK(sg_motion != nil && !sg_stillOf && [sg_motionFile isEqual:fileB]);
+
+    // B1: Track C's artwork is absent at handover timeout (clearing outgoing track B), then arrives later while
+    // track C's clip lookup is still pending: showStill() displays track C's full-screen still, and a late clip
+    // still replaces it without subsequent artwork notifications clobbering the clip.
+    NSString *trackC = @"spotify:track:handover-c";
+    UIImage *coverC = imageOf(600, 600);
+    harnessPlayingURI = trackC;
+    clears = 0;
+    HARNESS_CHECK(beginTrack(trackC) && sg_motion != nil && [sg_shown isEqualToString:trackB]);
+    HARNESS_AWAIT(!sg_motion && !sg_stillOf);
+    HARNESS_CHECK([sg_handoverTimedOut isEqualToString:trackC] && !SGRPlayerTrackHasNoClip());
+    harnessArtwork = coverC;
+    harnessArtworkURI = trackC;
+    harnessArtworkIdentity = @"id-bg-c";
+    HARNESS_CHECK(showStill() && sg_motion != nil && [sg_shown isEqualToString:trackC]
+                  && [sg_stillOf isEqualToString:@"id-bg-c"] && SGRPlayerCoverHidden());
+    motion_found(trackC, fileA);
+    HARNESS_CHECK(sg_motion != nil && !sg_stillOf && !sg_handoverTimedOut && [sg_motionFile isEqual:fileA]);
+    SGRPlayerMotionView *clipC = sg_motion;
+    HARNESS_CHECK(!showStill() && sg_motion == clipC && !sg_stillOf);
+
+    // Revoking the current track's still artwork clears immediately.
+    motion_found(trackC, nil);
+    HARNESS_CHECK(sg_motion != nil && [sg_stillOf isEqualToString:@"id-bg-c"]);
+    harnessArtwork = nil;
+    harnessArtworkURI = harnessArtworkIdentity = nil;
+    HARNESS_CHECK(!showStill() && !sg_motion && !sg_stillOf && !lastClearAnimated);
+
+    sg_follower.walks = NO;
+    stillOn = NO;
+    harnessPlayingURI = nil;
+    sg_noClip = nil;
+    sg_handoverTimedOut = nil;
+    forget();
+    puts("motion lifecycle: static stills survive backgrounding and handover while revoking invalid artwork immediately");
+}
+
 int main(void) { @autoreleasepool {
     screen = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 402, 874)];
     overlay = [[UIView alloc] initWithFrame:screen.bounds];
@@ -466,6 +791,11 @@ int main(void) { @autoreleasepool {
     fieldThroughDrag();
     noClipWalkedAgain();
     fieldUnderStandIns();
+    squareClipStillPreference();
+    motionHeldOffWithStill();
+    posterFailureFallsBackToStill();
+    stillSurvivesBackgroundAndHandover();
+    transitionProducer();
     puts("motion lifecycle: all checks passed");
     return 0;
 } }

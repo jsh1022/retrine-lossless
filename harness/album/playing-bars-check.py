@@ -1,4 +1,5 @@
 """Exercise the three native row owners on one disposable device."""
+import argparse
 import json
 import os
 from pathlib import Path
@@ -26,28 +27,44 @@ def simulator_profile(runtimes, device_types):
 
 
 def main():
-    inventory = json.loads(run("xcrun", "simctl", "list", "-j", capture_output=True).stdout)
-    runtime, phone = simulator_profile(inventory["runtimes"], inventory["devicetypes"])
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--udid", help="use this freshly created, booted disposable simulator")
+    supplied = parser.parse_args().udid
     with tempfile.TemporaryDirectory(prefix="playing-bars-") as workspace:
         for page in ("album", "playlist", "artist"):
             run("sh", f"harness/{page}/build.sh",
                 env=dict(os.environ, HARNESS_BUILD_DIR=str(Path(workspace) / page)))
-        device = run("xcrun", "simctl", "create", "Playing bars", phone, runtime, capture_output=True).stdout.strip()
+        device = supplied
+        if not supplied:
+            inventory = json.loads(run("xcrun", "simctl", "list", "-j", capture_output=True).stdout)
+            runtime, phone = simulator_profile(inventory["runtimes"], inventory["devicetypes"])
+            device = run("xcrun", "simctl", "create", "Playing bars", phone, runtime, capture_output=True).stdout.strip()
         try:
-            run("xcrun", "simctl", "boot", device)
-            run("xcrun", "simctl", "bootstatus", device, "-b")
+            if not supplied:
+                run("xcrun", "simctl", "boot", device)
+                run("xcrun", "simctl", "bootstatus", device, "-b")
             for page in ("playlist", "artist", "album"):
                 run("xcrun", "simctl", "install", device, Path(workspace) / page / f"{page.title()}Harness.app")
+                if page != "artist":
+                    run("python3", "harness/sim-launch.py", "--timeout", "60", device,
+                        f"com.vojta.{page}harness", "verify-ink")
                 cases = [()] if page != "album" else [
                     ("ordinal-layout",), ("ordinal-layout", "rtl"),
                     ("ordinal-layout", "-spotifyglass.redesign.album.trackNumbers", "YES"),
-                    ("ordinal-layout", "cold-ordinal", "-spotifyglass.redesign.album.trackNumbers", "YES"),
+                    ("ordinal-layout", "cold-ordinal", "-spotifyglass.redesign.album.trackNumbers", "YES",
+                     "-spotifyglass.redesign.album.hide.trackArtists", "NO", "-spotifyglass.redesign.album.playCounts.place", "0"),
                     ("ordinal-layout", "duplicate-uri", "-spotifyglass.redesign.album.trackNumbers", "YES"),
+                    ("ordinal-layout", "two-digits", "emoji-title", "-spotifyglass.redesign.album.trackNumbers", "YES"),
+                    ("ordinal-layout", "no-index", "-spotifyglass.redesign.album.trackNumbers", "YES"),
+                    ("ordinal-layout", "indented-title", "-spotifyglass.redesign.album.trackNumbers", "YES"),
                     ("ordinal-layout", "two-digits", "rtl", "-spotifyglass.redesign.album.trackNumbers", "YES",
                      "ordinal-count", "-spotifyglass.redesign.album.playCounts.place", "1")]
                 for options in cases:
                     if page == "album":
                         options = (*options, "-spotifyglass.redesign.album.motion", "NO")
+                    if "rtl" in options:
+                        # The rows' own direction, which the page's forced one does not reach.
+                        options = (*options, "-AppleTextDirection", "YES", "-NSForceRightToLeftWritingDirection", "YES")
                     result = subprocess.run(["python3", "harness/sim-launch.py", "--timeout", "60", "--terminate-running-process",
                                              device, f"com.vojta.{page}harness", "playing-bars", *options],
                                             cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
@@ -55,7 +72,8 @@ def main():
                         raise RuntimeError(result.stdout)
                     print(f"PASS {page} playing bars {options}", flush=True)
         finally:
-            run("xcrun", "simctl", "delete", device)
+            if not supplied:
+                run("xcrun", "simctl", "delete", device)
 
 
 if __name__ == "__main__":

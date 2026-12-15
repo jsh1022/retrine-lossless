@@ -152,9 +152,10 @@ static void canvasFromService(NSString *uri, SGMotionTicket *parent, void (^done
         if (!pending.waiting.count) [pending finish:nil status:0];
     };
     if (!created) return;
-    // SGSpclientHeaders has no failure/cancellation result. Give its wait the same budget
-    // as the HTTP session's request timeout, so a cold offline launch can try the next source.
-    NSTimeInterval seconds = NSURLSession.sharedSession.configuration.timeoutIntervalForRequest;
+    // SGSpclientHeaders has no failure/cancellation result. Cap its wait so a cold launch
+    // without captured headers falls through to the next source promptly.
+    static const NSTimeInterval kCanvasHeaderWaitSeconds = 2.0;
+    NSTimeInterval seconds = MIN(kCanvasHeaderWaitSeconds, NSURLSession.sharedSession.configuration.timeoutIntervalForRequest);
     request.headerTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
     dispatch_source_set_timer(request.headerTimer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)),
                               DISPATCH_TIME_FOREVER, 0);

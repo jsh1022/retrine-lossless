@@ -101,11 +101,20 @@ static void style(UIView *button) {
 // SPTEncoreLabel is KVO-observed, so the Kit's per-instance observers cannot take it (SGRRestyle.h).
 static void relayoutButtonAround(UIView *view);
 
-static void retextedUnder(UIView *label) {
-    CFTimeInterval began = SGRHomeProbeBegin();
+static BOOL isHomeCardLabel(UIView *label) {
     NSString *identifier = label.accessibilityIdentifier;
-    BOOL ours = [identifier hasSuffix:@"-internal"] || [identifier hasSuffix:@".playback"];
-    if (ours) relayoutButtonAround(label);
+    return [identifier hasSuffix:@"-internal"] || [identifier hasSuffix:@".playback"];
+}
+
+static void retextedUnder(UILabel *label, BOOL ours, NSString *beforeText, NSAttributedString *beforeAttributed) {
+    CFTimeInterval began = SGRHomeProbeBegin();
+    if (ours) {
+        NSString *afterText = label.text;
+        NSAttributedString *afterAttributed = label.attributedText;
+        BOOL sameText = (beforeText == afterText) || [beforeText isEqualToString:afterText];
+        BOOL sameAttributed = (beforeAttributed == afterAttributed) || [beforeAttributed isEqualToAttributedString:afterAttributed];
+        if (!sameText || !sameAttributed) relayoutButtonAround(label);
+    }
     SGRHomeProbeEnd(SGRHomeProbeLabels, began);
     if (ours) SGRHomeProbeEnd(SGRHomeProbeLabelsMatched, began);
 }
@@ -187,12 +196,20 @@ static void markCardBranch(UIView *view, BOOL inside) {
 
 %hook UILabel
 - (void)setText:(NSString *)text {
+    BOOL tracked = objc_getAssociatedObject(self, &kInHomeCard) != nil;
+    BOOL ours = tracked && isHomeCardLabel((UIView *)self);
+    NSString *beforeText = ours ? [self.text copy] : nil;
+    NSAttributedString *beforeAttributed = ours ? [self.attributedText copy] : nil;
     %orig;
-    if (objc_getAssociatedObject(self, &kInHomeCard)) retextedUnder((UIView *)self);
+    if (tracked) retextedUnder(self, ours, beforeText, beforeAttributed);
 }
 - (void)setAttributedText:(NSAttributedString *)text {
+    BOOL tracked = objc_getAssociatedObject(self, &kInHomeCard) != nil;
+    BOOL ours = tracked && isHomeCardLabel((UIView *)self);
+    NSString *beforeText = ours ? [self.text copy] : nil;
+    NSAttributedString *beforeAttributed = ours ? [self.attributedText copy] : nil;
     %orig;
-    if (objc_getAssociatedObject(self, &kInHomeCard)) retextedUnder((UIView *)self);
+    if (tracked) retextedUnder(self, ours, beforeText, beforeAttributed);
 }
 %end
 

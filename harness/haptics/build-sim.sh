@@ -25,12 +25,31 @@ mkdir -p "$OUT/gen" "$OUT/HapticsHarness.app"
 # Shared/Player keeps Spotify's outputs apart and tells Music Haptics which is the music's.
 "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$SRC/Shared/Player/SpeedPitch.x" > "$OUT/gen/SpeedPitch.m"
 SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
-xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fobjc-arc -g -O1 -DSG_DRIVER=1 -isysroot "$SDK" -Wno-deprecated-declarations \
+PLAYER="$OUT/gen/SpeedPitch.m"
+MODE=-DSG_DRIVER=1
+if [ "$1" = ownership ]; then
+    MODE=-DHARNESS_OWNERSHIP
+    PLAYER="$OUT/gen/ownership.o"
+    xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fobjc-arc -g -O1 -isysroot "$SDK" \
+        -I"$SRC" -I"$SRC/Shared/Player" -I"$OUT/gen" -finstrument-functions -Wno-deprecated-declarations -c ownership.m -o "$PLAYER"
+    FX="$SRC/Shared/AudioEffects"
+    VENDOR=../../vendor/audio
+    "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$FX/AudioEffects.x" > "$OUT/gen/AudioEffects.m"
+    make -s -C "$VENDOR" PLATFORM=sim BUILD="$(cd "$OUT" && pwd)/vendor" -j8
+    set -- -I"$FX" -isystem "$VENDOR/libbs2b" -isystem "$VENDOR/wdl/eel2" -framework Accelerate \
+        ../audio-effects/maintenance-driver.m "$FX/AudioEffectsSettings.m" "$FX/AudioEffectsFiles.m" \
+        "$FX/AudioEffectsPresets.m" "$FX/AutoEq.m" "$FX/SGDSPEngine.m" "$FX/SGDSPFilters.m" "$FX/SGDSPConvolver.m" \
+        "$FX/SGDSPTone.m" "$FX/SGDSPDynamics.m" "$FX/SGDSPCrossfeed.m" "$FX/SGDSPReverb.m" "$FX/SGDSPLiveprog.m" \
+        "$SRC/Core/SGDataRoot.m" "$OUT/vendor/libsgaudio.a"
+else
+    set --
+fi
+xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fobjc-arc -g -O1 $MODE -isysroot "$SDK" -Wno-deprecated-declarations \
     $EXTRA -I"$SRC" -I"$SRC/Shared/Haptics" -I"$SRC/Shared/Player" -I"$OUT/gen" -Isim \
-    sim/main.m sim/fakehaptics.m ../scene.m ../audio-effects/player-observer-stub.m output-driver.m "$OUT/gen/SpeedPitch.m" "$SRC/Shared/Player/SGTimePitch.m" "$HAPTICS/SGMusicAnalyzer.m" $SETTINGS \
+    sim/main.m sim/fakehaptics.m ../scene.m ../audio-effects/player-observer-stub.m output-driver.m "$PLAYER" "$SRC/Shared/Player/SGMixerLimit.m" "$SRC/Shared/Player/SGTimePitch.m" "$HAPTICS/SGMusicAnalyzer.m" $SETTINGS \
     "$SRC/Core/SGRebind.m" "$SRC/Core/SGLog.m" "$SRC/Core/SGPrefs.m" "$SRC/Core/SGUIMode.m" "$SRC/Core/SGViewTree.m" "$SRC/Core/SGFlagForce.m" "$SRC/Core/SGLocalize.m" "$SRC/Core/SGGlass.m" \
     -framework UIKit -framework QuartzCore -framework CoreGraphics -framework AudioToolbox -framework AVFoundation -framework Foundation \
-    -o "$OUT/HapticsHarness.app/HapticsHarness"
+    "$@" -o "$OUT/HapticsHarness.app/HapticsHarness"
 cat > "$OUT/HapticsHarness.app/Info.plist" <<'PLIST'
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

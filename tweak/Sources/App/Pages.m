@@ -3,6 +3,7 @@
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 #import "Shared/AppIcon/AppIcon.h"
 #import "Shared/Fonts/Fonts.h"
+#import "Shared/PlanLabel/PlanLabel.h"
 #import "Shared/LyricsTranslation/LyricsTranslation.h"
 #import "Redesigned/Player/Player.h"
 #import "Settings/SGModPage.h"
@@ -130,6 +131,7 @@ UIViewController *SGAppearancePage(void) {
     NSMutableArray *sections = [(redesigned ? SGRAppearanceSections() : SGNativeAppearanceSections()) mutableCopy];
     for (SGModSection *section in sections)
         foundBy(section.rows, SGL(@"settings.search.appearance.look.keywords", @"theme colour color accent typeface amoled black dark"));
+<<<<<<< HEAD
     SGModRow *icon = SGAppIconRow();
     if (redesigned) {
         if (icon) [sections addObject:SGSection(nil, @[icon])];
@@ -139,6 +141,24 @@ UIViewController *SGAppearancePage(void) {
         foundBy(rows, SGL(@"settings.search.appearance.everywhere.keywords", @"typeface font app icon"));
         [sections addObject:SGSection(SGL(@"settings.appearance.font_icon.header", @"Font & app icon"), rows)];
     }
+=======
+    NSString *pagesHeader = SGL(@"settings.appearance.pages.header", @"Pages & badges");
+    SGModRow *planLabel = SGPlanLabelRow();
+    SGModSection *pagesSection = nil;
+    for (SGModSection *section in sections) {
+        if ([section.title isEqualToString:pagesHeader]) {
+            pagesSection = section;
+            break;
+        }
+    }
+    if (pagesSection) {
+        pagesSection.rows = [pagesSection.rows arrayByAddingObject:planLabel];
+    } else {
+        [sections addObject:SGSection(pagesHeader, @[planLabel])];
+    }
+    foundBy(everywhere, SGL(@"settings.search.appearance.everywhere.keywords", @"typeface font app icon"));
+    [sections addObject:SGSection(SGL(@"settings.appearance.font_icon.header", @"Font & app icon"), everywhere)];
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     return [[SGModPage alloc] initWithTitle:SGL(@"settings.appearance.title", @"Appearance")
         intro:redesigned
             ? SGL(@"settings.appearance.intro", @"Explicit badge applies immediately. Restart Spotify to apply Saved mark and some color and layout changes.")

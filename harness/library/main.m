@@ -24,6 +24,7 @@
 #import "Library.h"
 
 void SGRRunKitChecks(void);
+void CheckPlayingColour(void (^expect)(UIColor *), void (^scroll)(void));
 void SGHarnessTap(UIWindow *window, CGPoint point);
 
 #define HLog(fmt, ...) os_log(OS_LOG_DEFAULT, "[harness] %{public}s", [NSString stringWithFormat:(fmt), ##__VA_ARGS__].UTF8String)
@@ -47,8 +48,8 @@ static CGFloat spotifyHeaderHeight(UIView *view) {
 @interface _TtC21YourLibrary_CommonKit35YourLibraryHeaderContentFiltersView : UIView @end
 @implementation _TtC21YourLibrary_CommonKit35YourLibraryHeaderContentFiltersView @end
 
-@interface _TtC28YourLibrary_YourLibraryXImpl22YourLibraryContentView : UIView @end
-@implementation _TtC28YourLibrary_YourLibraryXImpl22YourLibraryContentView @end
+@interface _TtC21YourLibrary_CommonKit22YourLibraryContentView : UIView @end
+@implementation _TtC21YourLibrary_CommonKit22YourLibraryContentView @end
 
 @interface _TtC22YourLibrary_FolderImpl10FolderView : UIView @end
 @implementation _TtC22YourLibrary_FolderImpl10FolderView @end
@@ -170,7 +171,7 @@ static CGFloat spotifyHeaderHeight(UIView *view) {
         }
         return;
     }
-    self.row.frame = CGRectMake(0, top, width, kRowHeight);
+    self.row.frame = CGRectMake(0, top + self.rowDisplacement, width, kRowHeight);
     self.filters.frame = CGRectMake(0, top + kRowHeight, width, kChipsHeight);
 }
 @end
@@ -185,7 +186,7 @@ static CGFloat spotifyHeaderHeight(UIView *view) {
 // `bottomfirst`: each pass sets the list's bottom inset on a set of its own first, the top carried in it as the list
 // has it, then the whole inset.
 @property (nonatomic) BOOL bottomFirst;
-@property (nonatomic) BOOL liveInset, omitInset;
+@property (nonatomic) BOOL liveInset, omitInset, shortHeader;
 @end
 
 @implementation _TtC28YourLibrary_YourLibraryXImpl15YourLibraryView {
@@ -199,7 +200,10 @@ static CGFloat spotifyHeaderHeight(UIView *view) {
     [super layoutSubviews];
     self.content.frame = self.bounds;
     self.list.frame = self.content.bounds;
-    if (!self.wrapper) self.header.frame = CGRectMake(0, 0, self.bounds.size.width, spotifyHeaderHeight(self));
+    if (!self.wrapper) {
+        CGFloat headerHeight = self.shortHeader ? (self.window ? self.safeAreaInsets.top : 62) + kRowHeight : spotifyHeaderHeight(self);
+        self.header.frame = CGRectMake(0, 0, self.bounds.size.width, headerHeight);
+    }
     if (self.bottomFirst) {
         UIEdgeInsets carried = self.list.contentInset;
         carried.bottom = self.safeAreaInsets.bottom;
@@ -483,7 +487,7 @@ static NSArray<NSString *> *itemNames(void) {
 }
 
 @interface SGRHarnessList : NSObject <UICollectionViewDataSource, UICollectionViewDelegateFlowLayout>
-@property (nonatomic) BOOL loaded, grid, sortRow;
+@property (nonatomic) BOOL loaded, grid, sortRow, hideControls;
 @property (nonatomic) NSUInteger sortTaps, toggleTaps;
 @property (nonatomic, copy) NSString *order;
 @property (nonatomic, weak) UICollectionView *view;
@@ -518,6 +522,8 @@ static NSArray<NSString *> *itemNames(void) {
         cell.toggle.accessibilityLabel = self.grid ? @"Switch to list view" : @"Switch to grid view";
         [cell.toggle removeTarget:nil action:NULL forControlEvents:UIControlEventAllEvents];
         [cell.toggle addTarget:self action:@selector(toggled) forControlEvents:UIControlEventTouchUpInside];
+        cell.sort.hidden = self.hideControls;
+        cell.toggle.hidden = self.hideControls;
         return cell;
     }
     NSString *name = itemNames()[(NSUInteger)path.item % itemNames().count];
@@ -746,14 +752,16 @@ void SGRRunSettingsChecks(UIWindow *window);
     _TtC28YourLibrary_YourLibraryXImpl15YourLibraryView *page = [[_TtC28YourLibrary_YourLibraryXImpl15YourLibraryView alloc] initWithFrame:self.window.bounds];
     page.backgroundColor = UIColor.blackColor;
     page.bottomFirst = [args containsObject:@"bottomfirst"];
+    page.shortHeader = [args containsObject:@"earlyfold"];
     self.page = page;
 
-    page.content = box(page, _TtC28YourLibrary_YourLibraryXImpl22YourLibraryContentView.class, page.bounds, nil);
+    page.content = box(page, _TtC21YourLibrary_CommonKit22YourLibraryContentView.class, page.bounds, nil);
     UICollectionViewFlowLayout *layout = [UICollectionViewFlowLayout new];
     layout.minimumInteritemSpacing = 14;
     self.items = [SGRHarnessList new];
     self.items.loaded = ![args containsObject:@"late"];
     self.items.sortRow = ![args containsObject:@"nosort"];
+    self.items.hideControls = [args containsObject:@"samesize"];
     _TtC21YourLibrary_CommonKit25YourLibraryCollectionView *list = [[_TtC21YourLibrary_CommonKit25YourLibraryCollectionView alloc] initWithFrame:page.bounds collectionViewLayout:layout];
     list.accessibilityIdentifier = @"YourLibraryContent.collectionView";
     list.backgroundColor = UIColor.blackColor;
@@ -967,6 +975,49 @@ void SGRRunSettingsChecks(UIWindow *window);
     NSArray<NSString *> *args = NSProcessInfo.processInfo.arguments;
     spin(0.3);
     _TtC28YourLibrary_YourLibraryXImpl15YourLibraryView *page = self.page;
+<<<<<<< HEAD
+=======
+    if ([NSUserDefaults.standardUserDefaults boolForKey:@"harness.below26"]) {
+        [self pass];
+        HARNESS_CHECK(CGRectEqualToRect(page.content.frame, page.bounds) && CGRectEqualToRect(page.list.frame, page.content.bounds));
+        HARNESS_CHECK(near(page.list.adjustedContentInset.top, CGRectGetMaxY(page.header.frame)));
+        page.list.contentOffset = CGPointMake(0, 80);
+        [self pass];
+        HARNESS_CHECK(near(page.list.contentOffset.y, 80) && near(page.list.contentInset.top, CGRectGetMaxY(page.header.frame)));
+        UIView *plus = self.controls[@"plus"], *search = self.controls[@"search"];
+        CGRect plusSlot = SGFrameIn(plus, page.header), searchSlot = SGFrameIn(search, page.header);
+        SGRGlassGroupDropdownOpened(plus, SGRHideDropdownPeer);
+        [self pass];
+        HARNESS_CHECK(search.alpha == 0 && CGRectEqualToRect(searchSlot, SGFrameIn(search, page.header)) &&
+                      CGRectEqualToRect(plusSlot, SGFrameIn(plus, page.header)));
+        SGRGlassGroupMenuClosed(plus);
+        HARNESS_CHECK(search.alpha == 1);
+        [self expectRedesignedHeader:@"legacy"];
+        if ([NSUserDefaults.standardUserDefaults boolForKey:SGRKeyLibraryPlayingColour]) {
+            CheckPlayingColour(^(UIColor *color) {
+                UIView *wash = nil;
+                for (UIView *view in page.header.subviews)
+                    if ([view.layer isKindOfClass:CAGradientLayer.class]) wash = view;
+                HARNESS_CHECK((wash != nil) == (color != nil));
+                if (!color) return;
+                CAGradientLayer *gradient = (id)wash.layer;
+                HARNESS_CHECK(CGRectEqualToRect(wash.frame, page.header.bounds) && !wash.userInteractionEnabled);
+                HARNESS_CHECK(CGColorEqualToColor((__bridge CGColorRef)gradient.colors.firstObject, color.CGColor));
+                HARNESS_CHECK(CGColorGetAlpha((__bridge CGColorRef)gradient.colors.lastObject) == 0);
+                BOOL floatingFade = NO;
+                for (CALayer *layer in page.header.layer.sublayers)
+                    if (layer != gradient && [layer isKindOfClass:CAGradientLayer.class] && !layer.hidden &&
+                        layer.frame.size.height > 0 && layer.frame.size.height < wash.bounds.size.height) floatingFade = YES;
+                HARNESS_CHECK(floatingFade);
+            }, ^{
+                page.list.contentOffset = CGPointMake(0, page.list.contentOffset.y + 1);
+                [self pass];
+            });
+        }
+        printf("PASS floating library\n");
+        exit(0);
+    }
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     if (![args containsObject:@"compact"]) {
         if (menuButtonIn(page.header)) HARNESS_FAIL(@"Compact library off, the header has a menu button");
         [self expectRedesignedHeader:page.wrapper ? @"off, the header in 9.2.0's stack" : @"off"];
@@ -989,6 +1040,50 @@ void SGRRunSettingsChecks(UIWindow *window);
         [self.page.list reloadData];
         [self.page.list layoutIfNeeded];
         spin(0.3);
+    }
+    if ([args containsObject:@"samesize"]) {
+        [self expectChipsShown:@"before sort controls appear with stable contentSize"];
+        expectMenu(page, @"", @"before sort controls appear with stable contentSize");
+        // Scroll 4pt so the list is off its top edge while the sort row stays visible.
+        [self.page.list setContentOffset:CGPointMake(0, -self.page.list.adjustedContentInset.top + 4) animated:NO];
+        [self.page.list layoutIfNeeded];
+        CGSize before = self.page.list.contentSize;
+        self.items.hideControls = NO;
+        SGRHarnessSortCell *cell = [self sortCell];
+        HARNESS_CHECK(cell != nil);
+        cell.sort.hidden = NO;
+        cell.toggle.hidden = NO;
+        [self.page.list setNeedsLayout];
+        [self.page.list layoutIfNeeded];
+        HARNESS_CHECK(CGSizeEqualToSize(self.page.list.contentSize, before));
+        [page layoutIfNeeded];
+    }
+    if ([args containsObject:@"earlyfold"]) {
+        _TtC28YourLibrary_YourLibraryXImpl21YourLibraryHeaderView *header = (id)page.header;
+        UIView *filters = [header valueForKey:@"filters"];
+        if (filters.alpha < 1 || !filters.userInteractionEnabled) {
+            HARNESS_FAIL(@"earlyfold: chips vanished before header geometry was ready (alpha %.2f, touches %d)",
+                         filters.alpha, filters.userInteractionEnabled);
+        }
+        // Expand header height while the control row still overlaps the chips: must stay unfolded and retry again
+        // when only the row moves back into place on a header-only pass.
+        page.shortHeader = NO;
+        header.rowDisplacement = 10;
+        header.frame = CGRectMake(0, 0, page.bounds.size.width, spotifyHeaderHeight(page));
+        [header setNeedsLayout];
+        [header layoutIfNeeded];
+        [page layoutIfNeeded];
+        if (filters.alpha < 1 || !filters.userInteractionEnabled) {
+            HARNESS_FAIL(@"earlyfold: chips vanished while row still overlapped chips (alpha %.2f, touches %d)",
+                         filters.alpha, filters.userInteractionEnabled);
+        }
+        header.rowDisplacement = 0;
+        [header setNeedsLayout];
+        [header layoutIfNeeded];
+        [page layoutIfNeeded];
+        [self expectChipsFolded:@"after header expands and row clears chips"];
+        printf("PASS all earlyfold\n");
+        exit(0);
     }
     [self expectChipsFolded:@"loaded"];
     [self expectMenuButton:@"loaded"];

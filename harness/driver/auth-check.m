@@ -105,6 +105,9 @@ int main(int argc, const char *argv[]) {
         HARNESS_CHECK([SGRedactDiagnostics(@"proxy proxy.example username example-user",
             @{@"spotifyglass.wireguard":@{@"host":@"proxy.example",@"username":@"example-user"}})
             isEqual:@"proxy [redacted] username [redacted]"]);
+        HARNESS_CHECK([SGRedactDiagnostics(@"key spotifyglass.redesign.lyrics.lineCorrections keep",
+            @{@"spotifyglass.redesign.lyrics.lineCorrections": @{@"spotify:track:t1": @{@"0|a|0": @"b"}}})
+            isEqual:@"key [redacted] keep"]);
         puts("driver auth: PASS");
     }
     return 0;

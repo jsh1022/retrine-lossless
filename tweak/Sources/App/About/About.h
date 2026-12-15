@@ -66,6 +66,7 @@ void SGCheckSigningOnce(void);
 void SGShowSigningFixIfPending(void);   // the sheet the tour held back, if any
 // When the provisioning profile the build is signed with runs out, read from embedded.mobileprovision:
 // nil without one. A free Apple ID's lasts a week, after which Spotify no longer opens.
+void SGWarmSigningProfile(void);
 BOOL SGSigningWeekLong(void);
 SGModRow *SGSigningExpiryRow(void);   // "Signed until …", nil without a profile
 

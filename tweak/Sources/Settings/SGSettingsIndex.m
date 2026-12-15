@@ -1,5 +1,6 @@
 #import "SGSettingsIndex.h"
 #import <objc/runtime.h>
+#import <stdlib.h>
 
 static const NSUInteger kDepth = 3;
 static const NSUInteger kMostHits = 60;
@@ -12,12 +13,16 @@ NSString *SGSearchFold(NSString *text) {
                                             locale:NSLocale.currentLocale];
 }
 
-static NSString *const kInitials[19] = {@"ㄱ", @"ㄲ", @"ㄴ", @"ㄷ", @"ㄸ", @"ㄹ", @"ㅁ", @"ㅂ", @"ㅃ", @"ㅅ",
-                                        @"ㅆ", @"ㅇ", @"ㅈ", @"ㅉ", @"ㅊ", @"ㅋ", @"ㅌ", @"ㅍ", @"ㅎ"};
+// The 19 Hangul compatibility jamo initial consonants (ㄱ..ㅎ).
+static const unichar kInitialChars[19] = {
+    0x3131, 0x3132, 0x3134, 0x3137, 0x3138, 0x3139, 0x3141, 0x3142, 0x3143, 0x3145,
+    0x3146, 0x3147, 0x3148, 0x3149, 0x314A, 0x314B, 0x314C, 0x314D, 0x314E,
+};
 
 static NSInteger initialsIndex(unichar c) {
+    if (c < 0x3131 || c > 0x314E) return NSNotFound;
     for (NSInteger i = 0; i < 19; i++) {
-        if ([kInitials[i] characterAtIndex:0] == c) return i;
+        if (kInitialChars[i] == c) return i;
     }
     return NSNotFound;
 }
@@ -31,20 +36,67 @@ static BOOL hasSyllable(NSString *text) {
 }
 
 // Each precomposed syllable becomes its initial consonant; the rest is the folded text. Folding normally keeps
-// syllables precomposed, but if it decomposed them, the raw text supplies the syllables and the rest is folded
-// character by character.
-NSString *SGSearchInitials(NSString *text) {
-    NSString *folded = SGSearchFold(text);
-    BOOL raw = !hasSyllable(folded) && hasSyllable(text);
-    NSString *base = raw ? text : folded;
-    NSMutableString *initials = [NSMutableString string];
-    for (NSUInteger i = 0; i < base.length; i++) {
-        unichar c = [base characterAtIndex:i];
-        if (c >= 0xAC00 && c <= 0xD7A3) [initials appendString:kInitials[(c - 0xAC00) / 588]];
-        else if (raw) [initials appendString:SGSearchFold([base substringWithRange:NSMakeRange(i, 1)])];
-        else [initials appendFormat:@"%C", c];
+// syllables precomposed, but if it decomposed them, the raw text supplies the syllables and non-syllable runs
+// are folded.
+static NSString *initialsForFolded(NSString *text, NSString *folded) {
+    NSUInteger len = folded.length;
+    if (len > 0) {
+        unichar stackBuf[256];
+        unichar *buf = len <= 256 ? stackBuf : malloc(len * sizeof(unichar));
+        if (buf) {
+            [folded getCharacters:buf range:NSMakeRange(0, len)];
+            BOOL foundSyllable = NO;
+            for (NSUInteger i = 0; i < len; i++) {
+                unichar c = buf[i];
+                if (c >= 0xAC00 && c <= 0xD7A3) {
+                    buf[i] = kInitialChars[(c - 0xAC00) / 588];
+                    foundSyllable = YES;
+                }
+            }
+            if (foundSyllable) {
+                NSString *result = [NSString stringWithCharacters:buf length:len];
+                if (buf != stackBuf) free(buf);
+                return result;
+            }
+            if (buf != stackBuf) free(buf);
+        }
+    }
+    if (!hasSyllable(text)) return folded;
+    NSUInteger rawLen = text.length;
+    NSMutableString *initials = [NSMutableString stringWithCapacity:rawLen];
+    unichar buf[64];
+    NSUInteger buffered = 0;
+    NSUInteger runStart = NSNotFound;
+    for (NSUInteger i = 0; i < rawLen; i++) {
+        unichar c = [text characterAtIndex:i];
+        if (c >= 0xAC00 && c <= 0xD7A3) {
+            if (runStart != NSNotFound) {
+                [initials appendString:SGSearchFold([text substringWithRange:NSMakeRange(runStart, i - runStart)])];
+                runStart = NSNotFound;
+            }
+            buf[buffered++] = kInitialChars[(c - 0xAC00) / 588];
+            if (buffered == 64) {
+                [initials appendString:[NSString stringWithCharacters:buf length:buffered]];
+                buffered = 0;
+            }
+        } else {
+            if (buffered > 0) {
+                [initials appendString:[NSString stringWithCharacters:buf length:buffered]];
+                buffered = 0;
+            }
+            if (runStart == NSNotFound) runStart = i;
+        }
+    }
+    if (runStart != NSNotFound) {
+        [initials appendString:SGSearchFold([text substringWithRange:NSMakeRange(runStart, rawLen - runStart)])];
+    } else if (buffered > 0) {
+        [initials appendString:[NSString stringWithCharacters:buf length:buffered]];
     }
     return initials;
+}
+
+NSString *SGSearchInitials(NSString *text) {
+    return initialsForFolded(text, SGSearchFold(text));
 }
 
 // A word of only the 19 compatibility consonants a syllable can start with, so it is compared to initials.
@@ -58,10 +110,11 @@ BOOL SGSearchIsInitialsWord(NSString *word) {
 
 // A query of initials words, which may be separated by spaces, also compares its start to the title's initials.
 static BOOL isInitialsQuery(NSString *query) {
+    NSCharacterSet *whitespace = NSCharacterSet.whitespaceCharacterSet;
     BOOL any = NO;
     for (NSUInteger i = 0; i < query.length; i++) {
         unichar c = [query characterAtIndex:i];
-        if ([[NSCharacterSet whitespaceCharacterSet] characterIsMember:c]) continue;
+        if ([whitespace characterIsMember:c]) continue;
         if (initialsIndex(c) == NSNotFound) return NO;
         any = YES;
     }
@@ -133,12 +186,6 @@ static NSString *nameOf(SGModRow *row) {
     return row.searchIdentifier.length ? row.searchIdentifier : row.key.length ? row.key : nil;
 }
 
-// The text a row is found by, in the order the trail reads: keyword last, so a row is found by a word its owner
-// supplied even when its title and the pages above it do not hold it.
-static NSString *searchableText(SGModRow *row, NSArray<NSString *> *trail) {
-    return [@[row.title, row.subtitle ?: @"", [trail componentsJoinedByString:@" "], row.searchKeywords ?: @""] componentsJoinedByString:@"\n"];
-}
-
 static SGSettingsHit *hitFor(SGModRow *row, SGModRow *lead, NSArray<NSString *> *trail, NSArray<NSString *> *names,
                              UIViewController *(^opener)(void)) {
     SGSettingsHit *hit = [SGSettingsHit new];
@@ -154,11 +201,22 @@ static SGSettingsHit *hitFor(SGModRow *row, SGModRow *lead, NSArray<NSString *> 
     // row itself is what is found.
     hit.opens = row.page && !row.choice;
     hit.open = hit.opens ? row.page : opener;
-    NSString *text = searchableText(row, trail);
-    hit.foldedTitle = SGSearchFold(row.title);
-    hit.folded = SGSearchFold(text);
-    hit.initialsTitle = SGSearchInitials(row.title);
-    hit.initials = SGSearchInitials(text);
+    NSString *foldedTitle = SGSearchFold(row.title);
+    NSString *initialsTitle = initialsForFolded(row.title, foldedTitle);
+    hit.foldedTitle = foldedTitle;
+    hit.initialsTitle = initialsTitle;
+    if (row.subtitle.length || trail.count || row.searchKeywords.length) {
+        NSString *rest = [@[row.subtitle ?: @"", [trail componentsJoinedByString:@" "], row.searchKeywords ?: @""] componentsJoinedByString:@"\n"];
+        NSString *foldedRest = SGSearchFold(rest);
+        NSString *initialsRest = initialsForFolded(rest, foldedRest);
+        hit.folded = [NSString stringWithFormat:@"%@\n%@", foldedTitle, foldedRest];
+        hit.initials = (initialsTitle == foldedTitle && initialsRest == foldedRest)
+            ? hit.folded
+            : [NSString stringWithFormat:@"%@\n%@", initialsTitle, initialsRest];
+    } else {
+        hit.folded = foldedTitle;
+        hit.initials = initialsTitle;
+    }
     return hit;
 }
 

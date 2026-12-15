@@ -12,6 +12,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HOST_PLIST="${1:?usage: $0 <host Info.plist> <out dir>}"
 OUT="${2:?usage: $0 <host Info.plist> <out dir>}"
+MODULE_CACHE="${SWIFT_MODULE_CACHE_PATH:-$OUT/.swift-module-cache}"
 NAME=SpotifyGlassLiveActivity
 APPEX="$OUT/$NAME.appex"
 SHARED="$ROOT/tweak/Sources/Shared/LiveActivity/LiveActivityShared.swift"
@@ -26,7 +27,7 @@ PROCESSOR="$(xcrun --find appintentsmetadataprocessor)"
 
 WORK="$OUT/.build"
 rm -rf "$APPEX" "$OUT/app" "$WORK"
-mkdir -p "$APPEX" "$OUT/app" "$WORK"
+mkdir -p "$APPEX" "$OUT/app" "$WORK" "$MODULE_CACHE/clang"
 
 # The protocols Xcode has swiftc record constant values for (SWIFT_EMIT_CONST_VALUE_PROTOCOLS in
 # Xcode's App Intents build rules); the metadata processor reads the intents out of those values.
@@ -39,7 +40,7 @@ metadata() {
   mkdir -p "$dir"
   printf '%s\n' "$@" > "$dir/sources.txt"
   echo "$dir/$module.swiftconstvalues" > "$dir/constvals.txt"
-  xcrun --sdk iphoneos swiftc -typecheck -wmo -parse-as-library -target "$triple" -module-name "$module" \
+  xcrun --sdk iphoneos swiftc -typecheck -wmo -parse-as-library -module-cache-path "$MODULE_CACHE" -Xcc "-fmodules-cache-path=$MODULE_CACHE/clang" -target "$triple" -module-name "$module" \
     -emit-const-values-path "$dir/$module.swiftconstvalues" -Xfrontend -const-gather-protocols-file -Xfrontend "$WORK/protocols.json" "$@"
   "$PROCESSOR" --output "$bundle" --toolchain-dir "$TOOLCHAIN" --module-name "$module" --sdk-root "$SDK" \
     --xcode-version "$XCODE_BUILD" --platform-family iOS --deployment-target "$deploy" --target-triple "$triple" \
@@ -47,7 +48,7 @@ metadata() {
 }
 
 echo "==> building $NAME.appex"
-xcrun --sdk iphoneos swiftc -O -wmo -parse-as-library -target arm64-apple-ios17.0 -module-name "$NAME" \
+xcrun --sdk iphoneos swiftc -O -wmo -parse-as-library -module-cache-path "$MODULE_CACHE" -Xcc "-fmodules-cache-path=$MODULE_CACHE/clang" -target arm64-apple-ios17.0 -module-name "$NAME" \
   -Xlinker -e -Xlinker _NSExtensionMain -o "$APPEX/$NAME" "$SHARED" "${WIDGET[@]}"
 metadata "$NAME" 17.0 "$APPEX" "$SHARED" "${WIDGET[@]}"
 
@@ -64,6 +65,7 @@ extension_plist "$ROOT/extension/LiveActivity" "$APPEX"
 # name them too, under the module the tweak compiles them in (Theos names it after the tweak instance).
 metadata spotifyglass 16.0 "$OUT/app" "$SHARED" "$SHORTCUTS"
 
+ xattr -cr "$APPEX"
 codesign -f -s - "$APPEX" >/dev/null 2>&1
 
 ACTION_OUTPUT="$OUT/OpenInRetrine.appex"
@@ -81,6 +83,7 @@ extension_plist "$ROOT/extension/OpenInRetrine" "$ACTION"
 for locale in "$ROOT"/extension/OpenInRetrine/*.lproj; do
   cp -R "$locale" "$ACTION/"
 done
+xattr -cr "$ACTION"
 codesign -f -s - "$ACTION"
 mv "$ACTION" "$ACTION_OUTPUT"
 SAFARI_NAME=OpenInRetrineSafari
@@ -93,6 +96,7 @@ sips -z 128 128 "$ROOT/icons/Retrine.png" --out "$SAFARI/icons/retrine.png" >/de
 xcrun --sdk iphoneos clang -target arm64-apple-ios16.1 -fobjc-arc -fapplication-extension -Os \
   -framework Foundation -Xlinker -e -Xlinker _NSExtensionMain -o "$SAFARI/$SAFARI_NAME" "$SAFARI_SRC/RetrineSafariHandler.m"
 extension_plist "$SAFARI_SRC" "$SAFARI"
+xattr -cr "$SAFARI"
 codesign -f -s - "$SAFARI"
 rm -rf "$OUT/$SAFARI_NAME.appex"
 mv "$SAFARI" "$OUT/"

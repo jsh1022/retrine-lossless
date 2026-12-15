@@ -73,6 +73,7 @@ typedef struct { CGFloat titleTop, playTop; } SGRHeaderPlacement;
 @property (nonatomic, copy) NSString *trailingOffSymbol;
 @property (nonatomic, copy) NSString *trailingOnSymbol;
 - (void)trailingStateChanged;
+@property (nonatomic) BOOL showActions; // A podcast show's settings, word-only Follow and bell.
 // Spotify's controls, each drawn from and fired; nil hides that button. Play stays in the middle of the
 // page whether the other two are there or not. Stacked, where the buttons shown would not fit either side of the capsule
 // at its width (SGRPlayCapsule's sgr_width) with the usual gap, Play is a circle the row's height, its glyph alone.
@@ -106,8 +107,8 @@ typedef struct { CGFloat titleTop, playTop; } SGRHeaderPlacement;
 // On every step of `scroll` and after each of the info's own passes: what of the content has gone under the pinned
 // top bar -- the window's top safe area and 44pt under it -- is clipped there, once it is half a point past it,
 // fading in over the 14pt under the line rather than cut at it; the clip goes when nothing is under the bar. The
-// album page always asks (nothing of its header ghosts under the bar), the playlist and artist pages with the scroll
-// veil (SGRHeroVeil.h). nil stops following and takes the clip off. The mask is the info's own; one someone else
+// album and playlist pages always ask, the artist page with the scroll veil (SGRHeroVeil.h).
+// nil stops following and takes the clip off. The mask is the info's own; one someone else
 // set is left alone. The scroll view is held weakly.
 - (void)clipUnderTopBarFollowing:(UIScrollView *)scroll;
 // Kept for the page, which reads them back to tell whether a pass has anything new to hand over: the play color

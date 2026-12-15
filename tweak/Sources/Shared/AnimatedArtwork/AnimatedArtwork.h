@@ -23,6 +23,9 @@ SGLockArtwork SGLockScreenArtwork(void);
 // LockScreenMotion.x shows its moving artwork plain, as Moving artwork does, or has them (NO), so it takes it off
 // for the lyrics' clips. Main queue.
 void SGLockMotionShowPlain(BOOL plain);
+// Records recent lock-screen animated artwork demand (from LockScreenMotion or LyricsArtwork)
+// so speculative next-track motion prefetch only runs when the lock screen is actively asking.
+void SGLockMotionNoteDemand(void);
 static inline BOOL SGLockArtworkShowsLyrics(SGLockArtwork artwork) {
     return artwork == SGLockArtworkLyrics || artwork == SGLockArtworkMotionLyrics;
 }
@@ -103,12 +106,22 @@ SGMotionTicket *SGMotionRequestSongCover(NSString *artist, NSString *album, NSSt
 typedef BOOL (^SGMotionRowMatch)(NSString *artist, NSString *song);
 void SGMotionAlbumRowMatcher(NSString *albumArtist, NSString *album, NSString *albumURI, CGFloat pixels, void (^ready)(SGMotionRowMatch match), void (^found)(NSURL *file));
 // Main queue. A page may use rows only when the header did not identify a release.
-void SGMotionPageAlbumCover(NSString *artist, NSString *album, NSString *albumURI, CGFloat pixels, void (^done)(NSURL *file, BOOL identified));
-// Only a confirmed miss permits an unrestricted title search. A known still edition permits a year-bound one.
+// `persist` is NO when falling back from transiently unavailable Spotify metadata so a title guess cannot bypass later identifiers.
+void SGMotionPageAlbumCover(NSString *artist, NSString *album, NSString *albumURI, BOOL persist, CGFloat pixels, void (^done)(NSURL *file, BOOL identified));
+// A confirmed miss or unavailable Spotify identifier metadata permits an unrestricted title search.
+// Incomplete Apple identifier replies, post-identification media failures and ambiguity do not.
 typedef NS_ENUM(NSInteger, SGMotionIdentifierOutcome) {
-    SGMotionIdentifierUnavailable, SGMotionIdentifierMiss, SGMotionIdentifierStill, SGMotionIdentifierClip, SGMotionIdentifierAmbiguous,
+    SGMotionIdentifierUnavailable,
+    SGMotionIdentifierMetadataUnavailable,
+    SGMotionIdentifierMiss,
+    SGMotionIdentifierStill,
+    SGMotionIdentifierClip,
+    SGMotionIdentifierAmbiguous,
     SGMotionIdentifierKnownTitle
 };
+static inline BOOL SGMotionIdentifierPermitsTitleFallback(SGMotionIdentifierOutcome outcome) {
+    return outcome == SGMotionIdentifierMiss || outcome == SGMotionIdentifierMetadataUnavailable;
+}
 void SGMotionPageIdentifierCover(NSString *albumURI, NSString *artist, NSString *album, CGFloat pixels, void (^done)(NSURL *file, SGMotionIdentifierOutcome outcome));
 // After the identifiers named a still edition: the album by its title among Apple's releases of the album's year on
 // Spotify (within a year), so another of the same name and another year cannot stand in; nil without a year or a clip.
@@ -129,10 +142,14 @@ SGMotionTicket *SGMotionRequestAlbumSongClip(NSString *uri, NSURL *canvas, NSStr
 // Valid inside found, including when the selected cover supplied no file.
 @property (nonatomic, readonly) BOOL foundChosenCover;
 @property (nonatomic, readonly) NSString *foundSource;
+// Optional gate for speculative next-track prefetch; nil preserves the default policy.
+@property (nonatomic, copy) BOOL (^allowFetchAhead)(void);
 - (instancetype)initWithBegin:(BOOL (^)(NSString *uri, SPTPlayerState *state))begin
                         found:(void (^)(NSString *uri, NSURL *file))found;
 // The track is walked again from the player's last state: a setting it depends on changed.
 - (void)restart;
+// Re-evaluates speculative next-track fetching when owner demand changes.
+- (void)refreshAhead;
 @end
 // The row that opens the ordered list, for the Player page and the lock screen's.
 @class SGModRow;

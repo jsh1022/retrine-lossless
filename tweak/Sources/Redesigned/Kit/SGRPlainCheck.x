@@ -13,6 +13,7 @@
 //
 // The player's button is the one inside the information unit's view, which answers to the unit as its next
 // responder (PlayerLyrics.x finds the units the same way).
+#import <dlfcn.h>
 #import <objc/runtime.h>
 #import "Core/SGCore.h"
 #import "SGRKit.h"
@@ -38,7 +39,9 @@ BOOL SGRStarAddOn(void) {
 static BOOL inPlayer(UIView *button) {
     for (UIView *view = button; view; view = view.superview) {
         UIResponder *next = view.nextResponder;
-        if ([next isKindOfClass:UIViewController.class] && [NSStringFromClass(next.class) hasSuffix:@"InformationElementsUnit"]) return YES;
+        if (![next isKindOfClass:UIViewController.class]) continue;
+        NSString *name = NSStringFromClass(next.class);
+        if ([name hasSuffix:@"InformationElementsUnit"] || [name hasSuffix:@"DJMInformationUnitViewController"]) return YES;
     }
     return NO;
 }
@@ -109,7 +112,114 @@ static void showState(UIButton *button) {
 }
 %end
 
+@interface SPTEncoreIconView : UIView @end
+@interface SGRCurationIconState : NSObject
+@property (nonatomic, strong) UIImageView *glyph;
+@property (nonatomic, strong) id savedContents;
+@property (nonatomic) BOOL suppressing;
+@end
+@implementation SGRCurationIconState @end
+
+static Class iconViewClass;
+static ptrdiff_t iconOffset;
+static void *checkAltFill;
+static BOOL sgr_settingCurationContents;
+static char kCurationState;
+
+static UIControl *curationButtonFor(UIView *iconView) {
+    for (UIView *v = iconView.superview; v; v = v.superview) {
+        if ([v.accessibilityIdentifier isEqualToString:@"Components.UI.CurationButton"])
+            return [v isKindOfClass:UIControl.class] ? (UIControl *)v : nil;
+        if ([v isKindOfClass:UIControl.class]) break;
+    }
+    return nil;
+}
+
+static id curationContents(UIView *view, id nativeContents, BOOL fromSetter) {
+    SGRCurationIconState *state = objc_getAssociatedObject(view, &kCurationState);
+    if (!fromSetter && state.suppressing) nativeContents = state.savedContents;
+    void *icon = *(void **)((char *)(__bridge void *)view + iconOffset);
+    if (icon != checkAltFill || !curationButtonFor(view)) {
+        if (state.suppressing) {
+            state.suppressing = NO;
+            state.savedContents = nil;
+            state.glyph.alpha = 0;
+            state.glyph.image = nil;
+            state.glyph.accessibilityIdentifier = nil;
+        }
+        return nativeContents;
+    }
+    if (!state) {
+        state = [SGRCurationIconState new];
+        state.glyph = [UIImageView new];
+        state.glyph.contentMode = UIViewContentModeCenter;
+        state.glyph.userInteractionEnabled = NO;
+        state.glyph.isAccessibilityElement = NO;
+        state.glyph.clipsToBounds = NO;
+        objc_setAssociatedObject(view, &kCurationState, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [view addSubview:state.glyph];
+    }
+    state.savedContents = nativeContents;
+    if (!state.suppressing) {
+        state.glyph.image = imageOf(SGRAddGlyphFor(YES, YES, NO, SGRPlayerAddStyleOff, SGRSavedMarkChosen()));
+        state.glyph.tintColor = SGRAccent();
+        state.glyph.accessibilityIdentifier = SGRPlainCheckIdentifier;
+        state.glyph.alpha = 1;
+    }
+    state.suppressing = YES;
+    state.glyph.frame = view.bounds;
+    return nil;
+}
+
+static void layoutCurationIcon(UIView *view) {
+    CALayer *layer = view.layer;
+    id contents = curationContents(view, layer.contents, NO);
+    if (layer.contents != contents) {
+        sgr_settingCurationContents = YES;
+        layer.contents = contents;
+        sgr_settingCurationContents = NO;
+    }
+}
+
+%group SGRCurationMark
+%hook SPTEncoreIconView
+- (void)layoutSubviews {
+    %orig;
+    layoutCurationIcon(self);
+}
+- (void)didMoveToWindow {
+    %orig;
+    layoutCurationIcon(self);
+}
+- (void)didMoveToSuperview {
+    %orig;
+    layoutCurationIcon(self);
+}
+%end
+
+%hook CALayer
+- (void)setContents:(id)contents {
+    if (NSThread.isMainThread && !sgr_settingCurationContents && iconViewClass) {
+        id delegate = self.delegate;
+        if (object_getClass(delegate) == iconViewClass && ((UIView *)delegate).layer == self)
+            contents = curationContents(delegate, contents, YES);
+    }
+    %orig(contents);
+}
+%end
+%end
+
 %ctor {
     if (!SGRedesignedUI() || !(SGRSavedMarkChosen() != SGRSavedMarkSpotify || SGRStarAddOn())) return;
     %init;
+    if (SGRSavedMarkChosen() == SGRSavedMarkSpotify) return;
+    iconViewClass = objc_getClass("SPTEncoreIconView");
+    if (!iconViewClass) return;
+    Ivar ivar = class_getInstanceVariable(iconViewClass, "icon");
+    void **(*addressor)(void) = dlsym(RTLD_DEFAULT, "$s16EncoreFoundation0A0O4IconC12checkAltFillAEvau");
+    if (!ivar || !addressor) return;
+    iconOffset = ivar_getOffset(ivar);
+    checkAltFill = *addressor();
+    if (!checkAltFill) return;
+    %init(SGRCurationMark, SPTEncoreIconView=iconViewClass);
 }

@@ -27,7 +27,7 @@ NSArray<SPTPlayerTrack *> *SGPlayerUpcomingTracks(SPTPlayerState *state, NSUInte
 SPTPlayerTrack *SGPlayerUpNextIn(SPTPlayerState *state);
 
 // Spotify's Repeat button's next mode: off, then the playlist or album, then the track, then off again.
-// Sends the commands to `player` in that order and returns what the last one answered.
+// Sends Spotify's combined options override request when available, falling back to the legacy setters.
 id SGPlayerAdvanceRepeat(id<SPTPlayer> player, SPTPlayerOptions *options);
 
 // The first SPTEsperantoPlayer the app added an observer to, weak and nil until then. Unlike

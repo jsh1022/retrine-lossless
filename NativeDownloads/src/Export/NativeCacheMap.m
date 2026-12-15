@@ -8,18 +8,80 @@
 #import <os/lock.h>
 #include <string.h>
 
-enum { SAPCacheMapCapacity=4096 };
+enum { SAPCacheMapCapacity=4096, SAPCacheMapIndexSize=8192, SAPCacheMapIndexMask=8191 };
 typedef struct {
     uint8_t fileID[20],cacheID[20],namespaceID[20],kind;
     uint16_t index;
 } SAPCacheMapping;
 static SAPCacheMapping mappings[SAPCacheMapCapacity];
+// Open-addressing index over `mappings` under `mappingLock`: 0 = empty, value - 1 = ring position.
+static uint16_t mappingIndex[SAPCacheMapIndexSize];
 static os_unfair_lock mappingLock=OS_UNFAIR_LOCK_INIT;
 static unsigned mappingCount,nextMapping;
 static uint64_t observations,duplicates,evictions,readFailures,guardFailures;
 static BOOL guardVerified;
 static void clearMemory(void *pointer,size_t length) {
     volatile uint8_t *bytes=pointer;while(length--)*bytes++=0;
+}
+
+static uint32_t mappingHash(const SAPCacheMapping *entry) {
+    uint64_t h=14695981039346656037ULL;
+    for(unsigned i=0;i<20;i++){h^=entry->fileID[i];h*=1099511628211ULL;}
+    for(unsigned i=0;i<20;i++){h^=entry->cacheID[i];h*=1099511628211ULL;}
+    for(unsigned i=0;i<20;i++){h^=entry->namespaceID[i];h*=1099511628211ULL;}
+    h^=entry->kind;h*=1099511628211ULL;
+    h^=(uint8_t)(entry->index&0xff);h*=1099511628211ULL;
+    h^=(uint8_t)(entry->index>>8);h*=1099511628211ULL;
+    return (uint32_t)(h^(h>>32));
+}
+
+static BOOL sameMapping(const SAPCacheMapping *a,const SAPCacheMapping *b) {
+    return a->kind==b->kind&&a->index==b->index&&
+        !memcmp(a->fileID,b->fileID,20)&&!memcmp(a->cacheID,b->cacheID,20)&&
+        !memcmp(a->namespaceID,b->namespaceID,20);
+}
+
+static BOOL mappingIndexContains(const SAPCacheMapping *entry) {
+    unsigned slot=mappingHash(entry)&SAPCacheMapIndexMask;
+    for(unsigned step=0;step<SAPCacheMapIndexSize;step++) {
+        uint16_t stored=mappingIndex[slot];
+        if(!stored)return NO;
+        if(sameMapping(&mappings[stored-1],entry))return YES;
+        slot=(slot+1)&SAPCacheMapIndexMask;
+    }
+    return NO;
+}
+
+static void mappingIndexInsert(unsigned position) {
+    unsigned slot=mappingHash(&mappings[position])&SAPCacheMapIndexMask;
+    for(unsigned step=0;step<SAPCacheMapIndexSize;step++) {
+        if(!mappingIndex[slot]){mappingIndex[slot]=(uint16_t)(position+1);return;}
+        slot=(slot+1)&SAPCacheMapIndexMask;
+    }
+}
+
+static void mappingIndexRemove(unsigned position) {
+    unsigned slot=mappingHash(&mappings[position])&SAPCacheMapIndexMask;
+    uint16_t target=(uint16_t)(position+1);
+    unsigned found=SAPCacheMapIndexSize;
+    for(unsigned step=0;step<SAPCacheMapIndexSize;step++) {
+        uint16_t stored=mappingIndex[slot];
+        if(!stored)return;
+        if(stored==target){found=slot;break;}
+        slot=(slot+1)&SAPCacheMapIndexMask;
+    }
+    if(found==SAPCacheMapIndexSize)return;
+    unsigned hole=found,cursor=(hole+1)&SAPCacheMapIndexMask;
+    while(mappingIndex[cursor]) {
+        uint16_t stored=mappingIndex[cursor];
+        unsigned home=mappingHash(&mappings[stored-1])&SAPCacheMapIndexMask;
+        if(((hole-home)&SAPCacheMapIndexMask)<((cursor-home)&SAPCacheMapIndexMask)) {
+            mappingIndex[hole]=stored;
+            hole=cursor;
+        }
+        cursor=(cursor+1)&SAPCacheMapIndexMask;
+    }
+    mappingIndex[hole]=0;
 }
 
 static BOOL readMemory(uintptr_t pointer,void *out,size_t count) {
@@ -57,14 +119,9 @@ void SAPNativeCacheObserve(const uint64_t *registers,uintptr_t imageBase) {
     clearMemory(material,sizeof(material));clearMemory(descriptor,sizeof(descriptor));
     BOOL added=YES;
     os_unfair_lock_lock(&mappingLock);guardVerified=YES;observations++;
-    for(unsigned i=0;i<mappingCount;i++) {
-        SAPCacheMapping *prior=&mappings[i];
-        if(prior->kind==entry.kind&&prior->index==entry.index&&
-           !memcmp(prior->fileID,entry.fileID,20)&&!memcmp(prior->cacheID,entry.cacheID,20)&&
-           !memcmp(prior->namespaceID,entry.namespaceID,20)){duplicates++;added=NO;break;}
-    }
-    if(added){if(mappingCount==SAPCacheMapCapacity)evictions++;else mappingCount++;
-        mappings[nextMapping]=entry;nextMapping=(nextMapping+1)%SAPCacheMapCapacity;}
+    if(mappingIndexContains(&entry)){duplicates++;added=NO;}
+    if(added){if(mappingCount==SAPCacheMapCapacity){evictions++;mappingIndexRemove(nextMapping);}else mappingCount++;
+        mappings[nextMapping]=entry;mappingIndexInsert(nextMapping);nextMapping=(nextMapping+1)%SAPCacheMapCapacity;}
     os_unfair_lock_unlock(&mappingLock);
     if(added)SAPVaultObserveMapping([NSData dataWithBytes:entry.fileID length:20],hex20(entry.namespaceID));
     if(added)SAPExportCacheIndexObserve([NSData dataWithBytes:entry.fileID length:20],@{@"cache_id_hex":hex20(entry.cacheID),@"namespace_id_hex":hex20(entry.namespaceID),@"descriptor_kind":@(entry.kind),@"index":@(entry.index)});
@@ -98,7 +155,7 @@ NSDictionary *SAPNativeCacheMapReport(void) {
 }
 #ifdef SAP_TESTING
 void SAPNativeCacheMapResetForTesting(void) {
-    os_unfair_lock_lock(&mappingLock);clearMemory(mappings,sizeof(mappings));mappingCount=nextMapping=0;
+    os_unfair_lock_lock(&mappingLock);clearMemory(mappings,sizeof(mappings));clearMemory(mappingIndex,sizeof(mappingIndex));mappingCount=nextMapping=0;
     observations=duplicates=evictions=readFailures=guardFailures=0;guardVerified=NO;os_unfair_lock_unlock(&mappingLock);
 }
 #endif

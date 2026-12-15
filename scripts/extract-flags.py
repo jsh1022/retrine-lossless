@@ -18,8 +18,7 @@ SELS = {'boolValueForId:defaultValue:': 'Bool', 'intValueForId:lower:upper:defau
         'enumValueForId:values:defaultValue:': 'Enum'}
 
 
-def extract_binary(ipa):
-    tmp = Path(tempfile.mkdtemp())
+def extract_binary(ipa, tmp):
     with zipfile.ZipFile(ipa) as z:
         name = next(n for n in z.namelist() if re.fullmatch(r'Payload/[^/]+\.app/Spotify', n))
         z.extract(name, tmp)
@@ -36,7 +35,7 @@ def segments(binary):
 
 class Binary:
     def __init__(self, path):
-        self.data = open(path, 'rb').read()
+        self.data = Path(path).read_bytes()
         self.segs = segments(path)
         self.keys = {}
         for line in subprocess.run(['strings', '-t', 'x', '-n', '8', path], capture_output=True, text=True).stdout.splitlines():
@@ -228,7 +227,8 @@ def swift_init(binary, thunk):
 
 def main():
     ipa = Path(sys.argv[1])
-    binary = Binary(extract_binary(ipa))
+    with tempfile.TemporaryDirectory() as tmpdir:
+        binary = Binary(extract_binary(ipa, Path(tmpdir)))
     flags = {}
     for thunk in binary.thunks:
         target = swift_init(binary, thunk)

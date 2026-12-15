@@ -1,11 +1,19 @@
+#define HARNESS_USES_REAL_OPTIONAL_WORK
 #define SGLyricsClipWriteWithFont fixtureWriteWithLayout
 #import "../now-playing/artwork.m"
 #undef SGLyricsClipWriteWithFont
 #import "Core/SGDataRoot.h"
 
+#include <stdatomic.h>
 // The now-playing drivers define these around their own copies of the generated sources; this binary links
 // the plain generated files and never runs the artwork checks that read them.
 NSUInteger harnessArtworkHashes;
+NSUInteger harnessArtArms;
+atomic_uint harnessArtworkPNGEncodes;
+CFAbsoluteTime harnessMotionNow;
+atomic_uint harnessMotionBackdropRenders;
+BOOL harnessHoldMotionBackdrop;
+dispatch_semaphore_t harnessMotionBackdropEntered, harnessMotionBackdropRelease;
 void harnessAfterClipRequests(dispatch_block_t marker) {}
 BOOL harnessCoverRevisions(UIImage *a, UIImage *b) { return NO; }
 

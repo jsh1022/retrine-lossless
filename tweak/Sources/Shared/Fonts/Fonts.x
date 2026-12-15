@@ -157,8 +157,13 @@ static CGFloat fitScale(UIFontWeight weight) {
 %end
 %end
 
+<<<<<<< HEAD
 // Leave Spotify's own text alone in the redesign. Keep the stored Native choice for when that look is active.
 SGAppFont SGAppFontChosen(void) {
+=======
+SGAppFont SGAppFontChosen(void) {
+    // Keep the redesign's Spotify-rendered labels in Spotify's original face.
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     if (SGRedesignedUI()) return SGAppFontSpotify;
     NSInteger font = SGInt(SGKeyAppFont, SGAppFontSpotify);
     return font >= SGAppFontSpotify && font <= SGAppFontLibrary ? font : SGAppFontSpotify;

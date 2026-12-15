@@ -15,6 +15,14 @@ for f in Redesigned/Artist/ArtistField.x Redesigned/Artist/ArtistHeader.x Redesi
 done
 
 SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
+SWIFT_TARGET=$(uname -m)-apple-ios17.0-simulator
+xcrun swiftc -target "$SWIFT_TARGET" -sdk "$SDK" -parse-as-library -emit-object -wmo -module-name RetrineFields \
+    "$SRC/Shared/AlbumQueue/AlbumPage.swift" "$SRC/Redesigned/Artist/ArtistReleaseRow.swift" -o "$OUT/gen/fields.o"
+# The release rows' models under Spotify's module names, one module each.
+for module in CreatorPages_CreatorPageImpl:creator CreatorPages_ReleasesPageImpl:releases; do
+    xcrun swiftc -target "$SWIFT_TARGET" -sdk "$SDK" -parse-as-library -emit-object -module-name "${module%%:*}" \
+        "$(dirname "$0")/release-rows-${module##*:}.swift" -o "$OUT/gen/release-rows-${module##*:}.o"
+done
 HEADER_INFO="$SRC/Redesigned/Kit/SGRHeaderInfo.m"
 HEADER_INFO=${HARNESS_HEADER_INFO_SOURCE:-$HEADER_INFO}
 set --
@@ -22,8 +30,9 @@ if [ -n "${HARNESS_EDITOR_SOURCE:-}" ]; then set -- "-DHARNESS_EDITOR_SOURCE=\"$
 xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fobjc-arc -g -O0 \
     -I"$SRC" -I"$SRC/Redesigned/Artist" -I"$OUT/gen" -isysroot "$SDK" \
     -Wno-deprecated-declarations "$@" \
-    "$(dirname "$0")/main.m" "$(dirname "$0")/../scene.m" "$(dirname "$0")/stubs.m" \
-    "$OUT"/gen/*.m \
+    "$(dirname "$0")/main.m" "$(dirname "$0")/../scene.m" "$(dirname "$0")/stubs.m" "$(dirname "$0")/../tabbar/touch.m" -framework IOKit \
+    "$OUT"/gen/*.m "$OUT"/gen/*.o "$SRC/Redesigned/Artist/ArtistHiddenReleases.m" \
+    -L"$(dirname "$(xcrun --find swiftc)")/../lib/swift/iphonesimulator" -L"$SDK/usr/lib/swift" \
     "$SRC/Redesigned/Kit/SGRPlayingBarsView.m" "$(dirname "$0")/../shared/bars-player.m" \
     "$SRC"/Core/SGLog.m "$SRC"/Core/SGPrefs.m "$SRC"/Core/SGViewTree.m "$SRC"/Core/SGGlass.m \
     "$SRC"/Core/SGBackdrop.m "$SRC"/Core/SGFlagForce.m "$SRC"/Core/SGUIMode.m "$SRC"/Core/SGLocalize.m "$SRC"/Settings/SGPageStyle.m \

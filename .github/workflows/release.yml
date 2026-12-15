@@ -8,11 +8,47 @@ on:
 
 permissions: {}
 
+concurrency:
+  group: release-main
+  cancel-in-progress: false
+
 jobs:
   release-please:
+    if: github.ref == 'refs/heads/main'
     permissions:
       contents: write
       pull-requests: write
     runs-on: ubuntu-latest
     steps:
-      - uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        if: github.repository == 'oneulddu/Retrine'
+        with:
+          persist-credentials: false
+      - name: Cache English notes before Release Please updates its branch
+        if: github.repository == 'oneulddu/Retrine'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          askpass=$(mktemp "$RUNNER_TEMP/askpass.XXXXXX")
+          printf '%s\n' '#!/bin/sh' 'case "$1" in Username*) printf "%s\n" x-access-token;; Password*) printf "%s\n" "$GITHUB_TOKEN";; *) exit 1;; esac' > "$askpass"
+          chmod 700 "$askpass"
+          export GIT_ASKPASS="$askpass"
+          echo "GIT_ASKPASS=$askpass" >> "$GITHUB_ENV"
+          python3 scripts/release-notes-en.py snapshot
+      - id: release
+        uses: googleapis/release-please-action@45996ed1f6d02564a971a2fa1b5860e934307cf7 # v5
+      - name: Sync tagged notes to the published release
+        if: github.repository == 'oneulddu/Retrine'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TAG_NAME: ${{ steps.release.outputs.release_created == 'true' && steps.release.outputs.tag_name || '' }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3.5-flash-lite' }}
+        run: python3 scripts/release-notes-en.py release
+      - name: Complete the open release PR's changelog
+        if: ${{ !cancelled() && github.repository == 'oneulddu/Retrine' && steps.release.outcome == 'success' }}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3.5-flash-lite' }}
+        run: python3 scripts/release-notes-en.py pr

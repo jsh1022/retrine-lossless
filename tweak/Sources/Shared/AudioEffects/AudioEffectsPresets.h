@@ -16,15 +16,19 @@
 // A built-in preset sets a few effects over a reset, leaving the Graphic EQ (the headphones' correction) as
 // it is: the correction belongs to the headphones, not to the taste. Loading any preset, or applying a
 // headphone, turns the effects' master switch on too, so the pick is heard.
-NSArray<NSString *> *SGDSPBuiltInPresetNames(void);
-NSString *SGDSPBuiltInPresetDetail(NSInteger index);   // the effects it turns on, for the row's subtitle
+@interface SGDSPFactoryPreset : NSObject
+@property (nonatomic, readonly) NSString *identifier, *title, *detail;
+- (NSDictionary *)valuesKeepingGraphicEQFrom:(NSDictionary *)source;
+@end
+NSArray<SGDSPFactoryPreset *> *SGDSPFactoryPresets(void);
+SGDSPFactoryPreset *SGDSPFactoryPresetWithID(NSString *identifier);
 void SGDSPLoadBuiltInPreset(NSInteger index);
 
 // A user's preset is everything: every spotifyglass.dsp.* key but the master switch, Graphic EQ included.
 NSArray<NSString *> *SGDSPUserPresetNames(void);   // sorted
 void SGDSPSaveUserPreset(NSString *name);          // replaces one of the same name
 BOOL SGDSPLoadUserPreset(NSString *name);
-// Deleting one an output plays settles it as leaving that output does (SGAutoEqPresetDeleted).
+// Deleting one an output plays settles it as leaving that output does.
 void SGDSPDeleteUserPreset(NSString *name);
 // The values of the user's preset `name`, nil when there is none.
 NSDictionary<NSString *, id> *SGDSPUserPresetValues(NSString *name);
@@ -116,14 +120,14 @@ void SGAutoEqTakeOff(void);
 // EQ plays because its output connected, empty when none does.
 #define SGKeyDSPOutputs          @"spotifyglass.audioOutputs"
 #define SGKeyDSPOutputFollowed   @"spotifyglass.audioOutputs.followed"
-// An output's entry may also hold "preset", the name of one of the user's presets. While audio plays through
+// An output's entry may also hold "preset": an exact user name or {"factory": stable ID}. While audio plays through
 // it the preset's values are applied (the entry's remembered correction over its Graphic EQ). The user's own
 // values are kept here first: {values: SGDSPCurrentValues() from before, applied: the digest of what was applied,
-// output: the UID it was applied for}. Written before the preset is applied, removed once the user's values are
+// output: the UID it was applied for, preset: its selection (absent on older records)}. Written before applying, removed once the user's values are
 // back or are kept as they are. While a preset is being applied, or the values put back, it also holds
 // pending = YES (dropped when the apply is done, the baseline when the restore is): a launch that finds it was
 // killed half-way, the values in the settings are half one set and half the other, not the user's edits, and
-// are put back. A launch on that same output, with no pending, leaves the values and
+// are put back. A launch on that same output and selection, with no pending, leaves the values and
 // the baseline as they are.
 #define SGKeyDSPOutputBaseline   @"spotifyglass.audioOutputs.baseline"
 // Posted on the main thread when the output or what is remembered changes.
@@ -139,7 +143,7 @@ void SGAutoEqTakeOff(void);
 // values kept under SGKeyDSPOutputBaseline first. Going to an output without one puts those values back when
 // nothing was changed meanwhile, else keeps what the user has and forgets them; going to another output with a
 // preset keeps the first baseline. A baseline left by a launch that was killed on such an output is settled the
-// same way when the first output is told, except that the first output being the one it was stored for is no
+// same way when the first output is told, except that the same output with the same selection is no
 // change of route: nothing is applied or restored, and the baseline stays for when that output is left.
 void SGAutoEqOutputChanged(NSString *uid, NSString *name);
 // The output playing now, nil before the first call.
@@ -149,14 +153,13 @@ NSString *SGAutoEqOutputName(void);
 void SGAutoEqRememberOutput(BOOL remember);
 BOOL SGAutoEqOutputRemembered(NSString *uid);
 void SGAutoEqForgetOutput(NSString *uid);
-// The remembered outputs, sorted by name: {uid, name, path, preset}, the last empty for None.
-NSArray<NSDictionary<NSString *, NSString *> *> *SGAutoEqRememberedOutputs(void);
-// The output playing now plays the user's preset `name` (nil or empty for None), remembering the output when it
-// is not yet; applied at once.
-void SGAutoEqSetOutputPreset(NSString *name);
-// The preset name stored for the output, empty for None.
-NSString *SGAutoEqOutputPreset(NSString *uid);
-// A user's preset was deleted: every output that had it has None instead. When the output playing now is one,
+// The remembered outputs, sorted by name: {uid, name, path, preset?}.
+NSArray<NSDictionary<NSString *, id> *> *SGAutoEqRememberedOutputs(void);
+// nil = None, NSString = user name, {"factory": stable ID} = factory. Missing presets resolve to nil.
+void SGAutoEqSetOutputPreset(id selection);
+id SGAutoEqOutputPreset(NSString *uid);
+BOOL SGAutoEqSamePreset(id left, id right);
+// Before deleting a user's preset, detach every output that had it. When the output playing now is one,
 // it is left as a route change to an output without a preset would: the baseline's values come back when nothing
 // was changed meanwhile, else the user's values stay, and the baseline goes.
-void SGAutoEqPresetDeleted(NSString *name);
+void SGAutoEqDetachUserPreset(NSString *name);

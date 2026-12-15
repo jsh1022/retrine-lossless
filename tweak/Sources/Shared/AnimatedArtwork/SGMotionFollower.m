@@ -1,6 +1,7 @@
 // SGMotionFollower (AnimatedArtwork.h): one track's walk of the sources at a time, for the lock screen
 // (LockScreenMotion.x) and the redesign's player (Redesigned/Player/PlayerMotion.x) alike.
 #import <objc/runtime.h>
+#import <stdatomic.h>
 #import "Core/SGCore.h"
 #import "Core/SGOptionalWork.h"
 #import "Shared/Player/PlayerState.h"
@@ -36,12 +37,22 @@ static NSString *songArtists(SPTPlayerTrack *track, NSDictionary *metadata) {
     NSUInteger _walk;    // counts the walks, so an overtaken one is told from the newest
     NSString *_ahead;    // the next track whose clip was fetched ahead
     SGMotionTicket *_currentTicket, *_aheadTicket;
+    atomic_bool _loadAhead, _defaultsPending;
+}
+
+static BOOL loadAheadStored(void) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    id value = [defaults objectForKey:SGKeyLoadAhead];
+    if ([value isKindOfClass:NSNumber.class] || [value isKindOfClass:NSString.class]) return [value boolValue];
+    id stock = [defaults objectForKey:SGKeyStock];
+    return !([stock isKindOfClass:NSNumber.class] || [stock isKindOfClass:NSString.class]) || ![stock boolValue];
 }
 
 - (instancetype)initWithBegin:(BOOL (^)(NSString *, SPTPlayerState *))begin found:(void (^)(NSString *, NSURL *))found {
     if (!(self = [super init])) return nil;
     _begin = [begin copy];
     _found = [found copy];
+    atomic_store(&_loadAhead, loadAheadStored());
     SGAddPlayerStateObserver(self);
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(coverChanged:) name:SGAlbumCoverChanged object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(defaultsChanged:) name:NSUserDefaultsDidChangeNotification object:nil];
@@ -55,7 +66,15 @@ static NSString *songArtists(SPTPlayerTrack *track, NSDictionary *metadata) {
 }
 
 - (void)defaultsChanged:(NSNotification *)note {
-    dispatch_async(dispatch_get_main_queue(), ^{ [self fetchAhead]; });
+    if (loadAheadStored() == atomic_load(&_loadAhead)) return;
+    if (atomic_exchange(&_defaultsPending, true)) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        atomic_store(&self->_defaultsPending, false);
+        BOOL loadAhead = loadAheadStored();
+        if (loadAhead == atomic_load(&self->_loadAhead)) return;
+        atomic_store(&self->_loadAhead, loadAhead);
+        [self fetchAhead];
+    });
 }
 
 - (void)coverChanged:(NSNotification *)note {
@@ -127,13 +146,17 @@ static NSString *songArtists(SPTPlayerTrack *track, NSDictionary *metadata) {
     });
 }
 
+- (void)refreshAhead {
+    [self fetchAhead];
+}
+
 // The next track's clip, fetched into the store once, so a skip finds it there. Paused, none is started (one under
 // way for the same track finishes); playing again looks once more (playerStateDidChange).
 - (void)fetchAhead {
     SPTPlayerState *state = SGPlayerState();
     SPTPlayerTrack *track = SGPlayerUpNextIn(state);
     NSString *uri = SGURIString(track.URI);
-    BOOL allowed = _walked && uri.length && SGOptionalWorkMayRun(NO);
+    BOOL allowed = _walked && uri.length && SGOptionalWorkMayRun(NO) && (!_allowFetchAhead || _allowFetchAhead());
     if (allowed && [uri isEqualToString:_ahead]) return;
     [_aheadTicket cancel];
     _aheadTicket = nil;

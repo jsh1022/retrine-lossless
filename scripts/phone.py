@@ -13,8 +13,10 @@
     scripts/phone.py player.open | player.close | player.more
     scripts/phone.py menu.pick "Sleep timer"
     scripts/phone.py play | pause | next
+    scripts/phone.py liveactivity.action repeat        # post SGLiveActivityAction (repeat, shuffle, tab:0, ...)
     scripts/phone.py seek 42 | seek --by -15            # to a position, or by an amount as Spotify's relative seeks do
     scripts/phone.py speed 1.5                         # playback speed, 1 when normal
+    scripts/phone.py gain 0                            # the mod's output gain, 0 to 1 (mutes a simulator test run)
     scripts/phone.py sing 1                            # Karaoke on (0 off)
     scripts/phone.py landscape 1                       # the redesign's landscape lyrics up (0 down), no turn needed
     scripts/phone.py lossless anchor --path P | lossless check | lossless stop   # a local FLAC in place of Spotify's sound
@@ -84,7 +86,7 @@ def token():
         sys.exit("USB/loopback did not return a stored driver token: open a current FLEX build, or set PHONE_TOKEN")
     return checked_token(value)
 # The argument a command takes without a flag.
-POSITIONAL = {"type": "text", "menu.pick": "title", "seek": "seconds", "speed": "arg", "sing": "arg", "lossless": "arg", "tab": "arg", "settings.page": "title"}
+POSITIONAL = {"type": "text", "menu.pick": "title", "seek": "seconds", "speed": "arg", "gain": "arg", "sing": "arg", "lossless": "arg", "tab": "arg", "settings.page": "title", "liveactivity.action": "action"}
 
 
 def port_open():

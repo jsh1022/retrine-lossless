@@ -93,6 +93,31 @@ static BOOL fixtureMode(void) { return runningRedesign; }
 #import "footer-disc-check.m"
 #undef SGRPlayerVolumeOn
 BOOL SGRPlayerVolumeOn(void) { return YES; }
+
+static char kRouteImageObserverKey;
+static NSUInteger imageInkReads;
+static UIColor *imageInkOverride;
+static void (*origSetImage)(UIImageView *, SEL, UIImage *);
+static void observedSetImage(UIImageView *self, SEL _cmd, UIImage *image) {
+    origSetImage(self, _cmd, image);
+    void (^observer)(UIImageView *) = objc_getAssociatedObject(self, &kRouteImageObserverKey);
+    if (observer) observer(self);
+}
+BOOL SGRObserveImage(UIImageView *view, void (^changed)(UIImageView *view)) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        Method m = class_getInstanceMethod(UIImageView.class, @selector(setImage:));
+        origSetImage = (void (*)(UIImageView *, SEL, UIImage *))method_getImplementation(m);
+        method_setImplementation(m, (IMP)observedSetImage);
+    });
+    objc_setAssociatedObject(view, &kRouteImageObserverKey, [changed copy], OBJC_ASSOCIATION_COPY_NONATOMIC);
+    return YES;
+}
+UIColor *SGRPlayerImageInk(UIImage *image) {
+    imageInkReads++;
+    return imageInkOverride ?: UIColor.greenColor;
+}
+
 #import "connect-volume-drag.inc"
 
 @protocol SPTConnectVolumeObserver
@@ -551,7 +576,7 @@ static void stableLocalChecks(FixtureService *service, SGRGlyphView *button, CAL
     [nc removeObserver:sheet];
 
     answer(replies.count - 1, @"airpods");
-    changed(UIApplicationWillEnterForegroundNotification);
+    changed(UIApplicationDidBecomeActiveNotification);
     checkProduct(button, @"airpods");
     answer(replies.count - 1, [FixtureRoute new]);
     checkProduct(button, @"airpods");
@@ -559,9 +584,9 @@ static void stableLocalChecks(FixtureService *service, SGRGlyphView *button, CAL
     id nativeContents = glyph.contents;
     id redrawnContents = (__bridge id)[[[UIGraphicsImageRenderer alloc] initWithSize:glyph.bounds.size]
         imageWithActions:^(UIGraphicsImageRendererContext *context) { [context fillRect:CGRectInset(glyph.bounds, 4, 4)]; }].CGImage;
-    changed(UIApplicationWillEnterForegroundNotification);
+    changed(UIApplicationDidBecomeActiveNotification);
     answer(replies.count - 1, @"airpods");
-    changed(UIApplicationWillEnterForegroundNotification);
+    changed(UIApplicationDidBecomeActiveNotification);
     FixtureRoute *split = [FixtureRoute new];
     split.isSplitRoute = YES;
     answer(replies.count - 1, split);
@@ -649,10 +674,10 @@ static void configurationHandoffChecks(SGRGlyphView *button) {
         changed(AVAudioSessionRouteChangeNotification);
         answer(replies.count - 1, @"airpods");
         checkProduct(button, @"airpods");
-        changed(UIApplicationWillEnterForegroundNotification);
+        changed(UIApplicationDidBecomeActiveNotification);
         answer(replies.count - 1, @"speaker.fill");
         checkProduct(button, @"airpods");
-        changed(UIApplicationWillEnterForegroundNotification);
+        changed(UIApplicationDidBecomeActiveNotification);
         replies.lastObject(@"airpods");
         power(CBManagerStatePoweredOn, 1);
         dispatch_block_t late = deliverProduct(0x201B, NO);
@@ -669,7 +694,7 @@ static void configurationHandoffChecks(SGRGlyphView *button) {
         HARNESS_CHECK([button.symbol isEqual:@"hifispeaker.fill"] && !SGRPlayerLocalProductSymbol());
         if (!outputUID.length) {
             answer(replies.count - 1, @"airpods");
-            changed(UIApplicationWillEnterForegroundNotification);
+            changed(UIApplicationDidBecomeActiveNotification);
             HARNESS_CHECK([button.symbol isEqual:@"hifispeaker.fill"] && !SGRPlayerLocalProductSymbol());
         }
     }
@@ -737,8 +762,8 @@ static void retryChecks(SGRGlyphView *button, UIView *footer, UIViewController *
     power(CBManagerStatePoweredOn, 0);
     HARNESS_CHECK(radioTimer);
     dispatch_block_t retry = radioTimer;
-    changed(UIApplicationWillEnterForegroundNotification);
-    changed(UIApplicationWillEnterForegroundNotification);
+    changed(UIApplicationDidBecomeActiveNotification);
+    changed(UIApplicationDidBecomeActiveNotification);
     HARNESS_CHECK(centralInits == starts);
     retry();
     HARNESS_CHECK(centralInits == starts + 1 && power(CBManagerStatePoweredOn, 1));
@@ -746,7 +771,7 @@ static void retryChecks(SGRGlyphView *button, UIView *footer, UIViewController *
     radioTimer = nil;
     deadline();
     retry();
-    changed(UIApplicationWillEnterForegroundNotification);
+    changed(UIApplicationDidBecomeActiveNotification);
     HARNESS_CHECK(!radioTimer && centralInits == starts + 1 && !SGRPlayerLocalProductSymbol());
     NSUInteger epoch = SGRAppleProductsEpoch();
     [footer removeFromSuperview];
@@ -798,7 +823,7 @@ static void retryChecks(SGRGlyphView *button, UIView *footer, UIViewController *
         radioTimer = nil;
         deliverProduct(last.unsignedShortValue, NO)();
         starts = centralInits;
-        changed(UIApplicationWillEnterForegroundNotification);
+        changed(UIApplicationDidBecomeActiveNotification);
         HARNESS_CHECK(centralInits == starts && !radioTimer);
         if (last.unsignedShortValue == 0x201C) checkProduct(button, @"airpods.gen4");
         else HARNESS_CHECK(!SGRPlayerLocalProductSymbol() && [button.symbol isEqual:@"hifispeaker.fill"]);
@@ -975,7 +1000,7 @@ static void productChecks(UIWindow *window, UIView *footer, FixtureService *serv
     HARNESS_CHECK(!radioTimer);
     fixtureVendor = 0x004c;
     NSUInteger completed = centralInits;
-    changed(UIApplicationWillEnterForegroundNotification);
+    changed(UIApplicationDidBecomeActiveNotification);
     HARNESS_CHECK(centralInits == completed && !SGRAppleProductSymbolForUID(outputUID));
     changed(AVAudioSessionRouteChangeNotification);
     HARNESS_CHECK(centralInits == completed + 1);
@@ -1196,6 +1221,8 @@ static void productChecks(UIWindow *window, UIView *footer, FixtureService *serv
     power(CBManagerStatePoweredOn, 1);
     HARNESS_CHECK(connections == priorConnections && centralInits == closed + 1 && !SGRAppleProductSymbolForUID(outputUID));
     changed(UIApplicationWillEnterForegroundNotification);
+    HARNESS_CHECK(centralInits == closed + 1);
+    changed(UIApplicationDidBecomeActiveNotification);
     HARNESS_CHECK(centralInits == closed + 2);
     [sheet viewDidDisappear:NO];
     NSUInteger stopped = connections;
@@ -1217,7 +1244,7 @@ static void productChecks(UIWindow *window, UIView *footer, FixtureService *serv
         deadline();
         completion();
         if (background.boolValue) [sheet viewDidDisappear:NO];
-        changed(UIApplicationWillEnterForegroundNotification);
+        changed(UIApplicationDidBecomeActiveNotification);
         HARNESS_CHECK(centralInits == starts && connections == connected && !SGRPlayerLocalProductSymbol());
     }
     [sheet.view removeFromSuperview];
@@ -1263,8 +1290,9 @@ static void productChecks(UIWindow *window, UIView *footer, FixtureService *serv
 
 static void runChecks(UIWindow *window) {
     @autoreleasepool {
-        replies = [NSMutableArray array];
         dragChecks();
+        drain();
+        replies = [NSMutableArray array];
         FixtureService *service = [FixtureService new];
         service.deviceType = 1;
         _TtC22Connect_AggregatorImpl24ConnectAggregatorService *provider = [_TtC22Connect_AggregatorImpl24ConnectAggregatorService new];
@@ -1297,7 +1325,12 @@ static void runChecks(UIWindow *window) {
         };
         checkGeometry();
         CGSize airplaySize = glyph.bounds.size;
+        changed(UIApplicationWillResignActiveNotification);
+        NSUInteger reads = aggregatorQueries, sessions = sessionQueries;
+        requestRoute(YES);
         changed(UIApplicationWillEnterForegroundNotification);
+        HARNESS_CHECK(aggregatorQueries == reads && sessionQueries == sessions && replies.count == 1);
+        changed(UIApplicationDidBecomeActiveNotification);
         HARNESS_CHECK(replies.count == 2);
         answer(1, @"homepod.fill");
         HARNESS_CHECK([glyph.symbol isEqual:@"homepod.fill"]);
@@ -1362,7 +1395,7 @@ static void runChecks(UIWindow *window) {
         HARNESS_CHECK(SGRRemoteConnectEntity() == replacement && [glyph.symbol isEqual:@"ipad"]);
         [routeHost removeFromSuperview];
         NSUInteger closedQueries = sessionQueries, pending = replies.count;
-        changed(UIApplicationWillEnterForegroundNotification);
+        changed(UIApplicationDidBecomeActiveNotification);
         HARNESS_CHECK(sessionQueries == closedQueries && replies.count == pending);
         replacement.remote = NO;
         port = AVAudioSessionPortBuiltInSpeaker;
@@ -1371,7 +1404,7 @@ static void runChecks(UIWindow *window) {
         HARNESS_CHECK([glyph.symbol isEqual:@"airplayaudio"] && glyph.image);
         checkGeometry();
         port = AVAudioSessionPortHeadphones;
-        changed(UIApplicationWillEnterForegroundNotification);
+        changed(UIApplicationDidBecomeActiveNotification);
         HARNESS_CHECK(replies.count == pending + 1);
         answer(replies.count - 1, @"airplay.audio");
         HARNESS_CHECK([glyph.symbol isEqual:@"headphones"] && glyph.image);
@@ -1381,6 +1414,99 @@ static void runChecks(UIWindow *window) {
         changed(AVAudioSessionRouteChangeNotification);
         answer(replies.count - 1, @"fixture.private.device");
         HARNESS_CHECK([glyph.symbol isEqual:@"fixture.private.device"] && glyph.image);
+        // Inactive drawing, route config changes and Connect updates must make zero currentRoute queries; activation resolves once.
+        port = AVAudioSessionPortBluetoothA2DP;
+        outputUID = @"AA:BB:CC:DD:EE:01-tacl";
+        SGRAppleProductChoose(outputUID, @0x2014);
+        changed(AVAudioSessionRouteChangeNotification);
+        drain();
+        NSUInteger queriesBeforeResign = sessionQueries, repliesBeforeResign = replies.count;
+        changed(UIApplicationWillResignActiveNotification);
+        SGRPlayerRefreshConnect();
+        [NSNotificationCenter.defaultCenter postNotificationName:AVAudioSessionRouteChangeNotification object:nil userInfo:@{
+            AVAudioSessionRouteChangeReasonKey: @(AVAudioSessionRouteChangeReasonRouteConfigurationChange),
+        }];
+        [NSNotificationCenter.defaultCenter postNotificationName:SGRConnectEntityChanged object:nil];
+        drain();
+        HARNESS_CHECK(sessionQueries == queriesBeforeResign && replies.count == repliesBeforeResign);
+        port = AVAudioSessionPortHeadphones;
+        changed(UIApplicationDidBecomeActiveNotification);
+        HARNESS_CHECK(sessionQueries > queriesBeforeResign && replies.count == repliesBeforeResign + 1);
+        answer(replies.count - 1, @"headphones");
+        HARNESS_CHECK([glyph.symbol isEqual:@"headphones"]);
+
+        // B3-1: Spotify glyph assignments while inactive preserve the latest image for handback, defer ink sampling and clear replacement until active.
+        UIGraphicsImageRendererFormat *imgFmt = [UIGraphicsImageRendererFormat defaultFormat];
+        imgFmt.scale = 2;
+        UIImage *inactiveBitmap1 = [[[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(23, 23) format:imgFmt]
+            imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+                [UIColor.greenColor setFill];
+                [ctx fillRect:CGRectMake(2, 2, 19, 19)];
+            }] imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+        UIImage *inactiveBitmap2 = [[[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(25, 25) format:imgFmt]
+            imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+                [UIColor.greenColor setFill];
+                [ctx fillRect:CGRectMake(2, 2, 21, 21)];
+            }] imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+        UIImage *clearBefore = objc_getAssociatedObject(source, &kClearKey);
+        NSUInteger inkBefore = imageInkReads;
+        changed(UIApplicationWillResignActiveNotification);
+        source.image = inactiveBitmap1;
+        HARNESS_CHECK(imageInkReads == inkBefore && source.image == inactiveBitmap1 &&
+                      objc_getAssociatedObject(source, &kSpotifyImageKey) == inactiveBitmap1 &&
+                      objc_getAssociatedObject(source, &kClearKey) == clearBefore);
+        source.image = inactiveBitmap2;
+        HARNESS_CHECK(imageInkReads == inkBefore && source.image == inactiveBitmap2 &&
+                      objc_getAssociatedObject(source, &kSpotifyImageKey) == inactiveBitmap2 &&
+                      objc_getAssociatedObject(source, &kClearKey) == clearBefore);
+        changed(UIApplicationDidBecomeActiveNotification);
+        drain();
+        UIImage *clearAfter = objc_getAssociatedObject(source, &kClearKey);
+        HARNESS_CHECK(imageInkReads == inkBefore + 1 && clearAfter && clearAfter != clearBefore &&
+                      CGSizeEqualToSize(clearAfter.size, inactiveBitmap2.size) && source.image == clearAfter &&
+                      objc_getAssociatedObject(source, &kSpotifyImageKey) == inactiveBitmap2);
+        // Handback after an inactive Spotify assignment restores the latest Spotify image.
+        changed(UIApplicationWillResignActiveNotification);
+        source.image = inactiveBitmap1;
+        HARNESS_CHECK(imageInkReads == inkBefore + 1 && objc_getAssociatedObject(source, &kSpotifyImageKey) == inactiveBitmap1);
+        sg_musicIcons = NO;
+        standInForConnect(source);
+        HARNESS_CHECK(!shownStandIn(source) && source.image == inactiveBitmap1);
+        sg_musicIcons = YES;
+        changed(UIApplicationDidBecomeActiveNotification);
+        source.image = [[UIImage systemImageNamed:@"speaker.fill"] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+        standInForConnect(source);
+        drain();
+        HARNESS_CHECK(shownStandIn(source) == glyph);
+
+        // B3-2: route-configuration notification while inactive without a prior resign latch makes zero currentRoute queries, then resolves on activation.
+        Method appStateM = class_getInstanceMethod(UIApplication.class, @selector(applicationState));
+        IMP origAppState = method_getImplementation(appStateM);
+        IMP inactiveAppState = imp_implementationWithBlock(^UIApplicationState(UIApplication *app) { return UIApplicationStateInactive; });
+        FixtureSession *inactivePrev = [FixtureSession new];
+        inactivePrev.portType = AVAudioSessionPortBluetoothA2DP;
+        inactivePrev.UID = @"cold-attached-prev";
+        port = AVAudioSessionPortBuiltInSpeaker;
+        outputUID = @"cold-attached-next";
+        atomic_store(&sg_backgrounded, NO);
+        atomic_store(&sg_routeActive, NO);
+        method_setImplementation(appStateM, inactiveAppState);
+        NSUInteger coldAttachedQueries = sessionQueries, coldAttachedReplies = replies.count;
+        postConfiguration(inactivePrev);
+        [NSNotificationCenter.defaultCenter postNotificationName:AVAudioSessionRouteChangeNotification object:nil userInfo:@{
+            AVAudioSessionRouteChangeReasonKey: @(AVAudioSessionRouteChangeReasonRouteConfigurationChange),
+            AVAudioSessionRouteChangePreviousRouteKey: inactivePrev,
+        }];
+        drain();
+        HARNESS_CHECK(sessionQueries == coldAttachedQueries && replies.count == coldAttachedReplies);
+        port = AVAudioSessionPortHeadphones;
+        method_setImplementation(appStateM, origAppState);
+        imp_removeBlock(inactiveAppState);
+        changed(UIApplicationDidBecomeActiveNotification);
+        HARNESS_CHECK(sessionQueries > coldAttachedQueries && replies.count == coldAttachedReplies + 1);
+        answer(replies.count - 1, @"headphones");
+        HARNESS_CHECK([glyph.symbol isEqual:@"headphones"]);
+
         productChecks(window, routeHost, replacement, service, provider, glyph);
 
         sg_musicIcons = NO;
@@ -1423,6 +1549,23 @@ static void runChecks(UIWindow *window) {
 @end
 @implementation RouteApp
 - (BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)options {
+    replies = [NSMutableArray array];
+    // B3-2 cold-inactive launch: before any resign or activation, route-configuration changes must not read currentRoute.
+    HARNESS_CHECK(!atomic_load(&sg_backgrounded));
+    FixtureSession *coldPrev = [FixtureSession new];
+    coldPrev.portType = AVAudioSessionPortBluetoothA2DP;
+    coldPrev.UID = @"cold-launch-prev";
+    port = AVAudioSessionPortHeadphones;
+    outputUID = @"cold-launch-next";
+    NSUInteger coldQueries = sessionQueries;
+    postConfiguration(coldPrev);
+    [NSNotificationCenter.defaultCenter postNotificationName:AVAudioSessionRouteChangeNotification object:nil userInfo:@{
+        AVAudioSessionRouteChangeReasonKey: @(AVAudioSessionRouteChangeReasonRouteConfigurationChange),
+        AVAudioSessionRouteChangePreviousRouteKey: coldPrev,
+    }];
+    HARNESS_CHECK(sessionQueries == coldQueries && replies.count == 0);
+    port = nil;
+    outputUID = nil;
     self.window = [[UIWindow alloc] initWithFrame:CGRectMake(0,0,200,200)];
     self.window.rootViewController = [UIViewController new];
     [self.window makeKeyAndVisible];

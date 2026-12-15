@@ -5,6 +5,7 @@
 //     Lossless.x           anchors again at each track start, seek or resume (the switch below)
 //     SGSourceEvents.x     drops the anchor at a seek, skip, pause or route change
 #import <Foundation/Foundation.h>
+#import "Shared/Player/SpeedPitch.h"
 
 #define SGKeyLossless @"spotifyglass.lossless"   // off unless set
 
@@ -31,6 +32,24 @@ NSDictionary *_Nullable SGLosslessAnchorForTrack(NSString *path, NSString *track
     NSString *_Nullable *_Nonnull error);
 // Any thread. A hard recording/file/route change immediately revokes cached proof.
 void SGLosslessForgetAlignment(void);
+<<<<<<< HEAD
+=======
+// Arms observation before reading source state. On Unknown, retains onFirstSounding for a single
+// Unknown -> Sounding wake of that lifetime; the callback returns YES if it takes over the observer.
+SGPlayerSourceState SGLosslessObserveSource(uint64_t *_Nullable lifetime, BOOL (^_Nullable onFirstSounding)(uint64_t lifetime));
+void SGLosslessStopObservingSource(void);
+// Installs the selector before returning the token and its source epoch.
+uint64_t SGLosslessReserve(uint64_t *epoch);
+BOOL SGLosslessCurrent(uint64_t token, uint64_t epoch);
+// A zero token with release drops the retained search only if no attempt owns it.
+void SGLosslessCancel(uint64_t token, BOOL release);
+NSDictionary *_Nullable SGLosslessAnchorReserved(uint64_t token, uint64_t epoch, NSString *path, double hintSeconds,
+                                                 NSString *_Nullable *_Nonnull error);
+// Off-render discontinuity. Wakes only an attempt from an earlier source epoch.
+void SGLosslessSourceChanged(void);
+FOUNDATION_EXPORT NSNotificationName const SGLosslessWriterFailed; // main, object: retired token
+FOUNDATION_EXPORT NSNotificationName const SGLosslessSourceDidChange;
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
 // Off the main thread: the offset in frames between Spotify's sound and the file where the anchor puts it.
 NSDictionary *_Nullable SGLosslessCheck(NSString *_Nullable *_Nonnull error);
 // Spotify's own sound again; `release` also frees the decoded file.

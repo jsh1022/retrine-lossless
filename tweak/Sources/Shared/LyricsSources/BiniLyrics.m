@@ -50,11 +50,13 @@ static void searchByName(SGLyricsQuery *query, void (^done)(SGLyricsResult *resu
     if (query.album.length) search[@"album"] = query.album;
     NSInteger seconds = query.seconds;
     SGLyricsGetJSONTransformIn(query.requestContext, SGLyricsURL(kAPI, search), nil, ^id(id root) {
-        id results = [root isKindOfClass:NSDictionary.class] ? root[@"results"] : nil;
+        id results = [root isKindOfClass:NSArray.class] ? nil : ([root isKindOfClass:NSDictionary.class] ? root[@"results"] : nil);
         if (root && ![results isKindOfClass:NSArray.class]) [query.requestContext noteFailure:YES];
         if ([results isKindOfClass:NSArray.class] && ![results count])
             query.requestContext.emptyNameSearch = ^(SGLyricsQuery *again, void (^answer)(SGLyricsResult *)) { searchByName(again, answer); };
-        return bestOf(results, seconds);
+        NSDictionary *best = bestOf(results, seconds);
+        if ([results isKindOfClass:NSArray.class] && [results count] && !best) query.requestContext.definiteMiss = YES;
+        return best;
     }, ^(NSDictionary *found) {
         if (!found) {
             SGLog(@"binilyrics: no recording within %lds", (long)kLengthSlack);
@@ -90,9 +92,25 @@ SGLyricsAsk SGBiniLyricsAsk = ^(SGLyricsQuery *query, void (^done)(SGLyricsResul
     captured.album = query.album; captured.seconds = query.seconds;
     captured.requestContext = query.requestContext;
     query = captured;
+    if (SGLyricsRemotePathBlocked()) {
+        [query.requestContext noteFailure:YES];
+        done(nil);
+        return;
+    }
     // The playback ISRC service logs the URI on failure. Bulk already has validated names.
     if (query.trackID.length != 22 || query.requestContext.bulk) {
         searchByName(query, done);
+        return;
+    }
+    if (SGLyricsHostCooldownActive(@"spclient.wg.spotify.com", query.requestContext.bulk)) {
+        NSTimeInterval until = SGLyricsHostRateLimitUntil(@"spclient.wg.spotify.com");
+        searchByName(query, ^(SGLyricsResult *result) {
+            if (!result) {
+                [query.requestContext noteFailure:YES];
+                query.requestContext.rateLimitUntil = MAX(query.requestContext.rateLimitUntil, until);
+            }
+            done(result);
+        });
         return;
     }
     // Asked once: the lyrics wait on it, and the search is there when Spotify does not answer.
@@ -103,19 +121,37 @@ SGLyricsAsk SGBiniLyricsAsk = ^(SGLyricsQuery *query, void (^done)(SGLyricsResul
             searchByName(query, done);
             return;
         }
-        SGLyricsGetTextTransformIn(query.requestContext, [NSURL URLWithString:[NSString stringWithFormat:kByISRC, isrc]], ^id(NSString *ttml) {
-            SGLyricsResult *result = SGTTMLResult(ttml, [ttml containsString:@"timing=\"Word\""]);
-            if (ttml && !result) [query.requestContext noteFailure:YES];
-            return result;
-        }, ^(SGLyricsResult *result) {
-            if (!result) {
-                SGLog(@"binilyrics: nothing filed under %@, searched by name", isrc);
-                searchByName(query, done);
-                return;
-            }
-            SGLog(@"binilyrics: %@ (%@) has %lu %@ lines", query.title ?: query.trackID, isrc,
-                  (unsigned long)result.karaokeLines.count, result.wordTimed ? @"word timed" : @"line timed");
-            done(result);
+        SGLyricsRequestContext *fileContext = [SGLyricsRequestContext new];
+        fileContext.bulk = query.requestContext.bulk;
+        [query.requestContext onCancel:^{ [fileContext cancelRequests]; }];
+        NSURL *isrcURL = [NSURL URLWithString:[NSString stringWithFormat:kByISRC, isrc]];
+        SGLyricsSourceRequestIn(fileContext, isrcURL, nil, nil, ^(NSData *data, NSInteger status) {
+            if (query.requestContext.cancelled) return;
+            SGLyricsTransform(^id {
+                if (query.requestContext.cancelled) return nil;
+                NSString *ttml = status == 200 && data.length ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
+                if (status == 200 && data.length && !ttml) [fileContext noteFailure:YES];
+                SGLyricsResult *result = ttml ? SGTTMLResult(ttml, [ttml containsString:@"timing=\"Word\""]) : nil;
+                if (ttml && !result) [fileContext noteFailure:YES];
+                return result;
+            }, ^(SGLyricsResult *result) {
+                [fileContext finishRequests];
+                if (query.requestContext.cancelled) return;
+                if (!result) {
+                    SGLog(@"binilyrics: nothing filed under %@, searched by name", isrc);
+                    searchByName(query, ^(SGLyricsResult *found) {
+                        if (!found) {
+                            [query.requestContext noteFailure:fileContext.failed];
+                            query.requestContext.rateLimitUntil = MAX(query.requestContext.rateLimitUntil, fileContext.rateLimitUntil);
+                        }
+                        done(found);
+                    });
+                    return;
+                }
+                SGLog(@"binilyrics: %@ (%@) has %lu %@ lines", query.title ?: query.trackID, isrc,
+                      (unsigned long)result.karaokeLines.count, result.wordTimed ? @"word timed" : @"line timed");
+                done(result);
+            });
         });
     });
     [query.requestContext onCancel:cancelMetadata];

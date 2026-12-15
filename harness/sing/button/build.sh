@@ -1,6 +1,6 @@
 #!/bin/sh
-# Builds the mic button harness for the simulator: SGRSingButton.m with the Kit's glass, and Sing's calls stood in
-# for by sing-stubs.m.
+# Builds the mic button harness for the simulator: SGRSingButton.m with the Kit's glass, Sing's calls stood in
+# for by sing-stubs.m, and the fingers of ../../tabbar/touch.m for button-check.m.
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 SRC=$HERE/../../../tweak/Sources
@@ -9,7 +9,8 @@ rm -rf "$APP"; mkdir -p "$APP"
 SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
 xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fobjc-arc -g -O0 -isysroot "$SDK" -Wall -Wno-deprecated-declarations \
     -Wno-undeclared-selector -I"$SRC" "$HERE/main.m" "$HERE/sing-stubs.m" "$HERE/../../scene.m" \
-    "$SRC"/Shared/Sing/SGSingCard.m "$SRC"/Settings/SGMarquee.m "$HERE/card-check.m" \
+    "$SRC"/Shared/Sing/SGSingCard.m "$SRC"/Settings/SGMarquee.m "$HERE/card-check.m" "$HERE/button-check.m" \
+    "$HERE/../../tabbar/touch.m" -framework IOKit \
     "$SRC"/Redesigned/Lyrics/SGRSingButton.m "$SRC"/Redesigned/Kit/SGRGlass.m "$SRC"/Redesigned/Kit/SGRTokens.m "$HERE/../../page-style-with-presenter-stubs.m" \
     "$SRC"/Core/SGGlass.m "$SRC"/Core/SGLog.m "$SRC"/Core/SGPrefs.m "$SRC"/Core/SGLocalize.m \
     "$SRC"/Core/SGViewTree.m "$SRC"/Core/SGUIMode.m "$SRC"/Core/SGFlagForce.m \

@@ -91,7 +91,12 @@ SGShownTrack *SGShownTrackNow(void) {
     if (!track[@"title"] || [track isEqualToDictionary:_last]) return;
     BOOL alreadyStored = !_last && [track isEqualToDictionary:stored()];
     _last = track;
-    if (!alreadyStored) [NSUserDefaults.standardUserDefaults setObject:track forKey:SGKeyLastTrack];
+    // Same app-domain key for compatibility, without NSUserDefaults' change broadcast.
+    if (!alreadyStored) {
+        CFPreferencesSetAppValue((__bridge CFStringRef)SGKeyLastTrack, (__bridge CFDictionaryRef)track,
+                                 kCFPreferencesCurrentApplication);
+        CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication);
+    }
 }
 
 @end

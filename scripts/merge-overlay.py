@@ -11,7 +11,9 @@ local network wording is kept where it has one, and an App Transport Security (A
 overlay adds is merged under Spotify's own ATS policy instead of replacing it: Spotify's
 NSAllowsArbitraryLoads and per-domain settings are never relaxed or dropped by this build.
 
-The only ATS exception plist/liquid-glass.plist adds is insecure HTTP for the Tailscale IPv4 range
+plist/liquid-glass.plist adds two ATS exceptions. One is insecure HTTP for lyrics.alsong.co.kr alone,
+ALSong's lyrics catalog, which has no HTTPS (Shared/LyricsSources/Alsong.m). The other is insecure
+HTTP for the Tailscale IPv4 range
 (100.64.0.0/10). Since iOS 17 ATS refuses HTTP to a bare IP address even with
 NSAllowsLocalNetworking (Apple's NSAllowsLocalNetworking and NSExceptionDomains documentation says
 individual IP addresses and CIDR ranges belong in NSExceptionDomains), so a Tailscale host that

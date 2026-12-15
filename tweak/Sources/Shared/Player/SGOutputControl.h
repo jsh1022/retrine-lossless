@@ -37,15 +37,20 @@ static inline void SGOutputPublish(SGOutputPublication *publication, SGOutputSet
     atomic_fetch_add(&publication->sequence, 1);
 }
 // One bounded attempt; retain the last complete settings during publication.
-static inline void SGOutputRead(SGOutputPublication *publication, SGOutputSettings *settings) {
+// Answers whether a complete publication was actually read.
+static inline bool SGOutputRead(SGOutputPublication *publication, SGOutputSettings *settings) {
     unsigned before = atomic_load(&publication->sequence);
-    if (before & 1) return;
+    if (before & 1) return false;
     SGOutputSettings next = {
         SGOutputFloat(atomic_load(&publication->gain)),
         SGOutputFloat(atomic_load(&publication->threshold)),
         SGOutputFloat(atomic_load(&publication->release))
     };
-    if (before == atomic_load(&publication->sequence)) *settings = next;
+    if (before == atomic_load(&publication->sequence)) {
+        *settings = next;
+        return true;
+    }
+    return false;
 }
 static inline float SGOutputFrameScale(SGOutputEnvelope *envelope, SGOutputSettings settings,
                                       float gain, float left, float right) {

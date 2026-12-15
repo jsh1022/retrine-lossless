@@ -116,12 +116,17 @@ Chip text is laid out before checking its bounds.
 98%, 99.5% and 100% in both directions, tap-to-seek at those splits, and the held rail. It runs without artwork
 so the translucent-ink expectations have no changing backdrop.
 
-`python3 harness/player/ui-check.py rail-tail` models Spotify 9.2.0 build 920002054's receiver fields. It freezes
+`python3 harness/player/ui-check.py rail-tail` runs the detailed lifecycle scenario on Spotify's
+`9.2.0/920002054` receiver layout. It freezes
 position writes 2.1 pt from the end, delivers incoming models and equal maximum setters, then advances a controlled
 monotonic clock and fires the tail display-link double. It checks the rendered split before layout, including the
 endpoint, pause, handoff, backward seek and release. Cold opens and remounts stay on the native cut until a
 suppressed advancing update reaches that mount. `python3 harness/player/rail-mutation-check.py UDID`
-runs its mutations on a booted simulator. Neither check measures Spotify's on-device model delivery cadence.
+installs the harness on a booted simulator with each binary-verified version/build pair:
+`9.1.90/919002269`, `9.2.0/920002054`, `9.2.2/920202587`, and `9.2.4/920402656`.
+It checks the half-second advance on each, the native cut on a cross-pair, an unknown build and
+incompatible receivers, then verifies that the pair, endpoint and lifecycle mutations fail their
+respective assertions. Neither check measures Spotify's on-device model delivery cadence.
 
 `python3 harness/player/ui-check.py share share-system` links the real `ShareCards.m` and
 `LyricCardPicker.m`. It shares a song card, shares a lyric card through the picker's action,
@@ -230,7 +235,9 @@ come late, out of order, or not at all.
   `cover-empty-strip` uses the same retained strip with the line off, `lyric-line-empty-strip` with it on but no synced lines. The shown switch keeps the native
   319 pt tilt; hiding it fills the 345 pt column at the same top without moving the rows; other material
   fading in or reattached in the strip restores 319 without laying out the floating unit. `cover-strip-preview`
-  keeps Spotify's native 273 pt square while its lyric preview shows below it, including when the preview returns.
+  hides Spotify's lyric preview with the line off so the cover keeps its full 345 pt square when the floating
+  strip is empty (including when the preview hides and returns), and falls back to 273 pt if a visible non-lyric
+  floating control paints in the strip.
   `lyric-line-owner` and `lyric-line-owner-clip` reproduce the 393×852 Spotify 9.2.0 field trace:
   two seconds after opening, the bottom stack grows 40 pt around a 32 pt floating unit and the native
   345 pt square becomes a top-aligned 319 pt square. The identified button has a clear child drawing

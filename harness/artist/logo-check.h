@@ -25,33 +25,122 @@ static BOOL hasPaint(NSData *rgba) {
     for (NSUInteger i = 3; i < rgba.length; i += 4) if (p[i]) return YES;
     return NO;
 }
+static UIView *logoContainerOf(UIView *header) {
+    for (UIView *v = header.superview; v; v = v.superview) {
+        if ([NSStringFromClass(v.class) containsString:@"HeaderContainer"]) return v;
+    }
+    return nil;
+}
+static UIView *logoTabsOf(UIView *stack) {
+    for (UIView *v in stack.subviews) {
+        if ([v.accessibilityIdentifier isEqualToString:@"PCFFTabLayoutViewController.tabsViewAccessibilityID"]) return v;
+    }
+    return nil;
+}
+static void verifyUnoccludedMidScroll(UIView *stack, UIView *container, UIView *hero, UIView *subject,
+                                      CGFloat collapseY, NSString *label) {
+    CGFloat savedZ = container.layer.zPosition;
+    container.layer.zPosition = 1;
+    CGRect heroInStack = [stack convertRect:hero.bounds fromView:hero];
+    CGRect subjectInStack = [stack convertRect:subject.bounds fromView:subject];
+    if (CGRectGetMaxY(heroInStack) > CGRectGetMinY(subjectInStack) - 7.5)
+        HARNESS_FAIL(@"%@: hero bottom %.1f overlapped subject top %.1f at +%.0f",
+                     label, CGRectGetMaxY(heroInStack), CGRectGetMinY(subjectInStack), collapseY);
+    NSData *withHero = logoRegion(stack, subjectInStack);
+    hero.hidden = YES;
+    NSData *withoutHero = logoRegion(stack, subjectInStack);
+    hero.hidden = NO;
+    container.layer.zPosition = savedZ;
+    HARNESS_CHECK(hasPaint(withoutHero));
+    if (![withHero isEqual:withoutHero])
+        HARNESS_FAIL(@"%@: visible pixels occluded by hero at +%.0f (hero %@, subject %@)",
+                     label, collapseY, NSStringFromCGRect(heroInStack), NSStringFromCGRect(subjectInStack));
+}
+
 static void verifyLogoHero(UIView *header, SGRHeaderInfo *info, UIScrollView *scroll) {
-    UIView *container = info.superview;
+    UIView *container = logoContainerOf(header);
+    UIView *element = header.superview;
+    UIView *stack = container.superview;
+    UIView *tabs = logoTabsOf(stack);
+    HARNESS_CHECK(container && element && stack && tabs && info.superview == stack);
     CGFloat width = container.bounds.size.width;
-    CGFloat base = SGRHeaderInfoBottom + [info contentHeightForWidth:width] - SGRHeaderInfoTitleRise;
-    void (^place)(CGFloat,CGFloat) = ^(CGFloat w, CGFloat h){
+    CGRect savedContainer = container.frame, savedElement = element.frame, savedHeader = header.frame, savedTabs = tabs.frame;
+    void (^setTabsNativeY)(CGFloat, CGFloat) = ^(CGFloat w, CGFloat y) {
+        tabs.bounds = CGRectMake(0, 0, w, savedTabs.size.height);
+        tabs.center = CGPointMake(w / 2, y + savedTabs.size.height / 2);
+    };
+    void (^place)(CGFloat,CGFloat,CGFloat) = ^(CGFloat w, CGFloat h, CGFloat collapseY){
         container.frame = CGRectMake(0,0,w,h);
+        CGFloat eh = MAX(100, h - collapseY);
+        element.frame = CGRectMake(0, h - eh, w, eh);
+        header.frame = element.bounds;
+        setTabsNativeY(w, h);
         [header setNeedsLayout]; [header layoutIfNeeded];
     };
     HARNESS_CHECK(!veilFind(container,@"SGRArtistHero"));
-    place(0,568); HARNESS_CHECK(!veilFind(container,@"SGRArtistHero"));
+    place(0,568,0); HARNESS_CHECK(!veilFind(container,@"SGRArtistHero"));
     scroll.contentOffset = CGPointMake(0,-40);
-    place(width,568); HARNESS_CHECK(!veilFind(container,@"SGRArtistHero"));
-    place(width,base+113);
+    place(width,568,0); HARNESS_CHECK(!veilFind(container,@"SGRArtistHero"));
+
+    // Realistic 9.2.2 JAY-Z nativeH=432 rest, partial/full collapse, restore, hit-testing, and pull.
+    CGFloat nativeH = 432;
     scroll.contentOffset = CGPointZero;
-    // At rest the photo starts under the status bar, at most 36pt above the container, and ends where the text needs it.
+    place(width, nativeH, 0);
+    [info layoutIfNeeded];
+    UIView *hero = veilFind(container,@"SGRArtistHero");
+    HARNESS_CHECK(hero);
     CGFloat overhang = MIN(36, MAX(0, container.window.safeAreaInsets.top));
-    for (NSNumber *raw in @[@113,@145,@113,@145]) {
-        place(width,base+raw.doubleValue);
-        UIView *hero = veilFind(container,@"SGRArtistHero");
-        CGFloat expected = raw.intValue == 113 ? 120 : 145;
-        if (CGRectGetMaxY(hero.frame) != expected || CGRectGetMinY(hero.frame) != -overhang)
-            HARNESS_FAIL(@"resting hero missed %.0f for raw %@",expected,raw);
+    CGFloat expectedArt = round(width);
+    CGFloat contentH = [info contentHeightForWidth:width];
+    CGFloat expectedTotal = expectedArt + 8 + contentH + SGRHeaderInfoBottom;
+    CGFloat expectedExtra = MAX(0, round(expectedTotal - nativeH));
+    if (CGRectGetMaxY(hero.frame) != expectedArt || CGRectGetMinY(hero.frame) != -overhang)
+        HARNESS_FAIL(@"resting hero missed %.0f (frame %@)", expectedArt, NSStringFromCGRect(hero.frame));
+    if ([[hero valueForKey:@"dissolveHeight"] doubleValue] > 32.5)
+        HARNESS_FAIL(@"hero dissolve exceeded 32 (%.1f)", [[hero valueForKey:@"dissolveHeight"] doubleValue]);
+    if (fabs(tabs.transform.ty - expectedExtra) > 0.5)
+        HARNESS_FAIL(@"tabs shift missed %.0f (got %.1f)", expectedExtra, tabs.transform.ty);
+    HARNESS_CHECK(fabs(CGRectGetMaxY(info.frame) - CGRectGetMinY(tabs.frame)) < 0.5);
+    UIView *play = [info valueForKey:@"play"];
+    CGPoint playInStack = [stack convertPoint:CGPointMake(CGRectGetMidX(play.frame), CGRectGetMidY(play.frame)) fromView:info];
+    HARNESS_CHECK(playInStack.y > nativeH && playInStack.y < CGRectGetMinY(tabs.frame));
+    UIView *hit = [stack hitTest:playInStack withEvent:nil];
+    HARNESS_CHECK(hit == play || [hit isDescendantOfView:play]);
+
+    // Partial (+100/+200/+260) and full (+332) collapse keep hero clear of text and restore tabs smoothly; repeated passes do not drift.
+    UIView *titleLabel = [info valueForKey:@"title"];
+    CGRect restHero = hero.frame, restInfo = info.frame, restTabs = tabs.frame;
+    for (int i = 0; i < 2; i++) {
+        for (NSNumber *step in @[@100, @200, @260]) {
+            CGFloat collapseY = step.doubleValue;
+            scroll.contentOffset = CGPointMake(0, collapseY);
+            place(width, nativeH, collapseY);
+            [info layoutIfNeeded];
+            CGFloat midShift = round(expectedExtra * (1.0 - collapseY / (nativeH - 100.0)));
+            HARNESS_CHECK(fabs(tabs.transform.ty - midShift) < 0.5 && fabs(CGRectGetMaxY(info.frame) - CGRectGetMinY(tabs.frame)) < 0.5);
+            verifyUnoccludedMidScroll(stack, container, hero, titleLabel, collapseY, @"text");
+        }
+        scroll.contentOffset = CGPointMake(0, nativeH - 100);
+        place(width, nativeH, nativeH - 100);
+        HARNESS_CHECK(CGAffineTransformIsIdentity(tabs.transform) && fabs(CGRectGetMinY(tabs.frame) - nativeH) < 0.5 && info.alpha == 0);
+        scroll.contentOffset = CGPointZero;
+        place(width, nativeH, 0);
+        [info layoutIfNeeded];
+        HARNESS_CHECK(CGRectEqualToRect(hero.frame, restHero) && CGRectEqualToRect(info.frame, restInfo) &&
+                      CGRectEqualToRect(tabs.frame, restTabs) && fabs(tabs.transform.ty - expectedExtra) < 0.5 && info.alpha == 1);
     }
+
+    // Pull past the top stretches the hero without altering its resting height.
     scroll.contentOffset = CGPointMake(0,-40);
-    place(width,base+250);
-    HARNESS_CHECK(CGRectGetMaxY(veilFind(container,@"SGRArtistHero").frame) == 145);
-    scroll.contentOffset = CGPointZero; place(width,568);
+    place(width, nativeH + 120, 0);
+    HARNESS_CHECK(CGRectGetMaxY(veilFind(container,@"SGRArtistHero").frame) == expectedArt);
+    scroll.contentOffset = CGPointZero;
+    container.frame = CGRectMake(0,0,width,568);
+    element.frame = savedElement;
+    header.frame = savedHeader;
+    setTabsNativeY(width, savedTabs.origin.y);
+    [header setNeedsLayout]; [header layoutIfNeeded];
+    (void)savedContainer;
 }
 
 typedef NS_ENUM(NSUInteger, LogoFixture) { TopStrip, SparseStrips, FaintPixel };
@@ -261,19 +350,64 @@ static void verifyLogos(MockArtistPageController *root, UIView *header, UIScroll
         }
     }
     UIView *hero = veilFind(root.view, @"SGRArtistHero");
+    UIView *container = logoContainerOf(header);
+    UIView *element = header.superview;
+    UIView *tabs = logoTabsOf(container.superview);
+    CGRect rest = container.frame, restElement = element.frame;
+    CGSize restTabsSize = tabs.bounds.size;
+    CGPoint restTabsCenter = tabs.center;
+    container.frame = CGRectMake(rest.origin.x, rest.origin.y, rest.size.width, 432);
+    element.frame = container.bounds;
+    header.frame = element.bounds;
+    tabs.center = CGPointMake(restTabsCenter.x, 432 + restTabsSize.height / 2);
     [info showTitleImage:master trimRect:saved.trimRect adjustments:(SGArtistLogoAdjustments){YES,0.5,0,0}];
-    [header layoutIfNeeded];
+    [header setNeedsLayout]; [header layoutIfNeeded];
     CGFloat shortHero = [[hero valueForKey:@"restHeight"] doubleValue];
+    CGFloat shortShift = tabs.transform.ty;
     [info showTitleImage:master trimRect:saved.trimRect adjustments:(SGArtistLogoAdjustments){YES,2,0,0}];
     [header layoutIfNeeded];
-    HARNESS_CHECK(shortHero - [[hero valueForKey:@"restHeight"] doubleValue] == 32);
-    UIView *container = info.superview;
-    CGRect rest = container.frame;
-    CGFloat oldBottom = [[hero valueForKey:@"restHeight"] doubleValue];
-    container.frame = CGRectMake(rest.origin.x,rest.origin.y,rest.size.width,rest.size.height-60);
+    [info layoutIfNeeded];
+    HARNESS_CHECK([[hero valueForKey:@"restHeight"] doubleValue] == shortHero);
+    HARNESS_CHECK(fabs((tabs.transform.ty - shortShift) - 32) < 0.5);
+    CGFloat tallShift = tabs.transform.ty;
+    // With a tall logo shown at nativeH=432, partial collapse (+100/+200/+260) must keep hero clear of logo pixels,
+    // full collapse must restore tabs to native y, and return to rest must restore exact geometry.
+    UIView *stack = container.superview;
+    CGRect logoRestHero = hero.frame, logoRestInfo = info.frame, logoRestTabs = tabs.frame;
+    for (NSNumber *step in @[@100, @200, @260]) {
+        CGFloat collapseY = step.doubleValue;
+        CGFloat eh = 432 - collapseY;
+        scroll.contentOffset = CGPointMake(0, collapseY);
+        element.frame = CGRectMake(0, 432 - eh, rest.size.width, eh);
+        header.frame = element.bounds;
+        [header setNeedsLayout]; [header layoutIfNeeded];
+        [info layoutIfNeeded];
+        verifyUnoccludedMidScroll(stack, container, hero, picture, collapseY, @"logo");
+    }
+    scroll.contentOffset = CGPointMake(0, 332);
+    element.frame = CGRectMake(0, 332, rest.size.width, 100);
+    header.frame = element.bounds;
     [header setNeedsLayout]; [header layoutIfNeeded];
-    HARNESS_CHECK(oldBottom - [[hero valueForKey:@"restHeight"] doubleValue] == 60);
+    HARNESS_CHECK(CGAffineTransformIsIdentity(tabs.transform) && fabs(CGRectGetMinY(tabs.frame) - 432) < 0.5 && info.alpha == 0);
+    scroll.contentOffset = CGPointZero;
+    element.frame = container.bounds;
+    header.frame = element.bounds;
+    [header setNeedsLayout]; [header layoutIfNeeded];
+    [info layoutIfNeeded];
+    HARNESS_CHECK(CGRectEqualToRect(hero.frame, logoRestHero) && CGRectEqualToRect(info.frame, logoRestInfo) &&
+                  CGRectEqualToRect(tabs.frame, logoRestTabs) && fabs(tabs.transform.ty - tallShift) < 0.5 && info.alpha == 1);
+
+    container.frame = CGRectMake(rest.origin.x, rest.origin.y, rest.size.width, 432 - 60);
+    element.frame = container.bounds;
+    header.frame = element.bounds;
+    tabs.center = CGPointMake(restTabsCenter.x, 432 - 60 + restTabsSize.height / 2);
+    [header setNeedsLayout]; [header layoutIfNeeded];
+    HARNESS_CHECK([[hero valueForKey:@"restHeight"] doubleValue] == shortHero);
+    HARNESS_CHECK(fabs((tabs.transform.ty - tallShift) - 60) < 0.5);
     container.frame = rest;
+    element.frame = restElement;
+    header.frame = element.bounds;
+    tabs.center = restTabsCenter;
     [header setNeedsLayout]; [header layoutIfNeeded];
     NSData *chosenPixels = logoDrawing([preview valueForKey:@"logo"]);
     HARNESS_CHECK(![logoDrawing(picture) isEqual:chosenPixels]);

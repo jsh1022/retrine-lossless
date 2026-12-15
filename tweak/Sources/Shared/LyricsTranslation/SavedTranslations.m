@@ -390,6 +390,26 @@ static NSString *summary(NSDictionary *stats) {
             [NSByteCountFormatter stringFromByteCount:[stats[@"bytes"] longLongValue] countStyle:NSByteCountFormatterCountStyleFile]];
 }
 
+static NSString *summaryWarning(NSDictionary *stats, NSError *error) {
+    unsigned long long bytes = [stats[@"bytes"] unsignedLongLongValue];
+    NSString *warning = (error ?: sg_migrationError ?: sg_storageError).localizedDescription;
+    if (sg_unsavedTranslations.count) return SGL(@"settings.translation.library.unsaved", @"Unsaved results — retry or export before closing Spotify.");
+    if (bytes >= store().ceiling) return SGL(@"settings.translation.library.full", @"Storage ceiling reached. Existing records are kept.");
+    return warning;
+}
+
+static void publishSummary(NSDictionary *stats, NSString *warning) {
+    NSString *value = warning ? SGL(@"settings.translation.library.attention", @"Needs attention") : summary(stats);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        sg_savedCount = [stats[@"count"] unsignedIntegerValue];
+        sg_storageWarning = warning;
+        if ([sg_savedSummary isEqualToString:value]) return;
+        sg_savedSummary = value;
+        // The live settings row reads this cache on its next value refresh.
+        [NSNotificationCenter.defaultCenter postNotificationName:SGLyricsSavedSummaryDidChangeNotification object:nil];
+    });
+}
+
 static void refreshSummary(void) {
     static BOOL queued;
     if (queued) return;
@@ -398,19 +418,7 @@ static void refreshSummary(void) {
         queued = NO;
         NSError *error = nil;
         NSDictionary *stats = [store() summary:&error];
-        unsigned long long bytes = [stats[@"bytes"] unsignedLongLongValue];
-        NSString *warning = (error ?: sg_migrationError ?: sg_storageError).localizedDescription;
-        if (sg_unsavedTranslations.count) warning = SGL(@"settings.translation.library.unsaved", @"Unsaved results — retry or export before closing Spotify.");
-        else if (bytes >= store().ceiling) warning = SGL(@"settings.translation.library.full", @"Storage ceiling reached. Existing records are kept.");
-        NSString *value = warning ? SGL(@"settings.translation.library.attention", @"Needs attention") : summary(stats);
-        dispatch_async(dispatch_get_main_queue(), ^{
-            sg_savedCount = [stats[@"count"] unsignedIntegerValue];
-            sg_storageWarning = warning;
-            if ([sg_savedSummary isEqualToString:value]) return;
-            sg_savedSummary = value;
-            // The live settings row reads this cache on its next value refresh.
-            [NSNotificationCenter.defaultCenter postNotificationName:SGLyricsSavedSummaryDidChangeNotification object:nil];
-        });
+        publishSummary(stats, summaryWarning(stats, error));
     });
 }
 
@@ -501,7 +509,12 @@ void SGSavedRecords(NSString *after, void (^done)(NSArray *, NSString *, NSDicti
             else if (index <= pageSize) [records insertObject:descriptor atIndex:index];
             if (records.count > pageSize + 1) [records removeLastObject];
         };
-        BOOL ok = [store() enumerateRecords:^BOOL(NSDictionary *descriptor, NSError **failure) { consider(descriptor); return YES; } includeRecovery:YES error:&error];
+        __block NSUInteger persistedCount = 0;
+        BOOL ok = [store() enumerateRecords:^BOOL(NSDictionary *descriptor, NSError **failure) {
+            persistedCount++;
+            consider(descriptor);
+            return YES;
+        } includeRecovery:YES error:&error];
         for (NSURL *file in sg_unsavedTranslations) {
             NSString *space = file.URLByDeletingLastPathComponent.lastPathComponent;
             @autoreleasepool {
@@ -517,13 +530,16 @@ void SGSavedRecords(NSString *after, void (^done)(NSArray *, NSString *, NSDicti
         }
         NSString *next = nil;
         if (records.count > pageSize) { [records removeLastObject]; next = SGTranslationRecordIdentity(records.lastObject); }
-        NSDictionary *stats = ok ? [store() summary:&error] : nil;
-        unsigned long long bytes = [stats[@"bytes"] unsignedLongLongValue];
-        NSString *warning = (error ?: sg_migrationError ?: sg_storageError).localizedDescription;
-        if (sg_unsavedTranslations.count) warning = SGL(@"settings.translation.library.unsaved", @"Unsaved results — retry or export before closing Spotify.");
-        else if (bytes >= store().ceiling) warning = SGL(@"settings.translation.library.full", @"Storage ceiling reached. Existing records are kept.");
+        NSDictionary *stats = nil;
+        if (ok) {
+            NSError *bytesError = nil;
+            unsigned long long bytes = [store() bytes:&bytesError];
+            if (bytesError) error = bytesError;
+            else stats = @{@"count": @(persistedCount), @"bytes": @(bytes)};
+        }
+        NSString *warning = summaryWarning(stats, error);
         dispatch_async(dispatch_get_main_queue(), ^{ done(records, next, stats, warning); });
-        refreshSummary();
+        publishSummary(stats, warning);
     });
 }
 void SGSavedRemove(NSArray *selection, BOOL all, void (^done)(NSError *)) {

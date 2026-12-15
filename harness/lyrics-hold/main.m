@@ -1,7 +1,7 @@
 // Holding a line in the redesign's lyrics (Redesigned/Lyrics/SGRKaraokeView.m): the menu it opens, what Copy puts
-// on the pasteboard, what Share says, VoiceOver's actions, and the menu's anchor and dismissal through the press,
-// through a menu replacing another one, and through each way a line's view can go. The real view, with
-// ../lyrics/stubs.m for the player.
+// on the pasteboard, what Share says, a line corrected through Edit, VoiceOver's actions, and the menu's anchor and
+// dismissal through the press, through a menu replacing another one, and through each way a line's view can go. The
+// real view, with ../lyrics/stubs.m for the player.
 //
 // The press is reported to the view's own -held: one recognizer state at a time (Began, Changed, Ended), the edit menu
 // interaction's presentation is recorded instead of shown, and the delegate's three answers (items, anchor, dismissal)
@@ -12,17 +12,31 @@
 //     ./build.sh
 //     xcrun simctl install <udid> build/LyricsHoldHarness.app
 //     xcrun simctl launch --console <udid> com.vojta.lyricsholdharness -check 1
+//     xcrun simctl launch --console <udid> com.vojta.lyricsholdharness -relaunch 1
 //
-// -check 1 prints PASS and FAIL lines and exits with the number of failures.
+// -check 1 prints PASS and FAIL lines and exits with the number of failures; it leaves one line corrected for
+// -relaunch 1, in the next process, to find and take back.
 #import <UIKit/UIKit.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import "Redesigned/Lyrics/SGRKaraokeView.h"
+#import "Core/SGCore.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/LyricsMeanings/Meanings.h"
 #import "../harness-fail.h"
+#include "screen-tree.inc"
+#include "lyric-card-picker.inc"
 
 extern NSString *SGHarnessPlayingTrack;
+extern void (^SGHarnessLyricCardPresented)(NSArray<SGRLyricCardLine *> *, NSUInteger);
+
+static NSArray<SGRLyricCardLine *> *sg_sharedCardLines;
+
+void SGRShareLyricCard(NSArray<SGRLyricCardLine *> *lines, BOOL pronunciation, NSString *trackID, UIViewController *host,
+                       UIBarButtonItem *item, void (^done)(BOOL shared)) {
+    sg_sharedCardLines = [lines copy];
+    if (done) done(YES);
+}
 
 static int failures;
 
@@ -150,12 +164,16 @@ static void giveMeanings(SGRKaraokeView *view, NSDictionary<NSNumber *, NSArray<
 }
 
 static void runActionChecks(SGRKaraokeView *view, NSArray<SGKaraokeLine *> *lines);
+static void runEditChecks(SGRKaraokeView *view, NSArray<SGKaraokeLine *> *lines);
+static void runSavedChecks(SGRKaraokeView *view, NSArray<SGKaraokeLine *> *lines, NSString *track, NSString *original);
+static void runRefreshBindingChecks(SGRKaraokeView *view, NSArray<SGKaraokeLine *> *originalLines, NSString *track);
 
 static void runChecks(SGRKaraokeView *view) {
     NSArray<SGKaraokeLine *> *lines = [view valueForKey:@"lines"];
-    // Lines: 0 a plain line, 1 the one with a meaning, 2 an empty line, 3 an instrumental break's mark, 4 another.
-    if (lines.count != 5 || !lineViewAt(view, 0) || !lineViewAt(view, 1)) {
-        check(NO, [NSString stringWithFormat:@"the view shows the song's five lines and makes their views (%lu)", (unsigned long)lines.count]);
+    // Lines: 0 a plain line, 1 the one with a meaning, 2 an empty line, 3 an instrumental break's mark, 4 another,
+    // 5 the first one's words sung again.
+    if (lines.count != 6 || !lineViewAt(view, 0) || !lineViewAt(view, 1)) {
+        check(NO, [NSString stringWithFormat:@"the view shows the song's six lines and makes their views (%lu)", (unsigned long)lines.count]);
         printf("%d failed\n", failures);
         fflush(stdout);
         HARNESS_FAIL(@"%d failed", failures);
@@ -170,8 +188,8 @@ static void runChecks(SGRKaraokeView *view) {
 
     pressLine(view, plain);
     NSArray<NSString *> *titles = titlesOf(menuFor(view, sg_presented));
-    check([titles isEqualToArray:@[@"Copy", @"Share", @"Share as Card"]],
-          [NSString stringWithFormat:@"a line with no meaning offers Copy, Share and Share as Card (%@)", [titles componentsJoinedByString:@", "]]);
+    check([titles isEqualToArray:@[@"Copy", @"Share", @"Share as Card", @"Edit"]],
+          [NSString stringWithFormat:@"a line with no meaning offers Copy, Share, Share as Card and Edit (%@)", [titles componentsJoinedByString:@", "]]);
 
     // The anchor through the press's own life: Began opens it, Changed and Ended leave it where it was, and only the
     // menu's dismissal lets it go.
@@ -197,12 +215,12 @@ static void runChecks(SGRKaraokeView *view) {
     dismissMenu(view, replaced);
     UIMenu *menu = menuFor(view, replacement);
     titles = titlesOf(menu);
-    check(replacement != replaced && [titles isEqualToArray:@[@"Meaning", @"Copy", @"Share", @"Share as Card"]]
+    check(replacement != replaced && [titles isEqualToArray:@[@"Meaning", @"Copy", @"Share", @"Share as Card", @"Edit"]]
           && CGRectEqualToRect(targetOf(view, replacement), [meaningful convertRect:meaningful.bounds toView:view]),
           [NSString stringWithFormat:@"the menu replacing another keeps its line's items and anchor (%@, %@)",
            [titles componentsJoinedByString:@", "], rectText(targetOf(view, replacement))]);
     UIPasteboard.generalPasteboard.string = @"before";
-    if (menu.children.count == 4) tapAction(menu.children[1]);
+    if (menu.children.count == 5) tapAction(menu.children[1]);
     check([UIPasteboard.generalPasteboard.string isEqualToString:SGKaraokeLineText(lines[1])],
           [NSString stringWithFormat:@"Copy puts the line and nothing else on the pasteboard (\"%@\")", UIPasteboard.generalPasteboard.string]);
     dismissMenu(view, replacement);
@@ -309,11 +327,11 @@ static void runActionChecks(SGRKaraokeView *view, NSArray<SGKaraokeLine *> *line
     }
 
     NSArray<NSString *> *actions = [[meaningful accessibilityCustomActions] valueForKey:@"name"];
-    check([actions isEqualToArray:@[@"Meaning", @"Copy line", @"Share line", @"Share as card"]],
+    check([actions isEqualToArray:@[@"Meaning", @"Copy line", @"Share line", @"Share as card", @"Edit line"]],
           [NSString stringWithFormat:@"VoiceOver's actions on a line with a meaning (%@)", [actions componentsJoinedByString:@", "]]);
     actions = [[plain accessibilityCustomActions] valueForKey:@"name"];
-    check([actions isEqualToArray:@[@"Copy line", @"Share line", @"Share as card"]],
-          [NSString stringWithFormat:@"and three on one without (%@)", [actions componentsJoinedByString:@", "]]);
+    check([actions isEqualToArray:@[@"Copy line", @"Share line", @"Share as card", @"Edit line"]],
+          [NSString stringWithFormat:@"and four on one without (%@)", [actions componentsJoinedByString:@", "]]);
     UIPasteboard.generalPasteboard.string = @"before";
     UIAccessibilityCustomAction *copy = plain.accessibilityCustomActions.firstObject;
     BOOL ran = copy.actionHandler && copy.actionHandler(copy);
@@ -330,17 +348,401 @@ static void runActionChecks(SGRKaraokeView *view, NSArray<SGKaraokeLine *> *line
     said = SGRLyricsShareText(@"a line", @"Title", @"Artist", @"spotify:track:abc123", NO);
     check([said isEqualToString:@"a line\n\u2014 Title \u00B7 Artist"], @"lyrics that are not the playing song's share no link");
 
-    // The line the page seeks to for a tap, called as the view's own tap calls it. A finger's tap is the phone's.
+    runEditChecks(view, lines);
+}
+
+// The line the page seeks to for a tap, called as the view's own tap calls it, last, since the glide it starts moves
+// every line. A finger's tap is the phone's.
+static void seekCheck(SGRKaraokeView *view) {
     UIView *target = lineViewAt(view, 4) ?: lineViewAt(view, 0);
     if (target) {
         ((void (*)(id, SEL, id))objc_msgSend)(view, NSSelectorFromString(@"seekToLine:"), [target valueForKey:@"line"]);
         check([[view valueForKey:@"seekTo"] integerValue] > 0, @"the line a tap names still seeks to it");
     }
+}
 
+static void finish(void) {
+    [NSUserDefaults.standardUserDefaults synchronize];
     printf("%d failed\n", failures);
     fflush(stdout);
     if (failures) HARNESS_FAIL(@"%d failed", failures);
     exit(0);
+}
+
+static UIViewController *presentedController(void) {
+    return UIApplication.sharedApplication.delegate.window.rootViewController.presentedViewController;
+}
+
+// The editor the held line's Edit put up, as UIKit has it presented over the page.
+static UIAlertController *editor(void) {
+    UIViewController *shown = presentedController();
+    return [shown isKindOfClass:UIAlertController.class] ? (UIAlertController *)shown : nil;
+}
+
+static NSArray<NSString *> *buttonsOf(UIAlertController *alert) {
+    return [alert.actions valueForKey:@"title"] ?: @[];
+}
+
+static UIAlertAction *buttonOf(UIAlertController *alert, NSString *title) {
+    for (UIAlertAction *action in alert.actions) if ([action.title isEqualToString:title]) return action;
+    return nil;
+}
+
+// Typing into the editor's field, each change reported as a keyboard's is.
+static void typeInto(UIAlertController *alert, NSString *text) {
+    UITextField *field = alert.textFields.firstObject;
+    field.text = text;
+    [field sendActionsForControlEvents:UIControlEventEditingChanged];
+}
+
+// A button of the editor tapped: its handler, then the alert going, as UIKit does both for a finger's tap.
+static void tapButton(UIAlertController *alert, NSString *title) {
+    UIAlertAction *button = buttonOf(alert, title);
+    void (^handler)(UIAlertAction *) = button ? [button valueForKey:@"handler"] : nil;
+    if (handler) handler(button);
+    [alert.presentingViewController dismissViewControllerAnimated:NO completion:nil];
+}
+
+// The words a line's view shows, nil without a view.
+static NSString *shownText(SGRKaraokeView *view, NSInteger index) {
+    UIView *line = lineViewAt(view, index);
+    return line ? SGKaraokeLineText([line valueForKey:@"line"]) : nil;
+}
+
+// An item from the menu a press on line `index` opens.
+static void tapMenuItem(SGRKaraokeView *view, NSInteger index, NSString *title) {
+    UIView *line = lineViewAt(view, index);
+    if (!line) return;
+    pressLine(view, line);
+    UIEditMenuConfiguration *configuration = sg_presented;
+    for (UIMenuElement *item in menuFor(view, configuration).children)
+        if ([item.title isEqualToString:title]) tapAction(item);
+    dismissMenu(view, configuration);
+}
+
+// Edit, from the menu a press on line `index` opens.
+static void editFromMenu(SGRKaraokeView *view, NSInteger index) {
+    tapMenuItem(view, index, @"Edit");
+}
+
+static NSDictionary *storedCorrections(void) {
+    return [NSUserDefaults.standardUserDefaults dictionaryForKey:SGRKeyLyricsLineCorrections];
+}
+
+// The player moving to `track`, as the page finds it on its next frame. The stand-in keeper hands every track the
+// same lyrics.
+static void play(SGRKaraokeView *view, NSString *track) {
+    SGHarnessPlayingTrack = track;
+    ((void (*)(id, SEL))objc_msgSend)(view, NSSelectorFromString(@"tick"));
+}
+
+static BOOL sameWordsAndTimes(SGKaraokeLine *a, SGKaraokeLine *b) {
+    if (!a || !b || a.start != b.start || a.end != b.end || a.words.count != b.words.count) return NO;
+    for (NSUInteger i = 0; i < a.words.count; i++) {
+        if (a.words[i].start != b.words[i].start || a.words[i].end != b.words[i].end ||
+            ![a.words[i].text isEqualToString:b.words[i].text]) return NO;
+    }
+    return YES;
+}
+
+static NSString *const kRelaunchText = @"a plain line, kept";
+
+// A line corrected by hand: the editor from the menu and from VoiceOver, Cancel, Save, a page opened again, another
+// song with the same lyrics, an editor left open across a change of song, and Restore Original. Alerts are given a
+// moment to finish presenting before a button is tapped, and the page a moment to measure its lines again.
+static void runEditChecks(SGRKaraokeView *view, NSArray<SGKaraokeLine *> *lines) {
+    NSString *track = SGHarnessPlayingTrack, *original = SGKaraokeLineText(lines[0]);
+    editFromMenu(view, 0);
+    UIAlertController *cancelling = editor();
+    check(cancelling && [cancelling.textFields.firstObject.text isEqualToString:original]
+          && [buttonsOf(cancelling) isEqualToArray:@[@"Cancel", @"Save"]],
+          [NSString stringWithFormat:@"Edit opens an editor on the line's words, with Cancel and Save (\"%@\"; %@)",
+           cancelling.textFields.firstObject.text, [buttonsOf(cancelling) componentsJoinedByString:@", "]]);
+    after(0.6, ^{
+        typeInto(cancelling, @"typed and then cancelled");
+        tapButton(cancelling, @"Cancel");
+        after(1.2, ^{
+            check(!storedCorrections() && [shownText(view, 0) isEqualToString:original],
+                  [NSString stringWithFormat:@"Cancel keeps nothing, and the line shows its own words (\"%@\")", shownText(view, 0)]);
+            UIAccessibilityCustomAction *edit = lineViewAt(view, 0).accessibilityCustomActions.lastObject;
+            BOOL opened = [edit.name isEqualToString:@"Edit line"] && edit.actionHandler && edit.actionHandler(edit);
+            UIAlertController *saving = editor();
+            check(opened && [saving.textFields.firstObject.text isEqualToString:original],
+                  @"VoiceOver's Edit line opens the same editor on the line");
+            after(0.6, ^{
+                UIAlertAction *save = buttonOf(saving, @"Save");
+                typeInto(saving, @"  \u266A ");
+                BOOL refused = !save.enabled;
+                typeInto(saving, @"a plain line, fixed");
+                check(save && refused && save.enabled, @"Save waits for words: a break's mark alone is no correction");
+                tapButton(saving, @"Save");
+                after(1.2, ^{ runSavedChecks(view, lines, track, original); });
+            });
+        });
+    });
+}
+
+static void checkMeaningDump(NSString *label, NSString *expectedQuote, BOOL shouldRedact, dispatch_block_t open, dispatch_block_t next) {
+    open();
+    after(0.6, ^{
+        UIViewController *sheet = presentedController();
+        BOOL isSheet = sheet && [NSStringFromClass(sheet.class) isEqualToString:@"SGRMeaningSheet"];
+        UILabel *quote = isSheet ? [sheet valueForKey:@"quote"] : nil;
+        NSString *dump = SGScreenTree();
+        if (shouldRedact) {
+            check(isSheet && [quote.text isEqualToString:expectedQuote] && SGViewRedactsDiagnosticText(quote)
+                  && [dump containsString:@"[redacted]"] && [dump containsString:@"Genius"]
+                  && ![dump containsString:@"a plain line, fixed"] && ![dump containsString:@"fixed"], label);
+        } else {
+            check(isSheet && [quote.text isEqualToString:expectedQuote] && !SGViewRedactsDiagnosticText(quote)
+                  && [dump containsString:@"the line with a meaning"], label);
+        }
+        [sheet.presentingViewController dismissViewControllerAnimated:NO completion:nil];
+        after(0.6, next);
+    });
+}
+
+// Pre-share surfaces that display corrected words (Meaning sheet and Share as Card picker) must redact corrected
+// text in diagnostic screen dumps while keeping live UI, uncorrected lines, and user-initiated sharing intact.
+static void runPreShareDumpChecks(SGRKaraokeView *view, NSArray<SGKaraokeLine *> *lines, NSString *track,
+                                  NSString *original, dispatch_block_t done) {
+    SGLyricsMeaning *editedMeaning = [SGLyricsMeaning new];
+    editedMeaning.fragment = original;
+    editedMeaning.body = @"Explanation for the corrected line.";
+    editedMeaning.author = SGLyricsMeaningByArtist;
+    editedMeaning.url = @"https://genius.com/";
+    SGLyricsMeaning *plainMeaning = [SGLyricsMeaning new];
+    plainMeaning.fragment = SGKaraokeLineText(lines[1]);
+    plainMeaning.body = @"What the line means, as the harness has it.";
+    plainMeaning.author = SGLyricsMeaningByArtist;
+    plainMeaning.url = @"https://genius.com/";
+    giveMeanings(view, @{@0: @[editedMeaning], @1: @[plainMeaning]});
+
+    UIView *edited = lineViewAt(view, 0);
+    NSString *correctedQuote = @"\u201Ca plain line, fixed\u201D";
+    NSString *plainQuote = @"\u201Cthe line with a meaning\u201D";
+
+    dispatch_block_t checkCardPicker = ^{
+        __block BOOL pickerFired = NO;
+        SGHarnessLyricCardPresented = ^(NSArray<SGRLyricCardLine *> *cards, NSUInteger picked) {
+            if (pickerFired) return;
+            pickerFired = YES;
+            check(picked == 1 && cards.count == 4 && [cards[0].text isEqualToString:@"a plain line, fixed"]
+                  && cards[0].redactsDiagnosticText && !cards[1].redactsDiagnosticText
+                  && !cards[2].redactsDiagnosticText && !cards[3].redactsDiagnosticText,
+                  @"Share as Card marks corrected lines for diagnostic redaction even when opened from another line");
+            SGRLyricCardPicker *picker = [[SGRLyricCardPicker alloc] initWithLines:cards picked:0 pronunciation:NO track:track];
+            UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:picker];
+            [UIApplication.sharedApplication.delegate.window.rootViewController presentViewController:nav animated:NO completion:nil];
+            after(0.6, ^{
+                SGHarnessLyricCardPresented = nil;
+                [picker.tableView layoutIfNeeded];
+                UITableViewCell *correctedCell = [picker.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]];
+                UITableViewCell *plainCell = [picker.tableView cellForRowAtIndexPath:[NSIndexPath indexPathForRow:2 inSection:0]];
+                UIListContentConfiguration *config = (UIListContentConfiguration *)correctedCell.contentConfiguration;
+                NSString *pickerDump = SGScreenTree();
+                check(correctedCell && plainCell && [config.text isEqualToString:@"a plain line, fixed"]
+                      && SGViewRedactsDiagnosticText(correctedCell) && !SGViewRedactsDiagnosticText(plainCell)
+                      && [pickerDump containsString:@"Lyric Card"] && [pickerDump containsString:@"[redacted]"]
+                      && [pickerDump containsString:@"and one more line"]
+                      && ![pickerDump containsString:@"a plain line, fixed"] && ![pickerDump containsString:@"fixed"],
+                      @"Share as Card picker redacts corrected cells in screen dumps while keeping live text and uncorrected cells readable");
+                sg_sharedCardLines = nil;
+                ((void (*)(id, SEL))objc_msgSend)(picker, NSSelectorFromString(@"share"));
+                check(sg_sharedCardLines.count == 1 && [sg_sharedCardLines.firstObject.text isEqualToString:@"a plain line, fixed"],
+                      @"user-initiated Share from the lyric card picker still hands the corrected words to SGRShareLyricCard");
+                if (nav.presentingViewController) [nav.presentingViewController dismissViewControllerAnimated:NO completion:nil];
+                after(0.6, done);
+            });
+        };
+        tapMenuItem(view, 1, @"Share as Card");
+        after(3.0, ^{
+            if (pickerFired) return;
+            pickerFired = YES;
+            SGHarnessLyricCardPresented = nil;
+            check(NO, @"Share as Card opened the picker");
+            done();
+        });
+    };
+
+    checkMeaningDump(@"Meaning sheet on an uncorrected line keeps its quote readable in screen dumps",
+                     plainQuote, NO, ^{ tapMenuItem(view, 1, @"Meaning"); }, ^{
+        checkMeaningDump(@"Meaning sheet opened from the held-line menu redacts a corrected quote in screen dumps",
+                         correctedQuote, YES, ^{ tapMenuItem(view, 0, @"Meaning"); }, ^{
+            checkMeaningDump(@"Meaning sheet opened from VoiceOver redacts a corrected quote in screen dumps",
+                             correctedQuote, YES, ^{
+                UIAccessibilityCustomAction *meaning = edited.accessibilityCustomActions.firstObject;
+                if ([meaning.name isEqualToString:@"Meaning"] && meaning.actionHandler) meaning.actionHandler(meaning);
+            }, ^{
+                checkMeaningDump(@"Meaning sheet opened from explainLine: redacts a corrected quote in screen dumps",
+                                 correctedQuote, YES, ^{
+                    ((void (*)(id, SEL, id))objc_msgSend)(view, NSSelectorFromString(@"explainLine:"), edited);
+                }, checkCardPicker);
+            });
+        });
+    });
+}
+
+static void runSavedChecks(SGRKaraokeView *view, NSArray<SGKaraokeLine *> *lines, NSString *track, NSString *original) {
+    UIView *edited = lineViewAt(view, 0);
+    SGKaraokeLine *shown = [edited valueForKey:@"line"];
+    check([SGKaraokeLineText(shown) isEqualToString:@"a plain line, fixed"] && [edited.accessibilityLabel isEqualToString:@"a plain line, fixed"],
+          [NSString stringWithFormat:@"Save shows the line in the corrected words, VoiceOver reading them too (\"%@\")", SGKaraokeLineText(shown)]);
+    NSString *dumpWithEditedRow = SGScreenTree();
+    check(SGViewRedactsDiagnosticText(edited) && !SGViewRedactsDiagnosticText(lineViewAt(view, 4))
+          && [dumpWithEditedRow containsString:@"[redacted]"] && [dumpWithEditedRow containsString:@"and one more line"]
+          && ![dumpWithEditedRow containsString:@"a plain line, fixed"] && ![dumpWithEditedRow containsString:@"fixed"]
+          && ![dumpWithEditedRow containsString:SGRKeyLyricsLineCorrections] && ![dumpWithEditedRow containsString:track],
+          @"screen dump redacts a corrected row's labels/a11y and private preference while keeping uncorrected rows readable");
+    BOOL within = shown.words.count > 0;
+    for (SGKaraokeWord *word in shown.words) within = within && word.start >= shown.start && word.end <= shown.end;
+    check(shown.start == lines[0].start && shown.end == lines[0].end && shown.timing == SGKaraokeTimingLine && within,
+          [NSString stringWithFormat:@"the corrected line keeps its start and end, its words lit within them (%ld-%ld, was %ld-%ld)",
+           (long)shown.start, (long)shown.end, (long)lines[0].start, (long)lines[0].end]);
+    NSArray<SGKaraokeLine *> *kept = SGKaraokeLinesForTrack(track);
+    check(kept == lines && [view valueForKey:@"lines"] == lines && [SGKaraokeLineText(lines[0]) isEqualToString:original],
+          @"the lyrics kept, and the page's own, keep the source's words");
+    check(sameWordsAndTimes([lineViewAt(view, 5) valueForKey:@"line"], lines[5]) && sameWordsAndTimes([lineViewAt(view, 4) valueForKey:@"line"], lines[4]),
+          [NSString stringWithFormat:@"the same words sung again, and another line, keep their own words and times (\"%@\", \"%@\")",
+           shownText(view, 5), shownText(view, 4)]);
+    UIPasteboard.generalPasteboard.string = @"before";
+    UIAccessibilityCustomAction *copy = edited.accessibilityCustomActions.firstObject;
+    BOOL copied = copy.actionHandler && copy.actionHandler(copy);
+    check(copied && [UIPasteboard.generalPasteboard.string isEqualToString:@"a plain line, fixed"],
+          [NSString stringWithFormat:@"Copy line copies the words the line shows (\"%@\")", UIPasteboard.generalPasteboard.string]);
+
+    runPreShareDumpChecks(view, lines, track, original, ^{
+        // A page opened again, in a host of its own, as the player's page and the full screen lyrics each are.
+        UIView *host = [[UIView alloc] initWithFrame:view.superview.bounds];
+        [view.superview addSubview:host];
+        SGRKaraokeView *again = [[SGRKaraokeView alloc] initWithFrame:host.bounds];
+        [host addSubview:again];
+        after(3, ^{
+            check([shownText(again, 0) isEqualToString:@"a plain line, fixed"],
+                  [NSString stringWithFormat:@"a page opened again shows the correction (\"%@\")", shownText(again, 0)]);
+            [host removeFromSuperview];
+
+            // An editor left open while the player moves to another song with the same lyrics saves its own song's line.
+            editFromMenu(view, 0);
+            UIAlertController *stale = editor();
+            after(0.6, ^{
+                typeInto(stale, @"secret editor draft");
+                NSString *dumpWithEditor = SGScreenTree();
+                check(stale && SGViewRedactsDiagnosticText(stale.textFields.firstObject)
+                      && [dumpWithEditor containsString:@"Edit Line"] && [dumpWithEditor containsString:@"[redacted]"]
+                      && ![dumpWithEditor containsString:@"secret editor draft"] && ![dumpWithEditor containsString:@"a plain line, fixed"],
+                      @"screen dump redacts the Edit alert's text field while preserving non-sensitive alert diagnostics");
+                play(view, @"spotify:track:another");
+                typeInto(stale, @"kept for its own song");
+                tapButton(stale, @"Save");
+                after(1.5, ^{
+                    check(stale && [shownText(view, 0) isEqualToString:original],
+                          [NSString stringWithFormat:@"another song with the same lyrics shows its own words, an editor left open across the change "
+                           "included (\"%@\")", shownText(view, 0)]);
+                    play(view, track);
+                    after(1.5, ^{
+                        check([shownText(view, 0) isEqualToString:@"kept for its own song"],
+                              [NSString stringWithFormat:@"and that editor's save went to its own song's line (\"%@\")", shownText(view, 0)]);
+                        editFromMenu(view, 0);
+                        UIAlertController *restoring = editor();
+                        check([restoring.textFields.firstObject.text isEqualToString:@"kept for its own song"]
+                              && [buttonsOf(restoring) isEqualToArray:@[@"Cancel", @"Save", @"Restore Original"]],
+                              [NSString stringWithFormat:@"a corrected line's editor opens on the correction and offers Restore Original (%@)",
+                               [buttonsOf(restoring) componentsJoinedByString:@", "]]);
+                        after(0.6, ^{
+                            tapButton(restoring, @"Restore Original");
+                            after(1.2, ^{
+                                NSString *dumpAfterRestore = SGScreenTree();
+                                check([shownText(view, 0) isEqualToString:original] && !storedCorrections()
+                                      && !SGViewRedactsDiagnosticText(lineViewAt(view, 0))
+                                      && [dumpAfterRestore containsString:original],
+                                      [NSString stringWithFormat:@"Restore Original shows the line's own words, keeps nothing, and clears redaction (\"%@\")", shownText(view, 0)]);
+                                runRefreshBindingChecks(view, lines, track);
+                            });
+                        });
+                    });
+                });
+            });
+        });
+    });
+}
+
+// Replacing a sheet with the same line count and timing class while changing both lyrics and a translation must not
+// leave old rows bound to the new sheet's indices; a translation-only refresh still restyles in place and edits cleanly.
+static void runRefreshBindingChecks(SGRKaraokeView *view, NSArray<SGKaraokeLine *> *originalLines, NSString *track) {
+    UIView *oldRow = lineViewAt(view, 0);
+    UIAccessibilityCustomAction *staleEdit = oldRow.accessibilityCustomActions.lastObject;
+    NSMutableArray<SGKaraokeLine *> *replaced = [NSMutableArray arrayWithCapacity:originalLines.count];
+    SGKaraokeLine *changedLine = sungLine(1000, @"a completely different line");
+    changedLine.translation = @"first translation";
+    [replaced addObject:changedLine];
+    for (NSUInteger i = 1; i < originalLines.count; i++) [replaced addObject:[originalLines[i] copy]];
+    SGKaraokeKeepLines(track, replaced);
+    ((void (*)(id, SEL))objc_msgSend)(view, NSSelectorFromString(@"tick"));
+    BOOL droppedImmediately = oldRow && lineViewAt(view, 0) != oldRow && !oldRow.superview;
+    BOOL staleRejected = !(staleEdit.actionHandler && staleEdit.actionHandler(staleEdit)) && !editor();
+    check(droppedImmediately && staleRejected && !storedCorrections(),
+          @"a replacement sheet with changed lyrics and a translation drops old rows immediately so Edit cannot misbind");
+    after(1.5, ^{
+        check([shownText(view, 0) isEqualToString:@"a completely different line"],
+              [NSString stringWithFormat:@"the replacement sheet renders its own words (\"%@\")", shownText(view, 0)]);
+        NSMutableArray<SGKaraokeLine *> *retranslated = [NSMutableArray arrayWithCapacity:replaced.count];
+        for (NSUInteger i = 0; i < replaced.count; i++) {
+            SGKaraokeLine *copy = [replaced[i] copy];
+            if (i == 0) copy.translation = @"second translation";
+            [retranslated addObject:copy];
+        }
+        UIView *beforeRetranslate = lineViewAt(view, 0);
+        SGKaraokeKeepLines(track, retranslated);
+        ((void (*)(id, SEL))objc_msgSend)(view, NSSelectorFromString(@"tick"));
+        BOOL keptInPlace = beforeRetranslate && lineViewAt(view, 0) == beforeRetranslate;
+        editFromMenu(view, 0);
+        UIAlertController *duringRestyle = editor();
+        check(keptInPlace && duringRestyle && [duringRestyle.textFields.firstObject.text isEqualToString:@"a completely different line"],
+              @"a translation-only refresh restyles in place and Edit stays bound to that line");
+        after(0.6, ^{
+            typeInto(duringRestyle, @"retranslated line, fixed");
+            tapButton(duringRestyle, @"Save");
+            after(1.2, ^{
+                NSDictionary *saved = storedCorrections()[track];
+                check([shownText(view, 0) isEqualToString:@"retranslated line, fixed"]
+                      && saved.count == 1 && [saved[@"1000|a completely different line|0"] isEqualToString:@"retranslated line, fixed"],
+                      @"saving during a translation-only refresh corrects only the displayed source line");
+                [NSUserDefaults.standardUserDefaults removeObjectForKey:SGRKeyLyricsLineCorrections];
+                SGKaraokeKeepLines(track, originalLines);
+                ((void (*)(id, SEL))objc_msgSend)(view, NSSelectorFromString(@"tick"));
+                after(1.5, ^{
+                    // One left for the relaunch (-relaunch 1) to find.
+                    editFromMenu(view, 0);
+                    UIAlertController *leaving = editor();
+                    after(0.6, ^{
+                        typeInto(leaving, kRelaunchText);
+                        tapButton(leaving, @"Save");
+                        printf("launch again with -relaunch 1 to see the correction kept\n");
+                        seekCheck(view);
+                        finish();
+                    });
+                });
+            });
+        });
+    });
+}
+
+// After -check 1, in a new process: the correction it left is shown, and Restore Original takes it away.
+static void runRelaunchChecks(SGRKaraokeView *view) {
+    NSArray<SGKaraokeLine *> *lines = [view valueForKey:@"lines"];
+    check([shownText(view, 0) isEqualToString:kRelaunchText],
+          [NSString stringWithFormat:@"a correction saved before a relaunch is shown after it (\"%@\")", shownText(view, 0)]);
+    editFromMenu(view, 0);
+    UIAlertController *restoring = editor();
+    after(0.6, ^{
+        tapButton(restoring, @"Restore Original");
+        after(1.2, ^{
+            check(lines.count && [shownText(view, 0) isEqualToString:SGKaraokeLineText(lines[0])] && !storedCorrections(),
+                  [NSString stringWithFormat:@"and Restore Original takes it away (\"%@\")", shownText(view, 0)]);
+            finish();
+        });
+    });
 }
 
 @interface SGHarnessDelegate : UIResponder <UIApplicationDelegate>
@@ -350,6 +752,8 @@ static void runActionChecks(SGRKaraokeView *view, NSArray<SGKaraokeLine *> *line
 @implementation SGHarnessDelegate
 - (BOOL)application:(UIApplication *)app didFinishLaunchingWithOptions:(NSDictionary *)options {
     NSUserDefaults *args = NSUserDefaults.standardUserDefaults;
+    // A check starts with no line corrected; a relaunch looks for the one the check left.
+    if ([args boolForKey:@"check"]) [args removeObjectForKey:SGRKeyLyricsLineCorrections];
     SGHarnessPlayingTrack = @"spotify:track:abc123";
     [args setObject:@"Title" forKey:@"title"];
     [args setObject:@"Artist" forKey:@"artist"];
@@ -360,7 +764,8 @@ static void runActionChecks(SGRKaraokeView *view, NSArray<SGKaraokeLine *> *line
     empty.end = 6500;
     SGKaraokeLine *meaningful = sungLine(3000, @"the line with a meaning");
     SGKaraokeLine *mark = sungLine(9000, @"\u266A");
-    NSArray<SGKaraokeLine *> *lines = @[sungLine(1000, @"a plain line"), meaningful, empty, mark, sungLine(12000, @"and one more line")];
+    NSArray<SGKaraokeLine *> *lines = @[sungLine(1000, @"a plain line"), meaningful, empty, mark, sungLine(12000, @"and one more line"),
+                                        sungLine(15000, @"a plain line")];
     SGKaraokeKeepLines(SGHarnessPlayingTrack, lines);
     UIViewController *root = [UIViewController new];
     root.view.backgroundColor = UIColor.blackColor;
@@ -377,6 +782,7 @@ static void runActionChecks(SGRKaraokeView *view, NSArray<SGKaraokeLine *> *line
                              (IMP)recordPresented);
 
     if ([args boolForKey:@"check"]) after(3, ^{ runChecks(view); });   // the lines are measured off the main thread
+    else if ([args boolForKey:@"relaunch"]) after(3, ^{ runRelaunchChecks(view); });
     return YES;
 }
 @end

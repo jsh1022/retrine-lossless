@@ -86,6 +86,9 @@ BOOL SGLyricsClipWriteWithTextSize(NSURL *file, CGImageRef backdrop, CGImageRef 
 BOOL SGLyricsClipWriteWithFont(NSURL *file, CGImageRef backdrop, CGImageRef cover, NSString *previous, NSString *line,
                                  NSString *translation, NSString *next, CGSize size, SGLyricsClipStyle style,
                                  SGLyricsClipLayout layout, SGLyricsClipTextSize textSize, SGLyricsClipFont face, BOOL (^current)(void));
+// Writes a lyric-free animated breathing loop of `backdrop` as H.264 at `fps` frames per second.
+// `current`, if supplied, is checked between encoder frames; NO cancels without publishing.
+BOOL SGLyricsClipWriteBackdrop(NSURL *file, CGImageRef backdrop, CGSize size, int32_t fps, BOOL (^current)(void));
 // The same in the Left layout.
 static inline CF_RETURNS_RETAINED CGImageRef SGLyricsClipFrame(CGImageRef backdrop, NSString *line, NSString *translation,
                                                                NSString *next, CGSize size) {

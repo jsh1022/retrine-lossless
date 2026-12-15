@@ -7,7 +7,12 @@
 #import <stdatomic.h>
 #import "Core/SGCore.h"
 #import "LockScreenLyrics.h"
+<<<<<<< HEAD
 #import "Shared/Lyrics/Lyrics.h"
+=======
+#import "Shared/Lyrics/KaraokeTiming.h"
+#import "Shared/Player/NowPlayingExtras.h"
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
 #import "Shared/Player/PlayerState.h"
 #import "Shared/Player/SpeedPitch.h"
 #import "Shared/LyricsTranslation/LyricsTranslation.h"
@@ -15,6 +20,9 @@
 
 // About what the lock screen's artist row fits before it cuts the text off.
 static const NSUInteger kMaxChars = 30;
+// Periodic playback reports within this drift keep the armed row timer; small seeks exceed it.
+static const double kRowClockDriftSeconds = 0.05;
+static const double kRowClockDriftEpsilonSeconds = 1e-9; // absorbs IEEE-754 rounding at 50 ms
 
 // Spotify may set the info from any thread; the timer reads it on the main one.
 static NSObject *sg_lock;
@@ -23,11 +31,20 @@ static NSDictionary *sg_spotifyInfo;
 // from the dictionary the Spotify-facing getter must return unchanged.
 typedef struct { double seconds, rate; CFAbsoluteTime at; } SGRowClock;
 static SGRowClock sg_clock;
+static NSUInteger sg_infoRevision; // under sg_lock; incremented on every genuine Spotify setter
 static BOOL sg_refreshPending; // under sg_lock; a background setter burst needs one main refresh
 static NSString *sg_shownLine;
 static _Thread_local BOOL sg_resending;
 static dispatch_source_t sg_timer;
 static CFAbsoluteTime sg_due;
+// Main-thread snapshot of the state last evaluated by tick() or main-thread setNowPlayingInfo:.
+static BOOL sg_rowArmed;
+static NSUInteger sg_armedInfoRevision;
+static NSString *sg_armedTrack;
+static NSArray<SGKaraokeLine *> *sg_armedLines;
+static NSInteger sg_armedDelayMs;
+static NSInteger sg_armedStartMs = NSIntegerMin;
+static NSInteger sg_armedEndMs = NSIntegerMax;
 static void tick(BOOL force);
 
 // Main-thread publication cache, separate from Romanise's worker-only preparation cache.
@@ -167,8 +184,11 @@ static double elapsedAt(SGRowClock clock, CFAbsoluteTime now) {
 // nil between lines and for a track without synced lyrics, plain text included. Past a line's end by
 // SGKaraokeBreakMs, with the next line at least that far off, the artist comes back. With translations on, a
 // line that has one shows it instead. `wait` is in playback seconds; negative waits for an event.
-static NSString *lineFor(NSDictionary *info, double elapsed, NSTimeInterval *wait) {
+static NSString *lineFor(NSDictionary *info, double elapsed, NSTimeInterval *wait,
+                         NSInteger *intervalStartMs, NSInteger *intervalEndMs) {
     *wait = -1;
+    if (intervalStartMs) *intervalStartMs = NSIntegerMin;
+    if (intervalEndMs) *intervalEndMs = NSIntegerMax;
     SPTPlayerState *state = [(id<SPTPlayer>)SGKaraokePlayer() state];
     // The player's track can lag behind the now playing info; its lyrics would then be another song's.
     if (![state.track.trackTitle isEqualToString:info[MPMediaItemPropertyTitle]]) return nil;
@@ -182,12 +202,42 @@ static NSString *lineFor(NSDictionary *info, double elapsed, NSTimeInterval *wai
     if (SGKaraokeLinesTiming(lines) == SGKaraokeTimingNone) return nil;
     NSInteger position = (NSInteger)(elapsed * 1000) - SGKaraokeDelayMs();
     NSInteger index = SGKaraokeLeadLine(lines, position);
+    NSInteger low = NSIntegerMin, high = NSIntegerMax;
+    if (index < 0) {
+        if (lines.count) high = lines[0].start;
+    } else {
+        SGKaraokeLine *line = lines[index];
+        SGKaraokeLine *nextLine = index + 1 < (NSInteger)lines.count ? lines[index + 1] : nil;
+        low = line.start;
+        for (NSInteger j = 0; j < index; j++) {
+            NSInteger prevStart = lines[j].start;
+            if (prevStart > low) low = prevStart;
+            NSInteger prevEnd = SGKaraokeSungEnd(lines[j]);
+            if (prevEnd > low) low = prevEnd;
+        }
+        if (nextLine) high = MAX(nextLine.start, SGKaraokeSungEnd(line));
+        NSInteger rest = line.end + SGKaraokeBreakMs + 1;
+        NSInteger returnAt = nextLine ? nextLine.start - SGKaraokeBreakMs : NSIntegerMax;
+        if (rest < returnAt) {
+            if (position < rest) high = MIN(high, rest);
+            else if (position < returnAt) { low = MAX(low, rest); high = MIN(high, returnAt); }
+            else low = MAX(low, returnAt);
+        }
+    }
     NSInteger ms = nextBoundary(lines, index, position);
     // A ms on, past the truncation of `position` above.
     if (ms > 0) *wait = (ms + 1) / 1000.0;
-    if (index < 0) return nil;
+    if (index < 0) {
+        if (intervalStartMs) *intervalStartMs = low;
+        if (intervalEndMs) *intervalEndMs = high;
+        return nil;
+    }
     BOOL nextFarOff = index + 1 == (NSInteger)lines.count || lines[index + 1].start - position > SGKaraokeBreakMs;
-    if (position > lines[index].end + SGKaraokeBreakMs && nextFarOff) return nil;
+    if (position > lines[index].end + SGKaraokeBreakMs && nextFarOff) {
+        if (intervalStartMs) *intervalStartMs = low;
+        if (intervalEndMs) *intervalEndMs = high;
+        return nil;
+    }
     SGKaraokeLine *current = lines[index];
     BOOL wantTranslation = SGInt(SGKeyLockScreenLyricsLine, SGLockScreenLyricsLineOriginal) == SGLockScreenLyricsLineTranslation;
     // Translations wanted here: asked once a track and language, not every tick. Saved ones are synced first, so
@@ -220,24 +270,54 @@ static NSString *lineFor(NSDictionary *info, double elapsed, NSTimeInterval *wai
         NSUInteger shownIndex = 0;
         for (NSUInteger i = 0; i < pieces.count; i++) {
             NSInteger boundary = start + (NSInteger)i * (end - start) / (NSInteger)pieces.count;
-            if (boundary <= position) shownIndex = i;
-            else {
+            if (boundary <= position) {
+                shownIndex = i;
+                if (i > 0 && boundary > low) low = boundary;
+            } else {
+                if (boundary < high) high = boundary;
                 NSTimeInterval next = (boundary - position + 1) / 1000.0;
                 if (*wait < 0 || next < *wait) *wait = next;
                 break;
             }
         }
+        if (intervalStartMs) *intervalStartMs = low;
+        if (intervalEndMs) *intervalEndMs = high;
         return pieces[shownIndex];
     }
     // The larger of the line and its pronunciation, as the lyrics show them; the artist row has room for one.
     NSString *shown = nil;
+<<<<<<< HEAD
     for (NSArray<SGKaraokeWord *> *piece in piecesOf(SGLyricsShownLine(trackID, lines, index, NULL))) {
         if (!shown || piece.firstObject.start <= position) shown = textOf(piece);
         else {
+=======
+    static SGKaraokeLine *pieceLine;
+    static NSArray *pieceWords;
+    static NSArray<NSArray<SGKaraokeWord *> *> *pieces;
+    static NSArray<NSString *> *texts;
+    SGKaraokeLine *visible = SGLyricsShownLine(trackID, lines, index, NULL);
+    if (pieceLine != visible || pieceWords != visible.words) {
+        pieceLine = visible;
+        pieceWords = visible.words;
+        pieces = piecesOf(visible);
+        NSMutableArray *strings = [NSMutableArray arrayWithCapacity:pieces.count];
+        for (NSArray *piece in pieces) [strings addObject:textOf(piece)];
+        texts = strings;
+    }
+    for (NSUInteger i = 0; i < pieces.count; i++) {
+        NSArray<SGKaraokeWord *> *piece = pieces[i];
+        if (!shown || piece.firstObject.start <= position) {
+            if (shown && piece.firstObject.start > low) low = piece.firstObject.start;
+            shown = texts[i];
+        } else {
+            if (piece.firstObject.start < high) high = piece.firstObject.start;
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
             NSTimeInterval next = (piece.firstObject.start - position + 1) / 1000.0;
             if (*wait < 0 || next < *wait) *wait = next;
         }
     }
+    if (intervalStartMs) *intervalStartMs = low;
+    if (intervalEndMs) *intervalEndMs = high;
     return shown;
 }
 
@@ -278,28 +358,57 @@ static void lookIn(NSTimeInterval wait, double rate) {
     dispatch_source_set_timer(sg_timer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), DISPATCH_TIME_FOREVER, 10 * NSEC_PER_MSEC);
 }
 
+static void recordRowArmed(NSDictionary *info, NSUInteger infoRevision, NSInteger startMs, NSInteger endMs) {
+    SPTPlayerState *state = [(id<SPTPlayer>)SGKaraokePlayer() state];
+    BOOL matched = info[MPNowPlayingInfoPropertyElapsedPlaybackTime] != nil &&
+        [state.track.trackTitle isEqualToString:info[MPMediaItemPropertyTitle]];
+    NSString *track = matched ? SGKaraokePlayingTrack() : nil;
+    NSArray<SGKaraokeLine *> *lines = track ? SGKaraokeLinesForTrack(track) : nil;
+    NSInteger delayMs = SGKaraokeDelayMs();
+    @synchronized (sg_lock) {
+        sg_rowArmed = matched;
+        sg_armedInfoRevision = infoRevision;
+        sg_armedTrack = track;
+        sg_armedLines = lines;
+        sg_armedDelayMs = delayMs;
+        sg_armedStartMs = matched ? startMs : NSIntegerMin;
+        sg_armedEndMs = matched ? endMs : NSIntegerMax;
+    }
+}
+
 static void tick(BOOL force) {
     NSDictionary *info;
     SGRowClock clock;
+    NSUInteger infoRevision;
     @synchronized (sg_lock) {
         info = sg_spotifyInfo;
         clock = sg_clock;
+        infoRevision = sg_infoRevision;
     }
     NSDictionary *shown = info;
     NSString *line = nil;
     NSTimeInterval wait = -1;
+    NSInteger startMs = NSIntegerMin, endMs = NSIntegerMax;
     if (info[MPNowPlayingInfoPropertyElapsedPlaybackTime]) {
+<<<<<<< HEAD
         double elapsed = elapsedAt(clock, CFAbsoluteTimeGetCurrent());
         line = lineFor(info, elapsed, &wait);
         shown = withLine(info, line, elapsed, clock.rate);
+=======
+        elapsed = elapsedAt(clock, CFAbsoluteTimeGetCurrent());
+        line = lineFor(info, elapsed, &wait, &startMs, &endMs);
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     }
     // A queued setter must restore its latest snapshot even when the line is unchanged
     // (including nil), but refreshing a paused or empty snapshot never starts a timer.
     lookIn(wait, clock.rate);
+    recordRowArmed(info, infoRevision, startMs, endMs);
     if (!force && (line == sg_shownLine || [line isEqualToString:sg_shownLine])) return;
     sg_shownLine = line;
     sg_resending = YES;
-    MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo = shown;
+    SGNowPlayingSuppressInfoChange(^{
+        MPNowPlayingInfoCenter.defaultCenter.nowPlayingInfo = shown;
+    });
     sg_resending = NO;
 }
 
@@ -323,9 +432,11 @@ static void lookNow(void) {
     SGRowClock clock = {[info[MPNowPlayingInfoPropertyElapsedPlaybackTime] doubleValue], rate ? rate.doubleValue : 1, now};
     BOOL needsRefresh = !NSThread.isMainThread || !info[MPNowPlayingInfoPropertyElapsedPlaybackTime];
     BOOL enqueueRefresh = NO;
+    NSUInteger infoRevision;
     @synchronized (sg_lock) {
         sg_spotifyInfo = info;
         sg_clock = clock;
+        infoRevision = ++sg_infoRevision;
         if (needsRefresh && !sg_refreshPending) {
             sg_refreshPending = YES;
             enqueueRefresh = YES;
@@ -343,8 +454,10 @@ static void lookNow(void) {
     }
     double elapsed = clock.seconds;
     NSTimeInterval wait;
-    NSString *line = lineFor(info, elapsed, &wait);
+    NSInteger startMs, endMs;
+    NSString *line = lineFor(info, elapsed, &wait, &startMs, &endMs);
     lookIn(wait, clock.rate);
+    recordRowArmed(info, infoRevision, startMs, endMs);
     sg_shownLine = line;
     %orig(withLine(info, line, elapsed, clock.rate));
 }
@@ -365,11 +478,39 @@ static void lookNow(void) {
 - (void)playerStateDidReport:(SPTPlayerState *)state {
     NSString *title = state.track.trackTitle;
     BOOL paused = state.isPaused;
+<<<<<<< HEAD
     SGRowClock clock = {paused ? state.positionAsOfTimestamp : state.position, paused ? 0 : state.playbackSpeed, CFAbsoluteTimeGetCurrent()};
     @synchronized (sg_lock) {
         if (!sg_spotifyInfo[MPNowPlayingInfoPropertyElapsedPlaybackTime]) return;
         if ([title isEqual:sg_spotifyInfo[MPMediaItemPropertyTitle]] && isfinite(clock.seconds) && clock.seconds >= 0 &&
             isfinite(clock.rate) && clock.rate >= 0) sg_clock = clock;
+=======
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    SGRowClock clock = {paused ? state.positionAsOfTimestamp : state.position, paused ? 0 : state.playbackSpeed, now};
+    NSString *track = SGKaraokePlayingTrack();
+    NSArray *lines = track ? SGKaraokeLinesForTrack(track) : nil;
+    NSInteger delayMs = SGKaraokeDelayMs();
+    @synchronized (sg_lock) {
+        if (!sg_spotifyInfo[MPNowPlayingInfoPropertyElapsedPlaybackTime]) return;
+        if ([title isEqual:sg_spotifyInfo[MPMediaItemPropertyTitle]] && isfinite(clock.seconds) && clock.seconds >= 0 &&
+            isfinite(clock.rate) && clock.rate >= 0) {
+            BOOL sameSnapshot = sg_rowArmed && sg_armedInfoRevision == sg_infoRevision && sg_armedLines == lines &&
+                (sg_armedTrack == track || [sg_armedTrack isEqualToString:track]) && sg_armedDelayMs == delayMs;
+            if (sameSnapshot) {
+                if (paused && sg_clock.rate == 0 && sg_clock.seconds == clock.seconds) return;
+                NSInteger reportedPosition = (NSInteger)(clock.seconds * 1000) - delayMs;
+                BOOL inInterval = reportedPosition >= sg_armedStartMs && reportedPosition < sg_armedEndMs;
+                BOOL deadlineValid = sg_armedEndMs == NSIntegerMax ? !sg_timer
+                    : (sg_timer != nil && !dispatch_source_testcancel(sg_timer) && now < sg_due);
+                if (!paused && clock.rate > 0 && sg_clock.rate == clock.rate &&
+                    inInterval && deadlineValid &&
+                    fabs(clock.seconds - elapsedAt(sg_clock, now)) <= kRowClockDriftSeconds + kRowClockDriftEpsilonSeconds) return;
+            }
+            sg_clock = clock;
+        } else {
+            sg_rowArmed = NO;
+        }
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     }
     tick(NO);
 }

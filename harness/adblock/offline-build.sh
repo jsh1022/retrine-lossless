@@ -34,4 +34,7 @@ if [ -z "${REVIEW_REGRESSIONS:-}" ]; then
         -Wl,-exported_symbol,_SGTestSetAdmitted -Wl,-exported_symbol,_SGTestSetAdmissionObserver \
         -framework Foundation -o "$OUT/old/SpotifyAudioProbe.dylib"
     OLD_COMPANION=1 FAKE_PREMIUM=0 CFFIXED_USER_HOME="$OUT" "$OUT/offline-check" "$OUT/old/SpotifyAudioProbe.dylib"
+    if [ -z "${RECHECK_REGRESSIONS:-}" ]; then
+        sh offline-discovery-build.sh
+    fi
 fi

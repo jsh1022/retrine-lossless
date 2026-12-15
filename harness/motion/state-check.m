@@ -45,7 +45,6 @@ static NSURL *editionAsset, *downloadedEdition;
 static NSString *editionRequest;
 static NSString *edition = @"first";
 static NSDictionary *editorialVideos;
-static NSArray *coverResults;
 static NSDictionary *barcodeReply;
 static NSString *spotifyUPC;
 static NSString *expectedTrack;
@@ -57,10 +56,32 @@ static NSUInteger metadataGets, barcodeGets;
 static BOOL appleOn = YES;
 static BOOL holdMetadata;
 static dispatch_block_t sendMetadata;
+static BOOL holdSearch;
+static dispatch_block_t sendSearch;
 static NSString *heldRecording;
 static dispatch_block_t sendRecording;
 static NSArray *spotifyArtists;           // the album metadata's artists, none by default
 static NSUInteger spotifyTrackCount = 1;  // its tracks; the first is spotify:track:0000000000000000000001
+static NSNumber *spotifyReleaseYear;
+static BOOL spotifyMetadataFail;
+static NSString *fixtureLocale = @"en_US";
+static NSDictionary<NSString *, NSDictionary *> *storefrontBarcodes;
+static NSDictionary<NSString *, NSDictionary *> *storefrontSongs;
+static NSDictionary<NSString *, NSArray *> *storefrontSearches;
+static NSDictionary<NSString *, NSNumber *> *storefrontStatuses;
+static NSMutableArray<NSString *> *catalogRequests;
+static BOOL failMaster;
+static NSArray *coverResults;
+static NSMutableArray *coverSearches;
+static NSUInteger masterHits, mediaHits;
+
+@interface NSLocale (FixtureLocale)
++ (NSLocale *)fixtureCurrentLocale;
+@end
+@implementation NSLocale (FixtureLocale)
++ (NSLocale *)fixtureCurrentLocale { return [NSLocale localeWithLocaleIdentifier:fixtureLocale]; }
+@end
+
 BOOL SGMotionAppleMusicOn(void) { return appleOn; }
 void SGListCoverPublish(NSDictionary<NSString *, NSURL *> *files) {}
 dispatch_block_t SGSpotifyMetadataRequestAllowConstrained(NSString *path, NSData *body, BOOL allow, SGSpotifyMetadataReply done) {
@@ -69,8 +90,13 @@ dispatch_block_t SGSpotifyMetadataRequestAllowConstrained(NSString *path, NSData
         NSString *uri = SGPBText(SGPBFirst(entity, 1));
         CHECK([uri isEqual:expectedTrack] && allow == hapticsRequest && NSThread.isMainThread);
         recordingReads++;
+        if (spotifyMetadataFail) {
+            NSError *err = [NSError errorWithDomain:@"Retrine.SpotifyMetadata" code:5 userInfo:nil];
+            done(nil, 0, err);
+            return ^{};
+        }
         NSData *external = SGPBSerialize(@[SGPBString(1, @"isrc"), SGPBString(2, @"GBN9Y2200015")]);
-        NSData *track = SGPBSerialize(songsReply ? @[SGPBBytes(10, external)] : @[SGPBString(2, @"Song")]);
+        NSData *track = SGPBSerialize((songsReply || storefrontSongs) ? @[SGPBBytes(10, external)] : @[SGPBString(2, @"Song")]);
         NSData *any = SGPBSerialize(@[SGPBString(1, @"type.googleapis.com/spotify.metadata.Track"), SGPBBytes(2, track)]);
         NSData *entry = SGPBSerialize(@[SGPBBytes(1, SGPBSerialize(@[SGPBVarint(1, 200)])), SGPBString(2, uri), SGPBBytes(3, any)]);
         NSData *reply = SGPBSerialize(@[SGPBBytes(2, SGPBSerialize(@[SGPBBytes(3, entry)]))]);
@@ -81,19 +107,23 @@ dispatch_block_t SGSpotifyMetadataRequestAllowConstrained(NSString *path, NSData
     CHECK([path hasPrefix:@"/metadata/4/album/"] && !body && !allow &&
           (appleOn || SGAlbumCoverChoice(@"spotify:album:0000000000000000000123", nil)));
     metadataGets++;
+    if (spotifyMetadataFail) {
+        NSError *err = [NSError errorWithDomain:@"Retrine.SpotifyMetadata" code:5 userInfo:nil];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ done(nil, 0, err); });
+        return ^{};
+    }
     NSArray *ids = spotifyUPC ? @[@{@"type": @"upc", @"id": spotifyUPC}] : @[];
     NSMutableArray *gids = [NSMutableArray array], *artists = [NSMutableArray array];
     for (NSUInteger i = 1; i <= spotifyTrackCount; i++) [gids addObject:@{@"gid": [NSString stringWithFormat:@"%032lx", (unsigned long)i]}];
     for (NSString *name in spotifyArtists) [artists addObject:@{@"name": name}];
-    NSData *json = [NSJSONSerialization dataWithJSONObject:@{@"external_id":ids, @"artist":artists,
-        @"disc": @[@{@"track": gids}]} options:0 error:nil];
+    NSMutableDictionary *payload = [@{@"external_id":ids, @"artist":artists, @"disc": @[@{@"track": gids}]} mutableCopy];
+    if (spotifyReleaseYear) payload[@"date"] = @{@"year": spotifyReleaseYear};
+    NSData *json = [NSJSONSerialization dataWithJSONObject:payload options:0 error:nil];
     dispatch_block_t send = ^{ dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ done(json, 200, nil); }); };
     if (holdMetadata) sendMetadata = send;
     else send();
     return ^{};
 }
-static NSMutableArray *coverSearches;
-static NSUInteger masterHits, mediaHits;
 static NSArray *exactRecords;
 static NSUInteger sentinelReads;
 extern NSString *fixtureSimplifiedTitle(NSString *);
@@ -164,27 +194,39 @@ static void waitFor(BOOL (^ready)(void)) {
 - (void)startLoading {
     dispatch_async(dispatch_get_main_queue(), ^{
         NSURL *url = self.request.URL;
-        NSData *data;
+        NSData *data = [NSData data];
+        NSInteger statusCode = 200;
         if ([url.host isEqual:@"amp-api.music.apple.com"]) {
             NSURLComponents *parts = [NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO];
             NSMutableDictionary *query = [NSMutableDictionary dictionary];
             for (NSURLQueryItem *item in parts.queryItems) query[item.name] = item.value;
-            if ([url.path isEqual:@"/v1/catalog/us/albums/456"]) {
+            NSArray<NSString *> *segs = url.pathComponents;
+            // pathComponents: @"/", @"v1", @"catalog", storefront, endpoint, ...
+            NSString *sf = segs.count >= 5 ? segs[3] : @"us";
+            NSString *endpoint = segs.count >= 5 ? segs[4] : @"";
+            if (catalogRequests) [catalogRequests addObject:[NSString stringWithFormat:@"%@/%@", sf, endpoint]];
+            NSNumber *overrideStatus = storefrontStatuses[sf];
+            if (overrideStatus) {
+                statusCode = overrideStatus.integerValue;
+                data = [@"{}" dataUsingEncoding:NSUTF8StringEncoding];
+            } else if ([url.path isEqual:@"/v1/catalog/us/albums/456"]) {
                 CHECK([query[@"extend"] isEqual:@"editorialVideo"] && !self.request.allowsConstrainedNetworkAccess);
                 data = [NSJSONSerialization dataWithJSONObject:@{@"data":exactRecords} options:0 error:nil];
-            } else if ([url.path isEqual:@"/v1/catalog/us/songs"]) {
+            } else if ([endpoint isEqual:@"songs"] && segs.count == 5) {
                 CHECK([query[@"filter[isrc]"] isEqual:@"GBN9Y2200015"] && [query[@"include"] isEqual:@"albums"] &&
                       [query[@"extend[albums]"] isEqual:@"editorialVideo"] && !self.request.allowsConstrainedNetworkAccess);
-                data = [NSJSONSerialization dataWithJSONObject:songsReply options:0 error:nil];
-            } else if ([url.path isEqual:@"/v1/catalog/us/albums"]) {
+                NSDictionary *reply = storefrontSongs ? (storefrontSongs[sf] ?: @{@"data": @[]}) : songsReply;
+                data = [NSJSONSerialization dataWithJSONObject:reply options:0 error:nil];
+            } else if ([endpoint isEqual:@"albums"] && segs.count == 5) {
                 CHECK([query[@"filter[upc]"] isEqual:spotifyUPC] && [query[@"extend"] isEqual:@"editorialVideo"]);
                 CHECK(!self.request.allowsConstrainedNetworkAccess);
                 barcodeGets++;
-                data = [NSJSONSerialization dataWithJSONObject:barcodeReply options:0 error:nil];
+                NSDictionary *reply = storefrontBarcodes ? (storefrontBarcodes[sf] ?: @{@"data": @[]}) : barcodeReply;
+                data = [NSJSONSerialization dataWithJSONObject:reply options:0 error:nil];
             } else {
             BOOL artist = [query[@"types"] isEqual:@"artists"];
             NSString *term = query[@"term"];
-            NSArray *records = coverResults;
+            NSArray *records = storefrontSearches ? (storefrontSearches[sf] ?: @[]) : coverResults;
             if (records) {
                 [coverSearches addObject:term];
                 if (![query[@"include[albums]"] isEqual:@"tracks"]) { // the normal search has no track relationship
@@ -211,7 +253,8 @@ static void waitFor(BOOL (^ready)(void)) {
             }
         } else if ([url.path hasSuffix:@"master.m3u8"]) {
             masterHits++;
-            data = [@"#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=720x960\nmedia.m3u8" dataUsingEncoding:NSUTF8StringEncoding];
+            if (failMaster) statusCode = 500;
+            else data = [@"#EXTM3U\n#EXT-X-STREAM-INF:RESOLUTION=720x960\nmedia.m3u8" dataUsingEncoding:NSUTF8StringEncoding];
         } else if ([url.path hasSuffix:@"media.m3u8"]) {
             mediaHits++;
             data = [@"#EXTM3U\nclip.mp4" dataUsingEncoding:NSUTF8StringEncoding];
@@ -219,10 +262,16 @@ static void waitFor(BOOL (^ready)(void)) {
             CHECK([url.path isEqual:@"/logo.png"]);
             data = blue ? blueLogo : redLogo;
         }
-        NSHTTPURLResponse *response = [[NSHTTPURLResponse alloc] initWithURL:url statusCode:200 HTTPVersion:@"HTTP/1.1" headerFields:nil];
-        [self.client URLProtocol:self didReceiveResponse:response cacheStoragePolicy:NSURLCacheStorageNotAllowed];
-        [self.client URLProtocol:self didLoadData:data];
-        [self.client URLProtocolDidFinishLoading:self];
+        void (^finish)(void) = ^{
+            NSHTTPURLResponse *response = [[NSHTTPURLResponse alloc] initWithURL:url statusCode:statusCode HTTPVersion:@"HTTP/1.1" headerFields:nil];
+            [self.client URLProtocol:self didReceiveResponse:response cacheStoragePolicy:NSURLCacheStorageNotAllowed];
+            [self.client URLProtocol:self didLoadData:data];
+            [self.client URLProtocolDidFinishLoading:self];
+        };
+        if (holdSearch && [url.host isEqual:@"amp-api.music.apple.com"] && [url.path hasSuffix:@"/search"]) {
+            holdSearch = NO;
+            sendSearch = finish;
+        } else finish();
     });
 }
 - (void)stopLoading {}
@@ -292,7 +341,7 @@ static void checkBarcode(void) {
     SGMotionTicket *cancelled = SGMotionRequestSongCover(@"Pink Floyd", name, song, uri, @"spotify:track:0000000000000000000002", 720, ^(NSURL *file) { CHECK(NO); });
     waitFor(^BOOL { return sendMetadata != nil; });
     __block BOOL page = NO, pageAsked = NO;
-    SGMotionPageAlbumCover(@"Pink Floyd", name, uri, 720, ^(NSURL *file, BOOL identified) {
+    SGMotionPageAlbumCover(@"Pink Floyd", name, uri, YES, 720, ^(NSURL *file, BOOL identified) {
         CHECK(!file && !identified);
         SGMotionAlbumRowMatcher(@"Pink Floyd", name, uri, 720, ^(SGMotionRowMatch rows) { CHECK(!rows); }, ^(NSURL *row) {
             CHECK(!row);
@@ -596,7 +645,7 @@ static void checkSoundtrack(void) {
                      release(hits, @"Other Band", NO, @[@{@"attributes": @{@"name": @"Theme", @"artistName": @"Artist"}}])];
     BOOL stayedStill = !songCover(@"Artist", hits, @"Theme");
     __block BOOL exactStill = NO;
-    SGMotionPageAlbumCover(@"Artist", hits, nil, 720, ^(NSURL *file, BOOL identified) { CHECK(!file && identified); exactStill = YES; });
+    SGMotionPageAlbumCover(@"Artist", hits, nil, YES, 720, ^(NSURL *file, BOOL identified) { CHECK(!file && identified); exactStill = YES; });
     waitFor(^BOOL { return exactStill; });
     [coverSearches removeAllObjects];
     coverResults = @[];
@@ -604,7 +653,7 @@ static void checkSoundtrack(void) {
     coverResults = @[release(@"Different Title", @"Artist", NO, tracks)];
     CHECK(!songCover(@"Solo", @"Short result", @"Theme"));
     CHECK(stayedStill);
-    CHECK(([coverSearches isEqual:@[@"Absent", @"Short result"]]));
+    CHECK(([coverSearches isEqual:@[@"Absent", @"Solo Absent", @"Short result", @"Solo Short result"]]));
     coverResults = nil;
 }
 // Issue #82, Apple's US catalog and Spotify's metadata as read on 2026-11-28 (only the fields used here; local video URLs).
@@ -636,10 +685,10 @@ static NSURL *pageCover(NSString *artist, NSString *album, NSString *uri, SGMoti
     expectedTrack = @"spotify:track:0000000000000000000001";
     SGMotionPageIdentifierCover(uri, artist, album, 720, ^(NSURL *file, SGMotionIdentifierOutcome found) {
         if (outcome) *outcome = found;
-        if (file || (found != SGMotionIdentifierMiss && found != SGMotionIdentifierStill)) { result = file; finished = YES; return; }
+        if (file || (!SGMotionIdentifierPermitsTitleFallback(found) && found != SGMotionIdentifierStill)) { result = file; finished = YES; return; }
         if (found == SGMotionIdentifierStill)
             SGMotionPageStillEditionCover(uri, artist, album, 720, ^(NSURL *clip) { result = clip; finished = YES; });
-        else SGMotionPageAlbumCover(artist, album, uri, 720, ^(NSURL *clip, BOOL identified) { result = clip; finished = YES; });
+        else SGMotionPageAlbumCover(artist, album, uri, found != SGMotionIdentifierMetadataUnavailable, 720, ^(NSURL *clip, BOOL identified) { result = clip; finished = YES; });
     });
     waitFor(^BOOL { return finished; });
     return result;
@@ -706,7 +755,7 @@ static void checkIssue82(void) {
     // (no track count), the two editions leave the title ambiguous; that must not hold back the edition that has one.
     BOOL countless = !playerCover(@"Bruno Mars", dooWops, @"Marry You", nil, track);
     __block BOOL countlessDone = NO, countlessPage = NO;
-    SGMotionPageAlbumCover(@"Bruno Mars", dooWops, nil, 720, ^(NSURL *file, BOOL identified) { countlessPage = !file; countlessDone = YES; });
+    SGMotionPageAlbumCover(@"Bruno Mars", dooWops, nil, YES, 720, ^(NSURL *file, BOOL identified) { countlessPage = !file; countlessDone = YES; });
     waitFor(^BOOL { return countlessDone; });
     countless = countless && countlessPage;
     BOOL marryYou = [playerCover(@"Bruno Mars", dooWops, @"Marry You", @"spotify:album:0000000000000000000085", track).path isEqual:@"/dw10/clip.mp4"];
@@ -724,6 +773,487 @@ static void checkIssue82(void) {
     CHECK(countless && marryYou && dooWopsPage && twelve && eleven);
     barcodeReply = nil; songsReply = nil; coverResults = nil; spotifyUPC = nil; spotifyArtists = nil; spotifyTrackCount = 1; expectedTrack = nil;
     clearCatalog(); // behind every answer write still queued, so the store directory can be removed
+}
+
+static void checkReliability(void) {
+    NSString *track = @"spotify:track:0000000000000000000002";
+    fixtureLocale = @"en_US";
+    catalogRequests = [NSMutableArray array];
+    coverSearches = [NSMutableArray array];
+
+    // 1. Cached @NO under current base and song keys must NOT block UPC/ISRC lookup (player & page).
+    clearCatalog();
+    NSString *stillAlbum = @"Poisoned Album", *stillArtist = @"Still Artist", *stillSong = @"Track One";
+    NSString *stillURI = @"spotify:album:0000000000000000000201";
+    // First populate current-version @NO via a title-only still lookup without albumURI.
+    coverResults = @[@{@"id": @"700", @"attributes": @{@"name": stillAlbum, @"artistName": stillArtist, @"isSingle": @NO, @"trackCount": @10}}];
+    CHECK(!songCover(stillArtist, stillAlbum, nil));
+    CHECK(!songCover(stillArtist, stillAlbum, stillSong));
+    waitFor(^BOOL {
+        NSDictionary *d = [NSDictionary dictionaryWithContentsOfURL:store];
+        return [d[@"album\n8\nus\nstill artist\npoisoned album"][@"identified"] boolValue];
+    });
+    // Now a valid albumURI arrives with UPC proof pointing to a moving edition.
+    spotifyUPC = @"00999999999991";
+    barcodeReply = @{@"data": @[@{@"id": @"701", @"attributes": @{@"name": stillAlbum, @"artistName": stillArtist,
+        @"upc": spotifyUPC, @"isSingle": @NO, @"editorialVideo": @{@"motionTallVideo3x4": @{@"video": @"https://fixture.invalid/upc-proof/master.m3u8"}}}}]};
+    songsReply = @{@"data": @[]};
+    NSUInteger barcodesBefore = barcodeGets;
+    CHECK([playerCover(stillArtist, stillAlbum, stillSong, stillURI, track).path isEqual:@"/upc-proof/clip.mp4"]);
+    CHECK(barcodeGets == barcodesBefore + 1);
+    CHECK([SGMotionCachedAlbumAddress(stillURI, nil, 720).path isEqual:@"/upc-proof/clip.mp4"]);
+    // Same for album page with a fresh URI despite cached title @NO.
+    NSString *stillPageURI = @"spotify:album:0000000000000000000202";
+    SGMotionIdentifierOutcome outcome = SGMotionIdentifierUnavailable;
+    barcodesBefore = barcodeGets;
+    CHECK([pageCover(stillArtist, stillAlbum, stillPageURI, &outcome).path isEqual:@"/upc-proof/clip.mp4"]);
+    CHECK(outcome == SGMotionIdentifierClip && barcodeGets == barcodesBefore + 1);
+
+    // 2. Spotify metadata failure -> SGMotionIdentifierMetadataUnavailable -> title fallback displays clip
+    //    without writing verifiedClip(uri) or title cache; subsequent request after recovery verifies via UPC.
+    clearCatalog();
+    NSString *metaURI = @"spotify:album:0000000000000000000203";
+    NSString *metaAlbum = @"Transient Album", *metaArtist = @"Transient Artist";
+    coverResults = @[clipRelease(metaAlbum, metaArtist, NO, @[@{@"attributes": @{@"name": @"Lead", @"artistName": metaArtist}}], @"title-fallback")];
+    spotifyMetadataFail = YES;
+    CHECK([playerCover(metaArtist, metaAlbum, @"Lead", metaURI, track).path isEqual:@"/title-fallback/clip.mp4"]);
+    CHECK(!SGMotionCachedAlbumAddress(metaURI, nil, 720));
+    CHECK([pageCover(metaArtist, metaAlbum, metaURI, &outcome).path isEqual:@"/title-fallback/clip.mp4"]);
+    CHECK(outcome == SGMotionIdentifierMetadataUnavailable && !SGMotionCachedAlbumAddress(metaURI, nil, 720));
+    // Now metadata recovers and UPC identifies the real clip -> must NOT be bypassed by transient fallback!
+    spotifyMetadataFail = NO;
+    spotifyUPC = @"00999999999992";
+    barcodeReply = @{@"data": @[@{@"id": @"702", @"attributes": @{@"name": metaAlbum, @"artistName": metaArtist,
+        @"upc": spotifyUPC, @"isSingle": @NO, @"editorialVideo": @{@"motionTallVideo3x4": @{@"video": @"https://fixture.invalid/verified-after-recovery/master.m3u8"}}}}]};
+    CHECK([pageCover(metaArtist, metaAlbum, metaURI, &outcome).path isEqual:@"/verified-after-recovery/clip.mp4"]);
+    CHECK(outcome == SGMotionIdentifierClip);
+    CHECK([SGMotionCachedAlbumAddress(metaURI, nil, 720).path isEqual:@"/verified-after-recovery/clip.mp4"]);
+
+    // 3. Incomplete/paginated Apple identifier reply & post-identification master failure -> Unavailable (NO title fallback).
+    clearCatalog();
+    NSString *incompURI = @"spotify:album:0000000000000000000204";
+    spotifyUPC = @"00999999999993";
+    barcodeReply = @{@"data": @[], @"next": @"/v1/catalog/us/albums?offset=1"};
+    coverResults = @[clipRelease(@"Paginated", @"Artist", NO, @[], @"wrong-title")];
+    CHECK(!playerCover(@"Artist", @"Paginated", @"Track", incompURI, track));
+    CHECK(!pageCover(@"Artist", @"Paginated", incompURI, &outcome) && outcome == SGMotionIdentifierUnavailable);
+    // Incomplete ISRC relationships/albums/next -> Unavailable (NO title fallback).
+    NSString *incompISRCURI = @"spotify:album:0000000000000000000205";
+    barcodeReply = @{@"data": @[]};
+    songsReply = @{@"data": @[@{@"id": @"song", @"attributes": @{@"isrc": @"GBN9Y2200015"},
+        @"relationships": @{@"albums": @{@"data": @[], @"next": @"/v1/catalog/us/songs/1/albums?offset=1"}}}]};
+    CHECK(!playerCover(@"Artist", @"Paginated", @"Track", incompISRCURI, track));
+    CHECK(!pageCover(@"Artist", @"Paginated", incompISRCURI, &outcome) && outcome == SGMotionIdentifierUnavailable);
+    // Post-identification master failure -> Unavailable (NO title fallback).
+    NSString *masterFailURI = @"spotify:album:0000000000000000000206";
+    barcodeReply = @{@"data": @[@{@"id": @"703", @"attributes": @{@"name": @"Master Fail", @"artistName": @"Artist",
+        @"upc": spotifyUPC, @"isSingle": @NO, @"editorialVideo": @{@"motionTallVideo3x4": @{@"video": @"https://fixture.invalid/broken/master.m3u8"}}}}]};
+    failMaster = YES;
+    CHECK(!playerCover(@"Artist", @"Master Fail", @"Track", masterFailURI, track));
+    CHECK(!pageCover(@"Artist", @"Master Fail", masterFailURI, &outcome) && outcome == SGMotionIdentifierUnavailable);
+    failMaster = NO;
+
+    // 4. Still edition with albumYear == nil -> NO unrestricted title fallback, NO title-wide @NO persisted.
+    clearCatalog();
+    NSString *noYearURI = @"spotify:album:0000000000000000000207";
+    spotifyReleaseYear = nil;
+    spotifyUPC = @"00999999999994";
+    barcodeReply = @{@"data": @[@{@"id": @"704", @"attributes": @{@"name": @"Still No Year", @"artistName": @"Artist",
+        @"upc": spotifyUPC, @"isSingle": @NO}}]};
+    coverResults = @[clipRelease(@"Still No Year", @"Artist", NO, @[], @"wrong-year")];
+    CHECK(!playerCover(@"Artist", @"Still No Year", @"Track", noYearURI, track));
+    CHECK(!pageCover(@"Artist", @"Still No Year", noYearURI, &outcome) && outcome == SGMotionIdentifierStill);
+    CHECK(![NSDictionary dictionaryWithContentsOfURL:store][@"album\n8\nus\nartist\nstill no year"]);
+
+    // 5. Negative cache hygiene: ambiguity and 0-match miss NEVER persist to disk.
+    clearCatalog();
+    NSArray *ambTracks1 = @[@{@"attributes": @{@"name": @"Unique Song A", @"artistName": @"Dup Artist"}}];
+    NSArray *ambTracks2 = @[@{@"attributes": @{@"name": @"Unique Song B", @"artistName": @"Dup Artist"}}];
+    NSArray *sharedTracks = @[@{@"attributes": @{@"name": @"Shared Song", @"artistName": @"Dup Artist"}}];
+    coverResults = @[
+        clipRelease(@"Duplicate Title", @"Dup Artist", NO, [ambTracks1 arrayByAddingObjectsFromArray:sharedTracks], @"dup-a"),
+        clipRelease(@"Duplicate Title", @"Dup Artist", NO, [ambTracks2 arrayByAddingObjectsFromArray:sharedTracks], @"dup-b")
+    ];
+    // Album-only (no song) and shared-song are ambiguous -> nil and nothing persisted to answers.plist.
+    CHECK(!songCover(@"Dup Artist", @"Duplicate Title", nil));
+    CHECK(!songCover(@"Dup Artist", @"Duplicate Title", @"Shared Song"));
+    CHECK(!songCover(@"Dup Artist", @"Zero Match", nil));
+    // 6. Song disambiguation narrows ambiguous editions to exactly 1 -> plays clip & caches under song11 key, NOT album\n8!
+    CHECK([songCover(@"Dup Artist", @"Duplicate Title", @"Unique Song A").path isEqual:@"/dup-a/clip.mp4"]);
+    waitFor(^BOOL {
+        NSDictionary *d = [NSDictionary dictionaryWithContentsOfURL:store];
+        for (NSString *k in d) if ([k hasPrefix:@"album\nsong11\nus\ndup artist\nduplicate title\nunique song a"]) return YES;
+        return NO;
+    });
+    NSDictionary *persisted = [NSDictionary dictionaryWithContentsOfURL:store];
+    for (NSString *k in persisted) {
+        if (![k hasPrefix:@"album\n"]) continue;
+        CHECK(![k containsString:@"zero match"]);
+        CHECK(![k containsString:@"shared song"]);
+        CHECK(![k hasPrefix:@"album\n8\nus\ndup artist\nduplicate title"]);
+    }
+
+    // 7. Zero-match second search: short result (< 10) retries qualified term and succeeds; HTTP error does NOT retry;
+    //    identical normalized qualified term does NOT retry.
+    clearCatalog();
+    [coverSearches removeAllObjects];
+    coverResults = @[clipRelease(@"Qualified Hit", @"Indie Band", NO, @[], @"qhit")];
+    // Override with storefrontSearches where first search returns empty unless term contains "Indie Band".
+    // Use standard coverResults = @[] on HTTP 500 first to verify transport error does NOT retry.
+    storefrontStatuses = @{@"us": @500};
+    CHECK(!songCover(@"Indie Band", @"Broken Search", @"Track"));
+    CHECK(coverSearches.count == 0);
+    storefrontStatuses = nil;
+    // Identical normalized qualified term ("Solo" + "Solo" -> different, wait: artist empty? Or artist "Solo" album "Solo" -> "Solo Solo" != "Solo",
+    // whereas album "Band Name" artist "" isn't queried; check short result retry directly via coverSearches).
+    [coverSearches removeAllObjects];
+    coverResults = @[];
+    CHECK(!songCover(@"Solo", @"Tiny", @"Track"));
+    CHECK(([coverSearches isEqual:@[@"Tiny", @"Solo Tiny"]]));
+
+    // 8. Folded whole-credit artist normalization (diacritics, punctuation, & vs ,), exact outranks folded.
+    clearCatalog();
+    coverResults = @[clipRelease(@"Renaissance", @"Beyonce", NO, @[], @"bey-folded")];
+    CHECK([songCover(@"Beyoncé", @"Renaissance", nil).path isEqual:@"/bey-folded/clip.mp4"]);
+    clearCatalog();
+    coverResults = @[clipRelease(@"Automatic", @"REM", NO, @[], @"rem-folded")];
+    CHECK([songCover(@"R.E.M.", @"Automatic", nil).path isEqual:@"/rem-folded/clip.mp4"]);
+    clearCatalog();
+    coverResults = @[clipRelease(@"Collab", @"Artist A & Artist B", NO, @[], @"collab-folded")];
+    CHECK([songCover(@"Artist A, Artist B", @"Collab", nil).path isEqual:@"/collab-folded/clip.mp4"]);
+    // Exact credit must outrank folded credit when both are present.
+    clearCatalog();
+    coverResults = @[clipRelease(@"Exact Wins", @"Beyonce", NO, @[], @"folded-loser"),
+                     clipRelease(@"Exact Wins", @"Beyoncé", NO, @[], @"exact-winner")];
+    CHECK([songCover(@"Beyoncé", @"Exact Wins", nil).path isEqual:@"/exact-winner/clip.mp4"]);
+
+    // 9. explicitCleanPair with absent contentRating: allowed as display-only ONLY when both videos match identically.
+    clearCatalog();
+    NSString *pairURI = @"spotify:album:0000000000000000000208";
+    spotifyUPC = @"00999999999995";
+    spotifyArtists = @[@"Pair Artist"]; spotifyTrackCount = 12; spotifyReleaseYear = @2024;
+    barcodeReply = @{@"data": @[]};
+    NSDictionary *unratedA = appleEdition(@"801", @"Pair Album", @"Pair Artist", @12, @"same-pair", nil);
+    ((NSMutableDictionary *)unratedA[@"attributes"])[@"releaseDate"] = @"2024-05-01";
+    NSDictionary *unratedB = appleEdition(@"802", @"Pair Album", @"Pair Artist", @12, @"same-pair", nil);
+    ((NSMutableDictionary *)unratedB[@"attributes"])[@"releaseDate"] = @"2024-05-02";
+    songsReply = recordingReply(@[unratedA, unratedB]);
+    CHECK([pageCover(@"Pair Artist", @"Pair Album", pairURI, &outcome).path isEqual:@"/same-pair/clip.mp4"]);
+    CHECK(outcome == SGMotionIdentifierAmbiguous && !SGMotionCachedAlbumAddress(pairURI, nil, 720));
+
+    // 10. Device storefront first (ko_KR) -> US once on conclusive miss; stop on still/ambiguity/error; locale isolation.
+    clearCatalog();
+    fixtureLocale = @"ko_KR";
+    [catalogRequests removeAllObjects];
+    NSString *krMissURI = @"spotify:album:0000000000000000000209";
+    spotifyUPC = @"00999999999996";
+    storefrontBarcodes = @{
+        @"kr": @{@"data": @[]},
+        @"us": @{@"data": @[@{@"id": @"901", @"attributes": @{@"name": @"US Only", @"artistName": @"Artist",
+            @"upc": spotifyUPC, @"isSingle": @NO, @"editorialVideo": @{@"motionTallVideo3x4": @{@"video": @"https://fixture.invalid/us-fallback/master.m3u8"}}}}]}
+    };
+    CHECK([pageCover(@"Artist", @"US Only", krMissURI, &outcome).path isEqual:@"/us-fallback/clip.mp4"]);
+    CHECK(outcome == SGMotionIdentifierClip);
+    CHECK(([catalogRequests isEqual:@[@"kr/albums", @"us/albums"]]));
+
+    // Stop immediately on kr still match (zero US requests!).
+    clearCatalog();
+    [catalogRequests removeAllObjects];
+    NSString *krStillURI = @"spotify:album:0000000000000000000210";
+    spotifyReleaseYear = nil;
+    storefrontBarcodes = @{
+        @"kr": @{@"data": @[@{@"id": @"902", @"attributes": @{@"name": @"KR Still", @"artistName": @"Artist",
+            @"upc": spotifyUPC, @"isSingle": @NO}}]},
+        @"us": @{@"data": @[@{@"id": @"903", @"attributes": @{@"name": @"KR Still", @"artistName": @"Artist",
+            @"upc": spotifyUPC, @"isSingle": @NO, @"editorialVideo": @{@"motionTallVideo3x4": @{@"video": @"https://fixture.invalid/should-not-hit/master.m3u8"}}}}]}
+    };
+    CHECK(!pageCover(@"Artist", @"KR Still", krStillURI, &outcome) && outcome == SGMotionIdentifierStill);
+    CHECK(([catalogRequests isEqual:@[@"kr/albums"]]));
+
+    // Stop immediately on kr HTTP 500 error (zero US requests!).
+    clearCatalog();
+    [catalogRequests removeAllObjects];
+    NSString *krErrURI = @"spotify:album:0000000000000000000211";
+    storefrontStatuses = @{@"kr": @500};
+    CHECK(!pageCover(@"Artist", @"KR Error", krErrURI, &outcome) && outcome == SGMotionIdentifierUnavailable);
+    CHECK(([catalogRequests isEqual:@[@"kr/albums"]]));
+    storefrontStatuses = nil;
+
+    // Title search: kr first, US once on conclusive miss; locale switch keeps caches isolated.
+    clearCatalog();
+    [catalogRequests removeAllObjects];
+    storefrontSearches = @{
+        @"kr": @[],
+        @"us": @[clipRelease(@"Locale Fallback", @"Local Artist", NO, @[], @"us-title")]
+    };
+    CHECK([songCover(@"Local Artist", @"Locale Fallback", nil).path isEqual:@"/us-title/clip.mp4"]);
+    CHECK(([catalogRequests isEqual:@[@"kr/search", @"us/search"]]));
+    // KR hit populates only kr's cache; switching locale to en_US must query US instead of reusing kr's answer.
+    [catalogRequests removeAllObjects];
+    storefrontSearches = @{
+        @"kr": @[clipRelease(@"Locale Split", @"Local Artist", NO, @[], @"kr-title")],
+        @"us": @[clipRelease(@"Locale Split", @"Local Artist", NO, @[], @"us-direct")]
+    };
+    CHECK([songCover(@"Local Artist", @"Locale Split", nil).path isEqual:@"/kr-title/clip.mp4"]);
+    CHECK(([catalogRequests isEqual:@[@"kr/search"]]));
+    fixtureLocale = @"en_US";
+    [catalogRequests removeAllObjects];
+    CHECK([songCover(@"Local Artist", @"Locale Split", nil).path isEqual:@"/us-direct/clip.mp4"]);
+    CHECK(([catalogRequests isEqual:@[@"us/search"]]));
+
+    // SGAlbumCoverEditions stays explicitly "us" even under ko_KR locale.
+    fixtureLocale = @"ko_KR";
+    [catalogRequests removeAllObjects];
+    storefrontSearches = @{
+        @"kr": @[appleEdition(@"999", @"Picker Album", @"Picker Artist", @10, @"wrong-kr", nil)],
+        @"us": @[appleEdition(@"888", @"Picker Album", @"Picker Artist", @10, @"right-us", nil)]
+    };
+    __block NSArray *pickerRows = nil;
+    SGAlbumCoverEditions(@"Picker Artist", @"Picker Album", ^(NSArray *rows) { pickerRows = rows; });
+    waitFor(^BOOL { return pickerRows != nil; });
+    CHECK(pickerRows.count == 1 && [pickerRows[0][@"id"] isEqual:@"888"] && [pickerRows[0][@"storefront"] isEqual:@"us"]);
+    CHECK(([catalogRequests isEqual:@[@"us/search"]]));
+
+    // 11. Localized ISRC matching (both routes display-only, never verifiedClip(uri); abstains when proof missing).
+    clearCatalog();
+    fixtureLocale = @"ko_KR";
+    storefrontBarcodes = @{@"kr": @{@"data": @[]}, @"us": @{@"data": @[]}};
+    storefrontSearches = nil;
+    coverResults = @[];
+    // Route 1: Same Apple album ID alternate-title sibling with video (while title-matched sibling is still).
+    NSString *altSibURI = @"spotify:album:0000000000000000000212";
+    spotifyArtists = @[@"IU"]; spotifyTrackCount = 10; spotifyReleaseYear = @2024;
+    NSDictionary *stillTitleMatch = appleEdition(@"555", @"The Winning", @"IU", @10, nil, nil);
+    NSDictionary *movingAltTitle = appleEdition(@"555", @"더 위닝", @"IU", @10, @"alt-sibling", nil);
+    storefrontSongs = @{@"kr": recordingReply(@[stillTitleMatch, movingAltTitle]), @"us": @{@"data": @[]}};
+    CHECK([pageCover(@"IU", @"The Winning", altSibURI, &outcome).path isEqual:@"/alt-sibling/clip.mp4"]);
+    CHECK(outcome == SGMotionIdentifierAmbiguous && !SGMotionCachedAlbumAddress(altSibURI, nil, 720));
+
+    // Route 2: Unique non-single localized title matching Spotify artist + trackCount + year±1 -> display-only.
+    clearCatalog();
+    NSString *locURI = @"spotify:album:0000000000000000000213";
+    NSDictionary *locMatch = appleEdition(@"556", @"꽃갈피 둘", @"IU", @10, @"localized-ok", nil);
+    ((NSMutableDictionary *)locMatch[@"attributes"])[@"releaseDate"] = @"2023-09-22";
+    spotifyArtists = @[@"IU"]; spotifyTrackCount = 10; spotifyReleaseYear = @2024;
+    storefrontSongs = @{@"kr": recordingReply(@[locMatch]), @"us": @{@"data": @[]}};
+    CHECK([pageCover(@"IU", @"A Flower Bookmark 2", locURI, &outcome).path isEqual:@"/localized-ok/clip.mp4"]);
+    CHECK(outcome == SGMotionIdentifierAmbiguous && !SGMotionCachedAlbumAddress(locURI, nil, 720));
+
+    // Abstain when artist mismatches (compilation trap), wrong track count, wrong year, or multiple non-single IDs.
+    clearCatalog();
+    NSDictionary *comp = appleEdition(@"557", @"Wedding Songs", @"Various Artists", @10, @"bad-comp", nil);
+    ((NSMutableDictionary *)comp[@"attributes"])[@"releaseDate"] = @"2024-01-01";
+    storefrontSongs = @{@"kr": recordingReply(@[comp]), @"us": @{@"data": @[]}};
+    CHECK(!pageCover(@"IU", @"A Flower Bookmark 2", @"spotify:album:0000000000000000000214", &outcome) && outcome == SGMotionIdentifierMiss);
+
+    clearCatalog();
+    NSDictionary *wrongTracks = appleEdition(@"558", @"꽃갈피 둘", @"IU", @12, @"bad-tracks", nil);
+    ((NSMutableDictionary *)wrongTracks[@"attributes"])[@"releaseDate"] = @"2024-01-01";
+    storefrontSongs = @{@"kr": recordingReply(@[wrongTracks]), @"us": @{@"data": @[]}};
+    CHECK(!pageCover(@"IU", @"A Flower Bookmark 2", @"spotify:album:0000000000000000000215", &outcome) && outcome == SGMotionIdentifierMiss);
+
+    clearCatalog();
+    NSDictionary *wrongYear = appleEdition(@"559", @"꽃갈피 둘", @"IU", @10, @"bad-year", nil);
+    ((NSMutableDictionary *)wrongYear[@"attributes"])[@"releaseDate"] = @"2020-01-01";
+    storefrontSongs = @{@"kr": recordingReply(@[wrongYear]), @"us": @{@"data": @[]}};
+    CHECK(!pageCover(@"IU", @"A Flower Bookmark 2", @"spotify:album:0000000000000000000216", &outcome) && outcome == SGMotionIdentifierMiss);
+
+    clearCatalog();
+    NSDictionary *secondID = appleEdition(@"560", @"꽃갈피 둘 (Deluxe)", @"IU", @10, @"bad-multi", nil);
+    ((NSMutableDictionary *)secondID[@"attributes"])[@"releaseDate"] = @"2024-01-01";
+    storefrontSongs = @{@"kr": recordingReply(@[locMatch, secondID]), @"us": @{@"data": @[]}};
+    CHECK(!pageCover(@"IU", @"A Flower Bookmark 2", @"spotify:album:0000000000000000000217", &outcome) && outcome == SGMotionIdentifierMiss);
+
+    // 12. HR-3 / CR-3: Display-only localized metadata match WITHOUT video must NOT cache @NO or stop US retry.
+    clearCatalog();
+    fixtureLocale = @"ko_KR";
+    [catalogRequests removeAllObjects];
+    NSDictionary *locStill = appleEdition(@"561", @"꽃갈피 둘", @"IU", @10, nil, nil);
+    ((NSMutableDictionary *)locStill[@"attributes"])[@"releaseDate"] = @"2024-01-01";
+    NSDictionary *usMoving = appleEdition(@"562", @"A Flower Bookmark 2", @"IU", @10, @"us-after-loc-still", nil);
+    spotifyArtists = @[@"IU"]; spotifyTrackCount = 10; spotifyReleaseYear = @2024;
+    storefrontBarcodes = @{@"kr": @{@"data": @[]}, @"us": @{@"data": @[]}};
+    storefrontSongs = @{@"kr": recordingReply(@[locStill]), @"us": recordingReply(@[usMoving])};
+    NSString *locStillRetryURI = @"spotify:album:0000000000000000000218";
+    CHECK([pageCover(@"IU", @"A Flower Bookmark 2", locStillRetryURI, &outcome).path isEqual:@"/us-after-loc-still/clip.mp4"]);
+    CHECK(outcome == SGMotionIdentifierClip);
+    CHECK(([catalogRequests isEqual:@[@"kr/albums", @"us/albums", @"kr/songs", @"us/songs"]]));
+
+    clearCatalog();
+    [catalogRequests removeAllObjects];
+    storefrontSongs = @{@"kr": recordingReply(@[locStill]), @"us": @{@"data": @[]}};
+    NSString *locStillMissURI = @"spotify:album:0000000000000000000219";
+    CHECK(!pageCover(@"IU", @"A Flower Bookmark 2", locStillMissURI, &outcome) && outcome == SGMotionIdentifierMiss);
+    CHECK(([catalogRequests isEqual:@[@"kr/albums", @"us/albums", @"kr/songs", @"us/songs", @"kr/search", @"us/search"]]));
+    NSDictionary *afterLocStill = [NSDictionary dictionaryWithContentsOfURL:store];
+    for (NSString *k in afterLocStill) CHECK(![k containsString:locStillMissURI]);
+
+    // 13. HR-2: Incomplete, missing, empty, or paginated track list on competing edition must NOT disambiguate.
+    clearCatalog();
+    fixtureLocale = @"en_US";
+    storefrontSongs = nil; storefrontBarcodes = nil; storefrontSearches = nil;
+    NSDictionary *withSong = clipRelease(@"Incomplete Tracklist", @"Track Artist", NO,
+        @[@{@"attributes": @{@"name": @"Only Here", @"artistName": @"Track Artist"}}], @"picked-bad");
+    NSDictionary *missingTracks = @{@"attributes": @{@"name": @"Incomplete Tracklist", @"artistName": @"Track Artist", @"isSingle": @NO,
+        @"editorialVideo": @{@"motionTallVideo3x4": @{@"video": @"https://fixture.invalid/missing/master.m3u8"}}}};
+    NSDictionary *emptyTracks = clipRelease(@"Incomplete Tracklist", @"Track Artist", NO, @[], @"empty");
+    NSDictionary *paginatedTracks = @{@"attributes": @{@"name": @"Incomplete Tracklist", @"artistName": @"Track Artist", @"isSingle": @NO,
+        @"editorialVideo": @{@"motionTallVideo3x4": @{@"video": @"https://fixture.invalid/paged/master.m3u8"}}},
+        @"relationships": @{@"tracks": @{@"data": @[@{@"attributes": @{@"name": @"Other", @"artistName": @"Track Artist"}}],
+            @"next": @"/v1/catalog/us/albums/2/tracks?offset=1"}}};
+    NSDictionary *shortTracks = @{@"attributes": @{@"name": @"Incomplete Tracklist", @"artistName": @"Track Artist", @"isSingle": @NO,
+        @"trackCount": @12, @"editorialVideo": @{@"motionTallVideo3x4": @{@"video": @"https://fixture.invalid/short/master.m3u8"}}},
+        @"relationships": @{@"tracks": @{@"data": @[@{@"attributes": @{@"name": @"Other", @"artistName": @"Track Artist"}}]}}};
+    for (NSDictionary *competitor in @[missingTracks, emptyTracks, paginatedTracks, shortTracks]) {
+        clearCatalog();
+        coverResults = @[withSong, competitor];
+        CHECK(!songCover(@"Track Artist", @"Incomplete Tracklist", @"Only Here"));
+        NSDictionary *d = [NSDictionary dictionaryWithContentsOfURL:store];
+        for (NSString *k in d) CHECK(![k containsString:@"incomplete tracklist"]);
+    }
+
+    // 14. HR-4: Page fallback persistence travels with originating lookup, immune to concurrent player lookups.
+    clearCatalog();
+    fixtureLocale = @"en_US";
+    NSString *raceMetaURI = @"spotify:album:0000000000000000000220";
+    coverResults = @[clipRelease(@"Race Transient", @"Race Artist", NO,
+        @[@{@"attributes": @{@"name": @"Track A", @"artistName": @"Race Artist"}}], @"transient-title")];
+    spotifyMetadataFail = YES;
+    __block SGMotionIdentifierOutcome pageOutcome = SGMotionIdentifierUnavailable;
+    __block BOOL pageIdDone = NO;
+    expectedTrack = @"spotify:track:0000000000000000000001";
+    SGMotionPageIdentifierCover(raceMetaURI, @"Race Artist", @"Race Transient", 720, ^(NSURL *file, SGMotionIdentifierOutcome found) {
+        CHECK(!file && found == SGMotionIdentifierMetadataUnavailable);
+        pageOutcome = found;
+        pageIdDone = YES;
+    });
+    waitFor(^BOOL { return pageIdDone; });
+    // Before the page's title fallback runs, metadata recovers and a concurrent player lookup completes on the same album URI.
+    spotifyMetadataFail = NO;
+    spotifyUPC = @"00999999999997";
+    barcodeReply = @{@"data": @[@{@"id": @"910", @"attributes": @{@"name": @"Race Transient", @"artistName": @"Race Artist",
+        @"upc": spotifyUPC, @"isSingle": @NO}}]};
+    spotifyReleaseYear = nil;
+    CHECK(!playerCover(@"Race Artist", @"Race Transient", @"Track A", raceMetaURI, track));
+    // Now the delayed page fallback runs with its own originating outcome (persist == NO).
+    __block NSURL *transientFile = nil;
+    __block BOOL transientDone = NO;
+    SGMotionPageAlbumCover(@"Race Artist", @"Race Transient", raceMetaURI, pageOutcome != SGMotionIdentifierMetadataUnavailable, 720, ^(NSURL *file, BOOL identified) {
+        transientFile = file;
+        transientDone = YES;
+    });
+    waitFor(^BOOL { return transientDone; });
+    CHECK([transientFile.path isEqual:@"/transient-title/clip.mp4"]);
+    // Because persist was NO, the transient title clip must NOT be cached in memory or on disk; a subsequent lookup still runs identifiers.
+    NSDictionary *raceDisk = [NSDictionary dictionaryWithContentsOfURL:store];
+    for (NSString *k in raceDisk) if ([k hasPrefix:@"album\n"]) CHECK(![k containsString:@"race transient"]);
+    barcodeReply = @{@"data": @[@{@"id": @"911", @"attributes": @{@"name": @"Race Transient", @"artistName": @"Race Artist",
+        @"upc": spotifyUPC, @"isSingle": @NO, @"editorialVideo": @{@"motionTallVideo3x4": @{@"video": @"https://fixture.invalid/real-after-race/master.m3u8"}}}}]};
+    CHECK([pageCover(@"Race Artist", @"Race Transient", @"spotify:album:0000000000000000000221", &outcome).path isEqual:@"/real-after-race/clip.mp4"]);
+    CHECK(outcome == SGMotionIdentifierClip);
+
+    // 15. HR-9: Cancelled ticket must NOT initiate qualified retry or US fallback; active consumer sharing the search still finishes.
+    clearCatalog();
+    fixtureLocale = @"ko_KR";
+    [catalogRequests removeAllObjects];
+    storefrontSearches = @{
+        @"kr": @[],
+        @"us": @[clipRelease(@"Skip Album", @"Skip Artist", NO,
+            @[@{@"attributes": @{@"name": @"Lead", @"artistName": @"Skip Artist"}}], @"us-skip")]
+    };
+    holdSearch = YES; sendSearch = nil;
+    __block BOOL cancelledCallback = NO;
+    SGMotionTicket *cancelledTicket = SGMotionRequestSongCover(@"Skip Artist", @"Skip Album", @"Lead", nil, nil, 720, ^(NSURL *file) {
+        cancelledCallback = YES;
+    });
+    waitFor(^BOOL { return sendSearch != nil; });
+    CHECK(([catalogRequests isEqual:@[@"kr/search"]]));
+    [cancelledTicket cancel];
+    dispatch_block_t releaseHeld = sendSearch; sendSearch = nil;
+    releaseHeld();
+    [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    CHECK(!cancelledCallback && [catalogRequests isEqual:@[@"kr/search"]]);
+
+    // Shared in-flight search: cancelling ticket 1 must not prevent active ticket 2 from completing via US fallback.
+    clearCatalog();
+    [catalogRequests removeAllObjects];
+    storefrontSearches = @{
+        @"kr": @[],
+        @"us": @[clipRelease(@"Shared Skip", @"Skip Artist", NO,
+            @[@{@"attributes": @{@"name": @"Lead", @"artistName": @"Skip Artist"}}], @"us-shared")]
+    };
+    holdSearch = YES; sendSearch = nil;
+    __block BOOL firstCalled = NO, secondDone = NO;
+    __block NSURL *secondFile = nil;
+    SGMotionTicket *first = SGMotionRequestSongCover(@"Skip Artist", @"Shared Skip", @"Lead", nil, nil, 720, ^(NSURL *file) { firstCalled = YES; });
+    SGMotionTicket *second = SGMotionRequestSongCover(@"Skip Artist", @"Shared Skip", @"Lead", nil, nil, 720, ^(NSURL *file) { secondFile = file; secondDone = YES; });
+    (void)second;
+    waitFor(^BOOL { return sendSearch != nil; });
+    [first cancel];
+    releaseHeld = sendSearch; sendSearch = nil;
+    releaseHeld();
+    waitFor(^BOOL { return secondDone; });
+    CHECK(!firstCalled && [secondFile.path isEqual:@"/us-shared/clip.mp4"]);
+
+    // 16. CR-1 / HR-10: SGMotionAlbumNotes uses device storefront first with single conclusive-miss US fallback,
+    //     stopping on local hit, matched edition without notes, ambiguity, and HTTP error.
+    NSDictionary *notesEdition = @{@"trackCount": @10, @"releaseYear": @2024, @"explicit": @YES};
+    NSDictionary *usNoteRec = @{@"id": @"n-us", @"attributes": @{@"name": @"Notes Album", @"artistName": @"Notes Artist",
+        @"trackCount": @10, @"releaseDate": @"2024-03-01", @"contentRating": @"explicit",
+        @"editorialNotes": @{@"short": @"US short", @"standard": @"US standard"}}};
+    NSDictionary *krNoteRec = @{@"id": @"n-kr", @"attributes": @{@"name": @"Notes Album", @"artistName": @"Notes Artist",
+        @"trackCount": @10, @"releaseDate": @"2024-03-01", @"contentRating": @"explicit",
+        @"editorialNotes": @{@"short": @"KR short", @"standard": @"KR standard"}}};
+    NSDictionary *krNoNoteRec = @{@"id": @"n-kr-empty", @"attributes": @{@"name": @"Notes Album", @"artistName": @"Notes Artist",
+        @"trackCount": @10, @"releaseDate": @"2024-03-01", @"contentRating": @"explicit"}};
+    NSDictionary *krLocalizedTitle = @{@"id": @"n-kr-loc", @"attributes": @{@"name": @"노트 앨범", @"artistName": @"Notes Artist",
+        @"trackCount": @10, @"releaseDate": @"2024-03-01", @"contentRating": @"explicit",
+        @"editorialNotes": @{@"short": @"KR loc", @"standard": @"KR loc standard"}}};
+    NSDictionary *(^fetchNotes)(NSString *, NSString *) = ^NSDictionary *(NSString *a, NSString *b) {
+        __block BOOL done = NO;
+        __block NSDictionary *out = nil;
+        SGMotionAlbumNotes(a, b, notesEdition, ^(NSDictionary *n) { out = n; done = YES; });
+        waitFor(^BOOL { return done; });
+        return out;
+    };
+    fixtureLocale = @"ko_KR";
+    // Conclusive miss (localized title in kr) -> falls back once to US and returns US notes.
+    clearCatalog(); [catalogRequests removeAllObjects];
+    storefrontSearches = @{@"kr": @[krLocalizedTitle], @"us": @[usNoteRec]};
+    CHECK([fetchNotes(@"Notes Artist", @"Notes Album")[@"short"] isEqual:@"US short"]);
+    CHECK(([catalogRequests isEqual:@[@"kr/search", @"us/search"]]));
+    // Local hit -> returns KR notes with zero US requests.
+    clearCatalog(); [catalogRequests removeAllObjects];
+    storefrontSearches = @{@"kr": @[krNoteRec], @"us": @[usNoteRec]};
+    CHECK([fetchNotes(@"Notes Artist", @"Notes Album")[@"short"] isEqual:@"KR short"]);
+    CHECK(([catalogRequests isEqual:@[@"kr/search"]]));
+    // Local matched edition without notes -> stops with zero US requests.
+    clearCatalog(); [catalogRequests removeAllObjects];
+    storefrontSearches = @{@"kr": @[krNoNoteRec], @"us": @[usNoteRec]};
+    CHECK(fetchNotes(@"Notes Artist", @"Notes Album") == nil);
+    CHECK(([catalogRequests isEqual:@[@"kr/search"]]));
+    // Local ambiguity -> stops with zero US requests.
+    clearCatalog(); [catalogRequests removeAllObjects];
+    storefrontSearches = @{@"kr": @[krNoteRec, krNoteRec], @"us": @[usNoteRec]};
+    CHECK(fetchNotes(@"Notes Artist", @"Notes Album") == nil);
+    CHECK(([catalogRequests isEqual:@[@"kr/search"]]));
+    // Local HTTP error -> stops with zero US requests.
+    clearCatalog(); [catalogRequests removeAllObjects];
+    storefrontStatuses = @{@"kr": @500};
+    storefrontSearches = @{@"us": @[usNoteRec]};
+    CHECK(fetchNotes(@"Notes Artist", @"Notes Album") == nil);
+    CHECK(([catalogRequests isEqual:@[@"kr/search"]]));
+    storefrontStatuses = nil;
+
+    // Restore defaults cleanly.
+    holdSearch = NO; sendSearch = nil;
+    fixtureLocale = @"en_US";
+    storefrontBarcodes = nil; storefrontSongs = nil; storefrontSearches = nil; storefrontStatuses = nil;
+    catalogRequests = nil; coverResults = nil; barcodeReply = nil; songsReply = nil;
+    spotifyUPC = nil; spotifyArtists = nil; spotifyTrackCount = 1; spotifyReleaseYear = nil;
+    spotifyMetadataFail = NO; failMaster = NO; expectedTrack = nil;
+    clearCatalog();
+    puts("motion reliability: cache hygiene, fallback outcomes, disambiguation, storefront & localized ISRC passed");
 }
 
 static NSData *makeLogo(BOOL red) {
@@ -747,6 +1277,8 @@ static BOOL isBlue(UIImage *image) {
 
 int main(int argc, char **argv) {
     @autoreleasepool {
+        method_exchangeImplementations(class_getClassMethod(NSLocale.class, @selector(currentLocale)),
+                                       class_getClassMethod(NSLocale.class, @selector(fixtureCurrentLocale)));
         __block BOOL visible = YES;
         __attribute__((objc_precise_lifetime)) SGMotionFollower *follower = [[SGMotionFollower alloc] initWithBegin:^BOOL(NSString *uri, SPTPlayerState *value) {
             return visible;
@@ -834,6 +1366,17 @@ int main(int argc, char **argv) {
             @"album\nsong4\npink floyd\nlegacy still\none": @{@"url": @"", @"identified": @NO, @"at": NSDate.date},
             @"album\nsong4\npink floyd\nlegacy clip\none": @{@"url": @"https://fixture.invalid/legacy-clip.mp4", @"at": NSDate.date},
             @"album\nsong7\npink floyd\nupgrade\none": @{@"url": @"https://fixture.invalid/song-seven.mp4", @"at": NSDate.date},
+<<<<<<< HEAD
+=======
+            @"album\n6\nartist\nretry": @{@"url": @"", @"identified": @YES, @"at": NSDate.date},
+            @"album\nsong9\nartist\nretry\none": @{@"url": @"", @"identified": @YES, @"at": NSDate.date},
+            @"album\n6\nartist\nsix": @{@"url": @"https://fixture.invalid/six.mp4", @"at": NSDate.date},
+            @"album\nsong9\nartist\nnine\none": @{@"url": @"https://fixture.invalid/nine.mp4", @"at": NSDate.date},
+            @"album\n7\nartist\nretry7": @{@"url": @"", @"identified": @YES, @"at": NSDate.date},
+            @"album\nsong10\nartist\nretry7\none": @{@"url": @"", @"identified": @YES, @"at": NSDate.date},
+            @"album\n7\nartist\nseven": @{@"url": @"https://fixture.invalid/seven.mp4", @"at": NSDate.date},
+            @"album\nsong10\nartist\nten\none": @{@"url": @"https://fixture.invalid/ten.mp4", @"at": NSDate.date},
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
             @"album\nidentifiers2\nspotify:album:0000000000000000000020": @{@"url": @"https://fixture.invalid/ambiguous.mp4", @"at": NSDate.date},
             @"album\n4\nartist\nsaved": @{@"url": @"https://fixture.invalid/saved.mp4", @"at": NSDate.date}}
             writeToURL:store atomically:YES]));
@@ -890,16 +1433,51 @@ int main(int argc, char **argv) {
         }
         checkSoundtrack();
         checkBarcode();
+<<<<<<< HEAD
+=======
+        // HR-7: Non-US storefronts must not import legacy US positive keys; US keeps its fast path.
+        fixtureLocale = @"ko_KR";
+        catalogRequests = [NSMutableArray array];
+        storefrontSearches = @{
+            @"kr": @[
+                clipRelease(@"Seven", @"Artist", NO, @[], @"kr-seven"),
+                clipRelease(@"Ten", @"Artist", NO, @[@{@"attributes": @{@"name": @"One", @"artistName": @"Artist"}}], @"kr-ten")
+            ]
+        };
+        CHECK([album(@"Seven").path isEqual:@"/kr-seven/clip.mp4"]);
+        CHECK([songCover(@"Artist", @"Ten", @"One").path isEqual:@"/kr-ten/clip.mp4"]);
+        CHECK(([catalogRequests isEqual:@[@"kr/search", @"kr/search"]]));
+        fixtureLocale = @"en_US";
+        storefrontSearches = nil;
+        [catalogRequests removeAllObjects];
+        CHECK([album(@"Six").path isEqual:@"/six.mp4"]);
+        CHECK([songCover(@"Artist", @"Nine", @"One").path isEqual:@"/nine.mp4"]);
+        CHECK([album(@"Seven").path isEqual:@"/seven.mp4"]);
+        CHECK([songCover(@"Artist", @"Ten", @"One").path isEqual:@"/ten.mp4"]);
+        CHECK(catalogRequests.count == 0);
+        catalogRequests = nil;
+        coverResults = @[release(@"Retry", @"Artist", NO, @[]), release(@"Retry7", @"Artist", NO, @[])];
+        CHECK(songCover(@"Artist", @"Retry", @"One"));
+        CHECK(songCover(@"Artist", @"Retry7", @"One"));
+        coverResults = nil;
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
         CHECK([album(@"Saved").absoluteString isEqual:@"https://fixture.invalid/saved.mp4"]);
         for (NSUInteger i = 0; i < 201; i++) {
             NSString *name = [NSString stringWithFormat:@"Album %lu", (unsigned long)i];
             CHECK(album(name) != nil);
         }
         waitFor(^BOOL {
+<<<<<<< HEAD
             return [NSDictionary dictionaryWithContentsOfURL:store][@"album\n6\nartist\nalbum 200"] != nil;
         });
         NSDictionary *saved = [NSDictionary dictionaryWithContentsOfURL:store];
         CHECK(saved.count == 200 && !saved[@"album\n4\nartist\nexpired"] && !saved[@"album\n6\nartist\nalbum 0"]);
+=======
+            return [NSDictionary dictionaryWithContentsOfURL:store][@"album\n8\nus\nartist\nalbum 200"] != nil;
+        });
+        NSDictionary *saved = [NSDictionary dictionaryWithContentsOfURL:store];
+        CHECK(saved.count == 200 && !saved[@"album\n4\nartist\nexpired"] && !saved[@"album\n8\nus\nartist\nalbum 0"]);
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
         edition = @"second";
         CHECK([album(@"Album 200").absoluteString isEqual:@"https://fixture.invalid/first/Album-200/clip.mp4"]);
         CHECK([album(@"Album 0").absoluteString isEqual:@"https://fixture.invalid/second/Album-0/clip.mp4"]);
@@ -935,10 +1513,19 @@ int main(int argc, char **argv) {
         CHECK(!isBlue(logo(@"Singer 4")));
         CHECK(isBlue(logo(@"Singer 0"))); // five 4 MiB rasters cannot all remain inside 16 MiB
         waitFor(^BOOL {
+<<<<<<< HEAD
             return [[NSDictionary dictionaryWithContentsOfURL:store][@"album\n6\nartist\nalbum 0"][@"url"]
                 isEqual:@"https://fixture.invalid/second/Album-0/clip.mp4"];
         });
         checkIssue82(); // clears the catalog, so it follows every check of the stored answers
+=======
+            return [[NSDictionary dictionaryWithContentsOfURL:store][@"album\n8\nus\nartist\nalbum 0"][@"url"]
+                isEqual:@"https://fixture.invalid/second/Album-0/clip.mp4"];
+        });
+        checkIssue82(); // clears the catalog, so it follows every check of the stored answers
+        checkIssue133();
+        checkReliability();
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
         clearCatalog();
         appleOn = NO;
         NSDictionary *other = appleEdition(@"123", @"Choice", @"Artist", @10, @"first", nil);

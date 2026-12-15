@@ -136,6 +136,14 @@ selection or dismissal, then deliver or withhold Spotify's sheet.
   the Create sheet in once its presentation is over, so the sheet's first pass is a layout in the window and the
   presentation hook saw no sheet. With the takeover limited to a sheet out of the window or still being presented,
   the menu never opens.
+- `create-naming`: picking Playlist presents a naming page sheet over hidden Create. Past the one-second
+  settle deadline its name field still takes touches and text. A full-screen cover opens and closes without
+  losing either sheet; cancelling only the name clears the hidden presenter, and another + opens a fresh menu.
+  On the next pick Spotify dismisses both sheets together. The naming mock forwards its disappearance
+  after the old Create controller is released to exercise that UIKit callback ordering. An immediate
+  + tap before that pick's settle deadline must open another system menu, not Spotify's sheet.
+- `create-naming-wrapped`: cancel the naming sheet as soon as editing starts in the late-wrapper variant;
+  cleanup and the next + tap must not wait for the settle deadline.
 
 `group-check.sh` (group-check.m) runs the real `Kit/SGRGlass.m` group on the Mac, no simulator: Home's Filter menu
 and the Library's + (its menu from an anchor inside it) take the capsule and the other controls away while up; an

@@ -4,7 +4,9 @@
 // so a fixture file of the catalog's size stands for a font; the family it answers is Helvetica.
 #import <CoreText/CoreText.h>
 #import <UIKit/UIKit.h>
+#import <limits.h>
 #import <stdatomic.h>
+#import <stdlib.h>
 #import "../harness-fail.h"
 
 static atomic_int sg_mainCalls, sg_workerCalls;
@@ -116,7 +118,79 @@ static NSString *pickerPreviewFamily(UITableViewController *page, NSString *name
     HARNESS_FAIL(@"the Font page shows no row for %@", name);
 }
 
+static void checkInboxCopies(NSURL *font, NSURL *picks, NSURL *installedFolder) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *bundleID = NSBundle.mainBundle.bundleIdentifier;
+    HARNESS_CHECK(bundleID.length);
+    NSString *name = [bundleID stringByAppendingString:@"-Inbox"];
+    NSURL *inbox = [[NSURL fileURLWithPath:NSTemporaryDirectory()] URLByAppendingPathComponent:name isDirectory:YES];
+    if ([fm fileExistsAtPath:inbox.path]) HARNESS_CHECK([fm removeItemAtURL:inbox error:nil]);
+    HARNESS_CHECK([fm createDirectoryAtURL:inbox withIntermediateDirectories:NO attributes:nil error:nil]);
+    NSURL *selected = [inbox URLByAppendingPathComponent:@"Picked.otf"];
+    HARNESS_CHECK([fm copyItemAtURL:font toURL:selected error:nil]);
+    __block BOOL completed = NO;
+    harnessImport(selected, ^{ completed = YES; });
+    pumpUntil(^BOOL { return completed; });
+    HARNESS_CHECK(![fm fileExistsAtPath:selected.path]);
+    NSURL *installed = [installedFolder URLByAppendingPathComponent:@"Picked.otf"];
+    HARNESS_CHECK([fm contentsEqualAtPath:font.path andPath:installed.path]);
+
+    NSMutableArray<NSURL *> *many = [NSMutableArray array];
+    for (NSUInteger i = 0; i < 33; ++i) {
+        NSURL *copy = [inbox URLByAppendingPathComponent:[NSString stringWithFormat:@"%lu.otf", (unsigned long)i]];
+        HARNESS_CHECK([fm copyItemAtURL:font toURL:copy error:nil]);
+        [many addObject:copy];
+    }
+    completed = NO;
+    harnessImportFiles(many, ^{ completed = YES; });
+    pumpUntil(^BOOL { return completed; });
+    for (NSURL *copy in many) HARNESS_CHECK(![fm fileExistsAtPath:copy.path]);
+
+    NSURL *large = [inbox URLByAppendingPathComponent:@"Large.ttf"];
+    HARNESS_CHECK([fm createFileAtPath:large.path contents:nil attributes:nil]);
+    NSFileHandle *handle = [NSFileHandle fileHandleForWritingToURL:large error:nil];
+    HARNESS_CHECK([handle truncateAtOffset:64 * 1024 * 1024 + 1 error:nil] && [handle closeAndReturnError:nil]);
+    NSURL *lookalike = [picks URLByAppendingPathComponent:name isDirectory:YES];
+    NSURL *outside = [lookalike URLByAppendingPathComponent:@"Keep.otf"];
+    NSURL *sibling = [inbox URLByAppendingPathComponent:@"Keep.otf"];
+    NSURL *directory = [inbox URLByAppendingPathComponent:@"Directory" isDirectory:YES];
+    NSURL *link = [inbox URLByAppendingPathComponent:@"Link.otf"];
+    NSURL *alias = [picks URLByAppendingPathComponent:@"Alias" isDirectory:YES];
+    NSURL *tmpAlias = [picks URLByAppendingPathComponent:@"TmpAlias" isDirectory:YES];
+    NSURL *viaAncestor = [[tmpAlias URLByAppendingPathComponent:name isDirectory:YES] URLByAppendingPathComponent:@"Ancestor.otf"];
+    NSURL *ancestorCopy = [inbox URLByAppendingPathComponent:@"Ancestor.otf"];
+    HARNESS_CHECK([fm createDirectoryAtURL:lookalike withIntermediateDirectories:NO attributes:nil error:nil]);
+    HARNESS_CHECK([fm copyItemAtURL:font toURL:outside error:nil]);
+    HARNESS_CHECK([fm copyItemAtURL:font toURL:sibling error:nil]);
+    HARNESS_CHECK([fm createDirectoryAtURL:directory withIntermediateDirectories:NO attributes:nil error:nil]);
+    HARNESS_CHECK([fm createSymbolicLinkAtURL:link withDestinationURL:outside error:nil]);
+    HARNESS_CHECK([fm createSymbolicLinkAtURL:alias withDestinationURL:inbox error:nil]);
+    HARNESS_CHECK([fm createSymbolicLinkAtURL:tmpAlias withDestinationURL:inbox.URLByDeletingLastPathComponent error:nil]);
+    HARNESS_CHECK([fm copyItemAtURL:font toURL:ancestorCopy error:nil]);
+    HARNESS_CHECK([fm copyItemAtURL:font toURL:selected error:nil]);
+    char canonical[PATH_MAX];
+    HARNESS_CHECK(realpath(selected.fileSystemRepresentation, canonical));
+    NSURL *resolvedPick = [NSURL fileURLWithFileSystemRepresentation:canonical isDirectory:NO relativeToURL:nil];
+    completed = NO;
+    harnessImportFiles(@[large, outside, directory, link, [alias URLByAppendingPathComponent:@"Keep.otf"], viaAncestor, resolvedPick],
+                       ^{ completed = YES; });
+    pumpUntil(^BOOL { return completed; });
+    HARNESS_CHECK(![fm fileExistsAtPath:large.path] && ![fm fileExistsAtPath:selected.path]);
+    HARNESS_CHECK([fm contentsEqualAtPath:font.path andPath:ancestorCopy.path]);
+    HARNESS_CHECK([fm contentsEqualAtPath:font.path andPath:outside.path]);
+    HARNESS_CHECK([fm contentsEqualAtPath:font.path andPath:sibling.path]);
+    HARNESS_CHECK([[fm destinationOfSymbolicLinkAtPath:link.path error:nil] isEqual:outside.path]);
+    BOOL isDirectory = NO;
+    HARNESS_CHECK([fm fileExistsAtPath:directory.path isDirectory:&isDirectory] && isDirectory);
+    HARNESS_CHECK(([harnessStoredFontNames() isEqual:@[@"Picked.otf"]]));
+    HARNESS_CHECK([fm removeItemAtURL:inbox error:nil]);
+    puts("PASS owned picker copies removed, installed font and non-owned picks preserved");
+}
+
 int main(void) { @autoreleasepool {
+    extern void harnessPickerSequence(void);
+    [NSUserDefaults.standardUserDefaults removePersistentDomainForName:NSBundle.mainBundle.bundleIdentifier];
+    harnessPickerSequence();
     [NSFileManager.defaultManager removeItemAtURL:libraryFolder() error:nil];
     install(@"nanumgothic");
     install(@"lato");
@@ -400,7 +474,7 @@ int main(void) { @autoreleasepool {
     NSFileManager *fm = NSFileManager.defaultManager;
     HARNESS_CHECK([fm createDirectoryAtURL:picks withIntermediateDirectories:NO attributes:nil error:nil]);
     NSMutableArray *many = [NSMutableArray array];
-    for (NSInteger i = 0; i < 33; i++) {
+    for (NSInteger i = 0; i < 2; i++) {
         NSURL *url = [picks URLByAppendingPathComponent:[NSString stringWithFormat:@"%ld.ttf", (long)i]];
         HARNESS_CHECK([fm copyItemAtURL:original toURL:url error:nil]);
         [many addObject:url];
@@ -408,11 +482,9 @@ int main(void) { @autoreleasepool {
     NSURL *oversize = many.firstObject;
     NSURL *stale = [importedFolder URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
     HARNESS_CHECK([fm createDirectoryAtURL:stale withIntermediateDirectories:YES attributes:nil error:nil]);
-    for (NSArray *batch in @[many, @[oversize], @[many[1], oversize]]) {
-        if (batch.count <= 2) {
-            NSFileHandle *handle = [NSFileHandle fileHandleForWritingToURL:oversize error:nil];
-            HARNESS_CHECK([handle truncateAtOffset:64 * 1024 * 1024 + (batch.count == 1) error:nil] && [handle closeAndReturnError:nil]);
-        }
+    for (NSArray *batch in @[@[oversize], @[many[1], oversize]]) {
+        NSFileHandle *handle = [NSFileHandle fileHandleForWritingToURL:oversize error:nil];
+        HARNESS_CHECK([handle truncateAtOffset:64 * 1024 * 1024 + (batch.count == 1) error:nil] && [handle closeAndReturnError:nil]);
         __block BOOL completed = NO;
         harnessImportFiles(batch, ^{ completed = YES; });
         pumpUntil(^BOOL { return completed; });
@@ -445,6 +517,7 @@ int main(void) { @autoreleasepool {
     harnessImportPlaceholder(cloudPick, many[1], many[1], ^(BOOL requested) { importedCloud = requested; });
     pumpUntil(^BOOL { return importedCloud; });
     HARNESS_CHECK(([harnessStoredFontNames() isEqual:@[@"Cloud.ttf"]] && [SGRegisteredCustomFont() isEqual:@"Chalkduster"]));
+    checkInboxCopies(original, picks, importedFolder);
     HARNESS_CHECK([fm removeItemAtURL:picks error:nil]);
     return 0;
 } }

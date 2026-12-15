@@ -1,6 +1,12 @@
 import importlib.util
 import io
 import json
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
 from contextlib import nullcontext, redirect_stdout
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -36,7 +42,7 @@ class CrashDiagnostics(unittest.TestCase):
 
                 output = io.StringIO()
                 with patch.dict(planner.os.environ, HOME=home, GITHUB_STEP_SUMMARY=""), \
-                        patch.object(planner, "build_index", return_value=planner.HARNESSES), \
+                        patch.object(planner, "build_index", side_effect=AssertionError("cmd_run must not call build_index")), \
                         patch.object(planner, "check_preference_lock_coverage"), \
                         patch.object(planner, "harness_locks", return_value=nullcontext()), \
                         patch.object(planner, "run_harness", return_value=status), \
@@ -86,7 +92,8 @@ class CrashDiagnostics(unittest.TestCase):
 
             output = io.StringIO()
             with patch.dict(planner.os.environ, HOME=home, GITHUB_STEP_SUMMARY=""), \
-                    patch.object(planner, "build_index", return_value=entries), \
+                    patch.object(planner, "HARNESSES", entries), \
+                    patch.object(planner, "build_index", side_effect=AssertionError("cmd_run must not call build_index")), \
                     patch.object(planner, "check_preference_lock_coverage"), \
                     patch.object(planner, "harness_locks", return_value=nullcontext()), \
                     patch.object(planner, "run_harness", side_effect=run), redirect_stdout(output):
@@ -197,6 +204,331 @@ class ShardMatrix(unittest.TestCase):
             ("1/5", "A", False), ("2/5", "B", False), ("3/5", "C", False),
             ("4/5", "D", False), ("5/5", "E,F", True),
         ])
+
+    def test_all_simulator_harnesses_have_calibrated_weights(self):
+        unweighted = [h["name"] for h in planner.HARNESSES
+                      if h.get("simulator") is True and h.get("weight", 0) < 8]
+        self.assertEqual(unweighted, [])
+
+
+class ParallelExecution(unittest.TestCase):
+    def test_parallel_host_harnesses_overlap_and_preserve_summary_and_blocks(self):
+        entries = [
+            {"name": "Alpha", "dir": "alpha-unique", "run": "alpha"},
+            {"name": "Beta", "dir": "beta-unique", "run": "beta"},
+        ]
+        barrier = threading.Barrier(2, timeout=5)
+
+        def fake_run(command, *, output=None, cancel_event=None):
+            barrier.wait()
+            if output is not None:
+                output.write(f"line1-{command}\nline2-{command}\n".encode())
+            return 0 if command == "alpha" else 1
+
+        with TemporaryDirectory() as tmp:
+            summary = Path(tmp) / "summary.md"
+            reports = Path(tmp) / "Library/Logs/DiagnosticReports"
+            reports.mkdir(parents=True)
+            out = io.StringIO()
+            with patch.dict(planner.os.environ, HOME=tmp, GITHUB_STEP_SUMMARY=str(summary)), \
+                    patch.object(planner, "HARNESSES", entries), \
+                    patch.object(planner, "build_index", side_effect=AssertionError("must not call build_index")), \
+                    patch.object(planner, "check_preference_lock_coverage"), \
+                    patch.object(planner, "harness_locks", return_value=nullcontext()), \
+                    patch.object(planner, "run_harness", side_effect=fake_run), redirect_stdout(out):
+                rc = planner.cmd_run(SimpleNamespace(names=["Alpha,Beta"], shard="1/2", jobs=2))
+        self.assertEqual(rc, 1)
+        text = out.getvalue()
+        # Each harness's buffered lines appear contiguously between its own header and footer.
+        self.assertIn("=== Alpha: alpha\nline1-alpha\nline2-alpha\n=== Alpha: PASS", text)
+        self.assertIn("=== Beta: beta\nline1-beta\nline2-beta\n=== Beta: FAIL", text)
+        # Summary preserves original chosen order: Alpha before Beta.
+        alpha_row = text.index("| Alpha | PASS |")
+        beta_row = text.index("| Beta | FAIL |")
+        self.assertLess(alpha_row, beta_row)
+
+    def test_parallel_host_harnesses_never_overlap_shared_locks(self):
+        # Same directory (dir-same) and cross-directory shared preference domain (prefs + update -> prefs-check).
+        entries = [
+            {"name": "Same1", "dir": "same-dir", "run": "same1"},
+            {"name": "Same2", "dir": "same-dir", "run": "same2"},
+            {"name": "PrefA", "dir": "prefs", "run": "prefa"},
+            {"name": "PrefB", "dir": "update", "run": "prefb"},
+        ]
+        lock = threading.Lock()
+        active_by_cmd = set()
+        overlaps = []
+
+        def fake_run(command, *, output=None, cancel_event=None):
+            with lock:
+                for other in active_by_cmd:
+                    overlaps.append(tuple(sorted((command, other))))
+                active_by_cmd.add(command)
+            time.sleep(0.08)
+            with lock:
+                active_by_cmd.remove(command)
+            return 0
+
+        with TemporaryDirectory() as tmp:
+            reports = Path(tmp) / "Library/Logs/DiagnosticReports"
+            reports.mkdir(parents=True)
+            with patch.dict(planner.os.environ, HOME=tmp, GITHUB_STEP_SUMMARY=""), \
+                    patch.object(planner, "HARNESSES", entries), \
+                    patch.object(planner, "check_preference_lock_coverage"), \
+                    patch.object(planner, "harness_locks", return_value=nullcontext()), \
+                    patch.object(planner, "run_harness", side_effect=fake_run), redirect_stdout(io.StringIO()):
+                rc = planner.cmd_run(SimpleNamespace(names=["Same1,Same2,PrefA,PrefB"], shard="unit", jobs=4))
+        self.assertEqual(rc, 0)
+        self.assertNotIn(("same1", "same2"), overlaps)
+        self.assertNotIn(("prefa", "prefb"), overlaps)
+        # Non-conflicting pairs (same-dir vs prefs/update) should overlap.
+        self.assertTrue(any(pair[0].startswith("pref") and pair[1].startswith("same") for pair in overlaps))
+
+    def test_simulator_harnesses_never_overlap_host_or_each_other(self):
+        entries = [
+            {"name": "Host1", "dir": "h1", "run": "h1"},
+            {"name": "Sim1", "dir": "s1", "run": "s1", "simulator": True},
+            {"name": "Host2", "dir": "h2", "run": "h2"},
+            {"name": "Sim2", "dir": "s2", "run": "s2", "simulator": True},
+        ]
+        lock = threading.Lock()
+        active = set()
+        sim_overlaps = []
+
+        def fake_run(command, *, output=None, cancel_event=None):
+            with lock:
+                if command.startswith("s") or any(a.startswith("s") for a in active):
+                    if active:
+                        sim_overlaps.append((command, set(active)))
+                active.add(command)
+            time.sleep(0.05)
+            with lock:
+                active.remove(command)
+            return 0
+
+        with TemporaryDirectory() as tmp:
+            reports = Path(tmp) / "Library/Logs/DiagnosticReports"
+            reports.mkdir(parents=True)
+            with patch.dict(planner.os.environ, HOME=tmp, GITHUB_STEP_SUMMARY=""), \
+                    patch.object(planner, "HARNESSES", entries), \
+                    patch.object(planner, "check_preference_lock_coverage"), \
+                    patch.object(planner, "harness_locks", return_value=nullcontext()), \
+                    patch.object(planner, "run_harness", side_effect=fake_run), redirect_stdout(io.StringIO()):
+                rc = planner.cmd_run(SimpleNamespace(names=["Host1,Sim1,Host2,Sim2"], shard="unit", jobs=4))
+        self.assertEqual(rc, 0)
+        self.assertEqual(sim_overlaps, [])
+
+    def test_parallel_sigterm_terminates_all_child_process_groups(self):
+        with TemporaryDirectory() as tmp:
+            pid_file = Path(tmp) / "pids.txt"
+            driver = (
+                "import importlib.util, sys\n"
+                "from pathlib import Path\n"
+                "from types import SimpleNamespace\n"
+                f"spec = importlib.util.spec_from_file_location('hp', {str(ROOT / 'scripts/harness-plan.py')!r})\n"
+                "hp = importlib.util.module_from_spec(spec)\n"
+                "spec.loader.exec_module(hp)\n"
+                f"cmd = 'sleep 30 & echo $! >> {str(pid_file)}; wait'\n"
+                "hp.HARNESSES[:] = [\n"
+                "  {'name': 'SleepA', 'dir': 'sig-a', 'run': cmd},\n"
+                "  {'name': 'SleepB', 'dir': 'sig-b', 'run': cmd},\n"
+                "]\n"
+                "hp.check_preference_lock_coverage = lambda: None\n"
+                "sys.exit(hp.cmd_run(SimpleNamespace(names=['SleepA,SleepB'], shard='sig', jobs=2)))\n"
+            )
+            env = dict(os.environ, HOME=tmp, GITHUB_STEP_SUMMARY="")
+            proc = subprocess.Popen([sys.executable, "-c", driver], env=env,
+                                    stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            deadline = time.monotonic() + 5.0
+            pids = []
+            while time.monotonic() < deadline:
+                if pid_file.exists():
+                    lines = [line.strip() for line in pid_file.read_text().splitlines() if line.strip()]
+                    if len(lines) >= 2:
+                        pids = [int(p) for p in lines]
+                        break
+                time.sleep(0.05)
+            self.assertEqual(len(pids), 2, "expected both child process groups to start")
+            proc.send_signal(signal.SIGTERM)
+            _, stderr = proc.communicate(timeout=10)
+            self.assertEqual(proc.returncode, 128 + signal.SIGTERM)
+            self.assertIn("SIGTERM", stderr)
+            for pid in pids:
+                with self.assertRaises(ProcessLookupError):
+                    os.kill(pid, 0)
+
+    def test_parallel_host_failure_does_not_claim_other_harness_crash_report(self):
+        cases = [
+            (
+                "attributed",
+                "crash-a-bin-2026-12-09.ips",
+                {"procName": "crash-a-bin", "procPath": "/tmp/harness/crash-a/build/crash-a-bin"},
+                "crash-a-bin",
+                True,
+            ),
+            (
+                "unattributed",
+                "UnknownHelper-2026-12-09.ips",
+                {"procName": "UnknownHelper"},
+                "UnknownHelper",
+                False,
+            ),
+        ]
+        entries = [
+            {"name": "CrashA", "dir": "crash-a", "run": "sh harness/crash-a/build.sh && harness/crash-a/build/crash-a-bin"},
+            {"name": "FailB", "dir": "fail-b", "run": "sh harness/fail-b/build.sh && harness/fail-b/build/fail-b-bin"},
+        ]
+        for label, filename, payload, proc_name, expect_under_crasha in cases:
+            with self.subTest(case=label), TemporaryDirectory() as tmp:
+                reports = Path(tmp) / "Library/Logs/DiagnosticReports"
+                reports.mkdir(parents=True)
+                started = threading.Barrier(2, timeout=5)
+                crash_written = threading.Event()
+                failb_done = threading.Event()
+
+                def fake_run(command, *, output=None, cancel_event=None):
+                    started.wait()
+                    if "crash-a" in command:
+                        (reports / filename).write_text('{"bug_type":"309"}\n' + json.dumps(payload))
+                        crash_written.set()
+                        # Keep CrashA running until FailB finishes so FailB scans while the report is unclaimed.
+                        failb_done.wait(timeout=5)
+                        return 134
+                    crash_written.wait(timeout=5)
+                    return 1
+
+                class NotifyBuffer(io.StringIO):
+                    def write(self, s):
+                        n = super().write(s)
+                        if "=== FailB: FAIL" in self.getvalue():
+                            failb_done.set()
+                        return n
+
+                out = NotifyBuffer()
+                with patch.dict(planner.os.environ, HOME=tmp, GITHUB_STEP_SUMMARY=""), \
+                        patch.object(planner, "HARNESSES", entries), \
+                        patch.object(planner, "check_preference_lock_coverage"), \
+                        patch.object(planner, "harness_locks", return_value=nullcontext()), \
+                        patch.object(planner, "run_harness", side_effect=fake_run), \
+                        patch.object(planner, "CRASH_REPORT_WAIT_SECONDS", 0.1), \
+                        patch.object(planner, "CRASH_REPORT_QUIET_SECONDS", 0.02), \
+                        patch.object(planner, "CRASH_REPORT_POLL_SECONDS", 0.01), \
+                        redirect_stdout(out):
+                    rc = planner.cmd_run(SimpleNamespace(names=["CrashA,FailB"], shard="unit", jobs=2))
+
+                self.assertEqual(rc, 1)
+                text = out.getvalue()
+                self.assertEqual(text.count(f"Process: {proc_name}"), 1, text)
+                failb_block = text.split("=== FailB: ", 1)[1].split("=== FailB: FAIL", 1)[0]
+                self.assertNotIn("Crash report", failb_block)
+                self.assertNotIn(proc_name, failb_block)
+                crasha_block = text.split("=== CrashA: ", 1)[1].split("=== CrashA: FAIL", 1)[0]
+                if expect_under_crasha:
+                    self.assertIn(f"Process: {proc_name}", crasha_block)
+                    self.assertNotIn("=== Unattributed crash reports:", text)
+                else:
+                    self.assertNotIn(proc_name, crasha_block)
+                    self.assertIn("=== Unattributed crash reports:", text)
+
+    def test_parallel_host_crash_prefers_harness_dir_over_shared_check_basename(self):
+        entries = [
+            {"name": "Preferences and counters", "dir": "prefs", "run": "sh harness/prefs/check.sh"},
+            {"name": "Lyrics translation and AI", "dir": "lyrics-translation",
+             "run": "sh harness/lyrics-translation/build.sh && harness/lyrics-translation/build/check --auto-retry-only"},
+        ]
+        with TemporaryDirectory() as tmp:
+            reports = Path(tmp) / "Library/Logs/DiagnosticReports"
+            reports.mkdir(parents=True)
+            started = threading.Barrier(2, timeout=5)
+
+            def fake_run(command, *, output=None, cancel_event=None):
+                started.wait()
+                if "harness/prefs/" in command:
+                    payload = {"procName": "check", "procPath": "/tmp/repo/harness/prefs/build/check"}
+                    (reports / "check-2026-12-09.ips").write_text('{"bug_type":"309"}\n' + json.dumps(payload))
+                    return 134
+                return 0
+
+            out = io.StringIO()
+            with patch.dict(planner.os.environ, HOME=tmp, GITHUB_STEP_SUMMARY=""), \
+                    patch.object(planner, "HARNESSES", entries), \
+                    patch.object(planner, "SHARED_PREFERENCE_DOMAINS", {}), \
+                    patch.object(planner, "check_preference_lock_coverage"), \
+                    patch.object(planner, "harness_locks", return_value=nullcontext()), \
+                    patch.object(planner, "run_harness", side_effect=fake_run), \
+                    patch.object(planner, "CRASH_REPORT_WAIT_SECONDS", 0.1), \
+                    patch.object(planner, "CRASH_REPORT_QUIET_SECONDS", 0.02), \
+                    patch.object(planner, "CRASH_REPORT_POLL_SECONDS", 0.01), \
+                    redirect_stdout(out):
+                rc = planner.cmd_run(SimpleNamespace(
+                    names=["Preferences and counters,Lyrics translation and AI"], shard="unit", jobs=2,
+                ))
+
+        self.assertEqual(rc, 1)
+        text = out.getvalue()
+        self.assertEqual(text.count("Process: check"), 1, text)
+        prefs_block = text.split("=== Preferences and counters: ", 1)[1].split("=== Preferences and counters: FAIL", 1)[0]
+        lyrics_block = text.split("=== Lyrics translation and AI: ", 1)[1].split("=== Lyrics translation and AI: PASS", 1)[0]
+        self.assertIn("Process: check", prefs_block)
+        self.assertNotIn("Crash report", lyrics_block)
+        self.assertNotIn("=== Unattributed crash reports:", text)
+
+    def test_parallel_host_crash_without_birthtime_survives_coarse_mtime_lag(self):
+        entries = [
+            {"name": "CrashA", "dir": "crash-a", "run": "sh harness/crash-a/build.sh && harness/crash-a/build/crash-a-bin"},
+            {"name": "FailB", "dir": "fail-b", "run": "sh harness/fail-b/build.sh && harness/fail-b/build/fail-b-bin"},
+        ]
+        with TemporaryDirectory() as tmp:
+            reports = Path(tmp) / "Library/Logs/DiagnosticReports"
+            reports.mkdir(parents=True)
+            preexisting = reports / "BeforeRun-2026-12-09.ips"
+            preexisting.write_text('{"bug_type":"309"}\n' + json.dumps({"procName": "BeforeRun"}))
+            started = threading.Barrier(2, timeout=5)
+
+            batch_started = 1_700_000_000.000
+            worker_started = 1_700_000_000.004
+            clock_ticks = iter((batch_started,))
+
+            def fake_run(command, *, output=None, cancel_event=None):
+                started.wait()
+                if "crash-a" in command:
+                    with preexisting.open("a") as f:
+                        f.write("\n")
+                    report = reports / "crash-a-bin-2026-12-09.ips"
+                    payload = {"procName": "crash-a-bin", "procPath": "/tmp/harness/crash-a/build/crash-a-bin"}
+                    report.write_text('{"bug_type":"309"}\n' + json.dumps(payload))
+                    os.utime(report, (batch_started, batch_started))
+                    return 134
+                return 1
+
+            real_lstat = Path.lstat
+
+            def lstat_without_birthtime(path):
+                st = real_lstat(path)
+                if path.suffix == ".ips":
+                    return SimpleNamespace(st_mode=st.st_mode, st_mtime=st.st_mtime)
+                return st
+
+            out = io.StringIO()
+            with patch.dict(planner.os.environ, HOME=tmp, GITHUB_STEP_SUMMARY=""), \
+                    patch.object(planner, "HARNESSES", entries), \
+                    patch.object(planner, "check_preference_lock_coverage"), \
+                    patch.object(planner, "harness_locks", return_value=nullcontext()), \
+                    patch.object(planner, "run_harness", side_effect=fake_run), \
+                    patch.object(planner.time, "time", side_effect=lambda: next(clock_ticks, worker_started)), \
+                    patch.object(Path, "lstat", lstat_without_birthtime), \
+                    patch.object(planner, "CRASH_REPORT_WAIT_SECONDS", 0.1), \
+                    patch.object(planner, "CRASH_REPORT_QUIET_SECONDS", 0.02), \
+                    patch.object(planner, "CRASH_REPORT_POLL_SECONDS", 0.01), \
+                    redirect_stdout(out):
+                rc = planner.cmd_run(SimpleNamespace(names=["CrashA,FailB"], shard="unit", jobs=2))
+
+        self.assertEqual(rc, 1)
+        text = out.getvalue()
+        crasha_block = text.split("=== CrashA: ", 1)[1].split("=== CrashA: FAIL", 1)[0]
+        self.assertIn("Process: crash-a-bin", crasha_block)
+        self.assertNotIn("BeforeRun", text)
+        self.assertNotIn("=== Unattributed crash reports:", text)
 
 
 class GlobalSelection(unittest.TestCase):

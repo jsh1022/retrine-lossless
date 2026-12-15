@@ -1,5 +1,7 @@
 #import "SGArtistLogoMedia.h"
 #import <ImageIO/ImageIO.h>
+#import <Vision/Vision.h>
+#import <CoreImage/CoreImage.h>
 #import <fcntl.h>
 #import <sys/stat.h>
 #import <unistd.h>
@@ -103,6 +105,17 @@ static UIImage *decodeMaster(NSData *data, NSError **error) {
     return result;
 }
 
+static CGRect inkBounds(CGContextRef ctx) {
+    size_t w = CGBitmapContextGetWidth(ctx), h = CGBitmapContextGetHeight(ctx);
+    const uint8_t *pixels = CGBitmapContextGetData(ctx);
+    size_t x0 = w, x1 = 0, y0 = h, y1 = 0;
+    for (size_t y = 0; y < h; y++) for (size_t x = 0; x < w; x++) {
+        if (!pixels[(y*w + x)*4 + 3]) continue;
+        x0 = MIN(x0,x); x1 = MAX(x1,x+1); y0 = MIN(y0,y); y1 = MAX(y1,y+1);
+    }
+    return x1 ? CGRectMake((CGFloat)x0/w, (CGFloat)y0/h, (CGFloat)(x1-x0)/w, (CGFloat)(y1-y0)/h) : CGRectZero;
+}
+
 static NSData *normalize(NSURL *file, NSProgress *progress, CGRect *trim, NSError **error) {
     CGSize size;
     struct stat st;
@@ -127,16 +140,10 @@ static NSData *normalize(NSURL *file, NSProgress *progress, CGRect *trim, NSErro
     }
     CGImageRelease(thumb);
     if (!ctx) return nil;
-    const uint8_t *pixels = CGBitmapContextGetData(ctx);
-    size_t x0 = w, x1 = 0, y0 = h, y1 = 0;
-    for (size_t y = 0; y < h; y++) for (size_t x = 0; x < w; x++) {
-        if (!pixels[(y*w + x)*4 + 3]) continue;
-        x0 = MIN(x0,x); x1 = MAX(x1,x+1); y0 = MIN(y0,y); y1 = MAX(y1,y+1);
-    }
-    CGImageRef image = x1 && !progress.cancelled ? CGBitmapContextCreateImage(ctx) : NULL;
+    *trim = inkBounds(ctx);
+    CGImageRef image = !CGRectIsEmpty(*trim) && !progress.cancelled ? CGBitmapContextCreateImage(ctx) : NULL;
     CGContextRelease(ctx);
     if (!image) return nil;
-    *trim = CGRectMake((CGFloat)x0/w, (CGFloat)y0/h, (CGFloat)(x1-x0)/w, (CGFloat)(y1-y0)/h);
     NSMutableData *png = [NSMutableData data];
     CGImageDestinationRef dst = CGImageDestinationCreateWithData((__bridge CFMutableDataRef)png, CFSTR("public.png"), 1, NULL);
     if (dst) CGImageDestinationAddImage(dst, image, NULL);
@@ -166,6 +173,49 @@ UIImage *SGArtistLogoReadMaster(int fd, NSData *expected, NSError **error) {
     if (!reason && expected && ![data isEqualToData:expected]) reason = problem(NSFileReadCorruptFileError);
     if (reason) { if (error) *error = reason; return nil; }
     return decodeMaster(data, error);
+}
+
+UIImage *SGArtistLogoForeground(UIImage *master, CGRect *ink) {
+    if (@available(iOS 17.0, *)) {
+        VNImageRequestHandler *handler = [[VNImageRequestHandler alloc] initWithCGImage:master.CGImage options:@{}];
+        VNGenerateForegroundInstanceMaskRequest *request = [VNGenerateForegroundInstanceMaskRequest new];
+        if (![handler performRequests:@[request] error:nil]) return master;
+        VNInstanceMaskObservation *mask = request.results.firstObject;
+        if (!mask.allInstances.count) return master;
+        CVPixelBufferRef buffer = [mask generateMaskedImageOfInstances:mask.allInstances fromRequestHandler:handler
+            croppedToInstancesExtent:NO error:nil];
+        if (!buffer) return master;
+        CIImage *ci = [CIImage imageWithCVPixelBuffer:buffer];
+        CVPixelBufferRelease(buffer);
+        CGImageRef cut = [[CIContext contextWithOptions:nil] createCGImage:ci fromRect:ci.extent];
+        if (!cut) return master;
+        size_t w = CGImageGetWidth(master.CGImage), h = CGImageGetHeight(master.CGImage);
+        CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGContextRef ctx = CGBitmapContextCreate(NULL, w, h, 8, w*4, rgb, kCGBitmapByteOrder32Big | (CGBitmapInfo)kCGImageAlphaPremultipliedLast);
+        CGColorSpaceRelease(rgb);
+        if (ctx) {
+            CGContextDrawImage(ctx, CGRectMake(0,0,w,h), cut);
+            CGRect bounds = inkBounds(ctx);
+            CGContextRelease(ctx);
+            if (!CGRectIsEmpty(bounds)) {
+                *ink = bounds;
+                master = [UIImage imageWithCGImage:cut];
+            }
+        }
+        CGImageRelease(cut);
+    }
+    return master;
+}
+
+NSProgress *SGArtistLogoPreviewForeground(UIImage *master, CGRect ink, void (^done)(UIImage *, CGRect)) {
+    NSProgress *selection = [NSProgress progressWithTotalUnitCount:-1];
+    SGArtistLogoPerformMedia(^{
+        if (selection.cancelled) return;
+        CGRect bounds = ink;
+        UIImage *result = SGArtistLogoForeground(master, &bounds);
+        dispatch_async(dispatch_get_main_queue(), ^{ if (!selection.cancelled) done(result, bounds); });
+    });
+    return selection;
 }
 
 void SGArtistLogoNormalize(NSURL *source, NSProgress *progress, void (^done)(NSData *, CGRect, NSError *)) {

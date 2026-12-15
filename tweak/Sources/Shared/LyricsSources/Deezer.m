@@ -54,8 +54,12 @@ BOOL SGDeezerForgetKey(void) {
     sg_arlLoaded = NO;
     sg_authRefusedUntil = 0;
     sg_generation++;
-    if (status != errSecSuccess && status != errSecItemNotFound) SGLog(@"deezer: the ARL could not be cleared (%d)", (int)status);
-    return status == errSecSuccess || status == errSecItemNotFound;
+    if (status != errSecSuccess && status != errSecItemNotFound) {
+        SGLog(@"deezer: the ARL could not be cleared (%d)", (int)status);
+        return NO;
+    }
+    [NSNotificationCenter.defaultCenter postNotificationName:SGLyricsCredentialDidChange object:nil];
+    return YES;
 }
 
 static BOOL safeARL(NSString *arl) {
@@ -84,6 +88,7 @@ static BOOL storeARL(NSString *arl) {
     sg_arlLoaded = NO;
     sg_authRefusedUntil = 0;
     sg_generation++;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGLyricsCredentialDidChange object:nil];
     NSMutableArray *order = [SGLyricsOrder() mutableCopy];
     [order removeObject:@"deezer"];
     if (arl.length) [order addObject:@"deezer"];
@@ -145,15 +150,16 @@ SGLyricsResult *SGDeezerResult(id root) {
     return SGLyricsPlainTextResult(SGLyricsField(lyrics, @"text"), @"Deezer");
 }
 
-static NSString *songFor(id root, SGLyricsQuery *query) {
+static NSString *songFor(id root, NSString *wantedTitle, NSString *wantedArtist, NSInteger wantedSeconds) {
     id list = SGLyricsField(root, @"data");
     if (![list isKindOfClass:NSArray.class] || [list count] > 100) return nil;
+    NSString *titleKey = SGLyricsMatchKey(wantedTitle);
     for (id song in list) {
         NSString *title = SGLyricsString(SGLyricsField(song, @"title"), 1024);
         NSString *artist = SGLyricsString(SGLyricsField(SGLyricsField(song, @"artist"), @"name"), 1024);
-        if (![SGLyricsMatchKey(title) isEqualToString:SGLyricsMatchKey(query.title)] || !SGLyricsSameArtist(artist, query.artist)) continue;
+        if (![SGLyricsMatchKey(title) isEqualToString:titleKey] || !SGLyricsSameArtist(artist, wantedArtist)) continue;
         double length;
-        if (SGLyricsNumber(SGLyricsField(song, @"duration"), &length) && length > 0 && query.seconds > 0 && fabs(length - query.seconds) > 4) continue;
+        if (SGLyricsNumber(SGLyricsField(song, @"duration"), &length) && length > 0 && wantedSeconds > 0 && fabs(length - wantedSeconds) > 4) continue;
         NSString *songID = SGLyricsDecimalID(SGLyricsField(song, @"id"));
         if (songID) return songID;
     }
@@ -166,19 +172,28 @@ static void token(SGLyricsRequestContext *context, NSString *arl, NSUInteger gen
     if (generation != sg_generation) { done(nil); return; }
     if (sg_jwt.length) { done(sg_jwt); return; }
     SGLyricsSourceRequestIn(context, [NSURL URLWithString:@"https://auth.deezer.com/login/arl?jo=p&rto=c&i=c"], @{@"Cookie": [@"arl=" stringByAppendingString:arl]}, NSData.data, ^(NSData *data, NSInteger status) {
-        NSString *jwt = status == 200 ? SGLyricsString(SGLyricsField(json(data), @"jwt"), 16384) : nil;
-        NSCharacterSet *safe = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_."];
-        if (!jwt.length || [jwt rangeOfCharacterFromSet:safe.invertedSet].location != NSNotFound || generation != sg_generation) {
-            [context noteFailure:YES];
-            if (generation == sg_generation && (status == 400 || status == 401 || status == 403)) {
-                sg_authRefusedUntil = NSProcessInfo.processInfo.systemUptime + SGLyricsCredentialPauseSeconds;
-                context.credentialRejected = YES;
+        if (generation != sg_generation) { [context noteFailure:YES]; done(nil); return; }
+        SGLyricsTransform(^id {
+            NSString *jwt = status == 200 ? SGLyricsString(SGLyricsField(json(data), @"jwt"), 16384) : nil;
+            static NSCharacterSet *unsafe;
+            static dispatch_once_t once;
+            dispatch_once(&once, ^{
+                unsafe = [NSCharacterSet characterSetWithCharactersInString:@"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_."].invertedSet;
+            });
+            return jwt.length && [jwt rangeOfCharacterFromSet:unsafe].location == NSNotFound ? jwt : nil;
+        }, ^(NSString *jwt) {
+            if (!jwt.length || generation != sg_generation) {
+                [context noteFailure:YES];
+                if (generation == sg_generation && (status == 400 || status == 401 || status == 403)) {
+                    sg_authRefusedUntil = NSProcessInfo.processInfo.systemUptime + SGLyricsCredentialPauseSeconds;
+                    context.credentialRejected = YES;
+                }
+                done(nil);
+                return;
             }
-            done(nil);
-            return;
-        }
-        sg_jwt = jwt;
-        done(jwt);
+            sg_jwt = jwt;
+            done(jwt);
+        });
     });
 }
 
@@ -200,27 +215,39 @@ static BOOL authError(id root, NSInteger status) {
 
 static void lyrics(SGLyricsRequestContext *context, NSString *song, NSString *arl, NSUInteger generation, BOOL retried, void (^done)(SGLyricsResult *)) {
     token(context, arl, generation, ^(NSString *jwt) {
-        if (!jwt) { done(nil); return; }
+        if (!jwt || generation != sg_generation) { done(nil); return; }
         NSDictionary *body = @{@"operationName": @"GetLyrics", @"variables": @{@"trackId": song}, @"query": @"query GetLyrics($trackId: String!) { track(trackId: $trackId) { id lyrics { id text synchronizedLines { lrcTimestamp line milliseconds duration } synchronizedWordByWordLines { start end words { start end word } } } } }"};
         SGLyricsSourceRequestIn(context, [NSURL URLWithString:@"https://pipe.deezer.com/api"], @{@"Authorization": [@"Bearer " stringByAppendingString:jwt], @"Content-Type": @"application/json"}, [NSJSONSerialization dataWithJSONObject:body options:0 error:nil], ^(NSData *data, NSInteger status) {
             if (generation != sg_generation) { done(nil); return; }
-            id root = json(data);
-            if (authError(root, status)) {
-                [context noteFailure:YES];
-                if ([sg_jwt isEqualToString:jwt]) sg_jwt = nil;
-                if (!retried) { lyrics(context, song, arl, generation, YES, done); return; }
-                sg_authRefusedUntil = NSProcessInfo.processInfo.systemUptime + SGLyricsCredentialPauseSeconds;
-                context.credentialRejected = YES;
-                done(nil);
-                return;
-            }
-            SGLyricsResult *result = status == 200 ? SGDeezerResult(root) : nil;
-            id errors = SGLyricsField(root, @"errors");
-            if (status == 200 && (![root isKindOfClass:NSDictionary.class] ||
-                SGLyricsField(SGLyricsField(root, @"data"), @"track") == NSNull.null ||
-                ([errors isKindOfClass:NSArray.class] && [errors count]))) [context noteFailure:YES];
-            SGLog(@"deezer: %lu lines", (unsigned long)result.karaokeLines.count);
-            done(result);
+            SGLyricsTransform(^id {
+                id root = json(data);
+                if (authError(root, status)) return @{@"authError": @YES};
+                SGLyricsResult *result = status == 200 ? SGDeezerResult(root) : nil;
+                id errors = SGLyricsField(root, @"errors");
+                BOOL failed = status != 200 || (![root isKindOfClass:NSDictionary.class] ||
+                    SGLyricsField(SGLyricsField(root, @"data"), @"track") == NSNull.null ||
+                    ([errors isKindOfClass:NSArray.class] && [errors count]));
+                NSMutableDictionary *parsed = [NSMutableDictionary dictionaryWithCapacity:2];
+                if (result) parsed[@"result"] = result;
+                if (failed) parsed[@"failed"] = @YES;
+                return [parsed copy];
+            }, ^(NSDictionary *parsed) {
+                if (generation != sg_generation) { done(nil); return; }
+                if ([parsed[@"authError"] boolValue]) {
+                    [context noteFailure:YES];
+                    if ([sg_jwt isEqualToString:jwt]) sg_jwt = nil;
+                    if (!retried) { lyrics(context, song, arl, generation, YES, done); return; }
+                    sg_authRefusedUntil = NSProcessInfo.processInfo.systemUptime + SGLyricsCredentialPauseSeconds;
+                    context.credentialRejected = YES;
+                    done(nil);
+                    return;
+                }
+                SGLyricsResult *result = parsed[@"result"];
+                if ([parsed[@"failed"] boolValue]) [context noteFailure:YES];
+                else if (!result && !context.failed) context.definiteMiss = YES;
+                SGLog(@"deezer: %lu lines", (unsigned long)result.karaokeLines.count);
+                done(result);
+            });
         });
     });
 }
@@ -237,18 +264,38 @@ void SGDeezerAskWith(NSString *arl, SGLyricsQuery *query, void (^done)(SGLyricsR
     }
     if (!SGLyricsMatchKey(query.title).length || !SGLyricsMatchKey(query.artist).length) { done(nil); return; }
     NSUInteger generation = sg_generation;
-    NSString *title = [query.title stringByReplacingOccurrencesOfString:@"\"" withString:@""];
-    NSString *artist = [SGLyricsLeadArtist(query.artist) stringByReplacingOccurrencesOfString:@"\"" withString:@""];
+    NSString *wantedTitle = [query.title copy], *wantedArtist = [query.artist copy];
+    NSInteger wantedSeconds = query.seconds;
+    NSString *title = [wantedTitle stringByReplacingOccurrencesOfString:@"\"" withString:@""];
+    NSString *artist = [SGLyricsLeadArtist(wantedArtist) stringByReplacingOccurrencesOfString:@"\"" withString:@""];
     NSURL *url = SGLyricsURL(@"https://api.deezer.com/search", @{@"q": [NSString stringWithFormat:@"track:\"%@\" artist:\"%@\"", title, artist]});
     SGLyricsSourceRequestIn(query.requestContext, url, nil, nil, ^(NSData *data, NSInteger status) {
-        id root = status == 200 ? json(data) : nil;
-        id list = SGLyricsField(root, @"data");
-        if (status == 200 && ![list isKindOfClass:NSArray.class]) [query.requestContext noteFailure:YES];
-        if ([list isKindOfClass:NSArray.class] && ![list count])
-            query.requestContext.emptyNameSearch = ^(SGLyricsQuery *again, void (^answer)(SGLyricsResult *)) { SGDeezerAskWith(arl, again, answer); };
-        NSString *song = songFor(root, query);
-        if (!song) { done(nil); return; }
-        lyrics(query.requestContext, song, arl, generation, NO, done);
+        if (generation != sg_generation) { done(nil); return; }
+        SGLyricsTransform(^id {
+            id root = status == 200 ? json(data) : nil;
+            id list = SGLyricsField(root, @"data");
+            BOOL validList = [list isKindOfClass:NSArray.class];
+            BOOL malformed = status != 200 || !validList;
+            BOOL empty = validList && ![list count];
+            NSString *song = validList ? songFor(root, wantedTitle, wantedArtist, wantedSeconds) : nil;
+            NSMutableDictionary *parsed = [NSMutableDictionary dictionaryWithCapacity:3];
+            if (malformed) parsed[@"malformed"] = @YES;
+            if (empty) parsed[@"empty"] = @YES;
+            if (song) parsed[@"song"] = song;
+            return [parsed copy];
+        }, ^(NSDictionary *parsed) {
+            if (generation != sg_generation) { done(nil); return; }
+            if ([parsed[@"malformed"] boolValue]) [query.requestContext noteFailure:YES];
+            if ([parsed[@"empty"] boolValue])
+                query.requestContext.emptyNameSearch = ^(SGLyricsQuery *again, void (^answer)(SGLyricsResult *)) { SGDeezerAskWith(arl, again, answer); };
+            NSString *song = parsed[@"song"];
+            if (!song) {
+                if (![parsed[@"malformed"] boolValue] && ![parsed[@"empty"] boolValue]) query.requestContext.definiteMiss = YES;
+                done(nil);
+                return;
+            }
+            lyrics(query.requestContext, song, arl, generation, NO, done);
+        });
     });
 }
 

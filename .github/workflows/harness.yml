@@ -3,9 +3,8 @@ name: Mac harnesses
 on:
   push:
     branches: [main, ci/harness]
-    paths: ['tweak/**', 'extension/OpenInRetrineSafari/**', 'harness/**', 'vendor/**', 'scripts/harness-plan.py', 'scripts/test_harness_plan.py', '.github/**']
+    paths: ['tweak/**', 'extension/OpenInRetrineSafari/**', 'harness/**', 'vendor/**', 'scripts/**', '.github/**', 'Makefile', 'version.txt', '.release-please-manifest.json', 'NativeDownloads/**']
   pull_request:
-    paths: ['tweak/**', 'extension/OpenInRetrineSafari/**', 'harness/**', 'vendor/**', 'scripts/harness-plan.py', 'scripts/test_harness_plan.py', '.github/**']
 
 permissions:
   contents: read
@@ -17,6 +16,19 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  rules:
+    name: Repository rules
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - run: scripts/check-layers.sh
+      - run: python3 scripts/check-strings.py
+      - run: python3 scripts/check-repo-rules.py
+      - run: python3 -m unittest scripts/test_repo_rules.py
+
   plan:
     name: Plan harnesses
     runs-on: ubuntu-latest
@@ -31,8 +43,19 @@ jobs:
           fetch-depth: 0
       - name: Check harness selection
         run: python3 -B -m unittest discover -s scripts -p test_harness_plan.py
+      - name: Check runner starvation recovery
+        run: |
+          python3 -m venv "$RUNNER_TEMP/runner-starvation"
+          "$RUNNER_TEMP/runner-starvation/bin/python" -m pip install --only-binary=:all: PyYAML==6.0.3
+          "$RUNNER_TEMP/runner-starvation/bin/python" -B .github/tests/test_runner_starvation.py
       - name: Check Safari link mapping
         run: node --test harness/open-in-retrine-safari.test.js
+      - name: Check bilingual release notes
+        run: python3 -B -m unittest discover -s scripts -p test_release_notes_en.py
+      - name: Check local worktree path fallback
+        run: python3 -B -m unittest discover -s scripts -p test_local_paths.py
+      - name: Check issue translation
+        run: python3 -B -m unittest discover -s scripts -p test_translate_issue.py
       - name: Select harnesses
         if: github.event_name == 'pull_request'
         id: plan
@@ -55,9 +78,10 @@ jobs:
     name: Runner watchdog
     needs: plan
     if: >-
-      always() && needs.plan.result == 'success' &&
+      needs.plan.result == 'success' &&
       github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
-      github.actor != 'dependabot[bot]' && fromJSON(github.run_attempt) < 2 && needs.plan.outputs.any == 'true'
+      github.actor != 'dependabot[bot]' && github.event.pull_request.user.login != 'dependabot[bot]' &&
+      fromJSON(github.run_attempt) < 3 && needs.plan.outputs.any == 'true'
     permissions:
       actions: write
     uses: ./.github/workflows/runner-queue-watchdog.yml

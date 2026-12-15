@@ -3118,6 +3118,25 @@ void SGRHarnessRunAutoMix(UIWindow *window, UIViewController *durationUnit, UIVi
         check(A, @"held back: unknown times", coverBack(), coverState());
         playA(9, 16);
     });
+    // Inactive resign: anchor established before resign, then live window entered while resigned;
+    // no stage or cover takeover while resigned, and activation reconciles and acquires without another track event.
+    stepOnFrame(^{
+        watchA(blend(), 8, 16);
+    });
+    stepOnFrame(^{
+        [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillResignActiveNotification object:nil];
+        playA(14.2, 16);
+    });
+    stepOnFrame(^{
+        check(A, @"held back: resigned inactive", coverBack() && stage() == nil, coverState());
+        [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+    });
+    stepUntil(@"reactivated artwork stage acquires without another track event", ^BOOL {
+        return stage() != nil && cover.hidden;
+    }, ^{
+        check(A, @"reactivation resolves live transition on first reveal", stage() != nil && cover.hidden, coverState());
+        playA(9, 16);
+    });
     // Up again with nothing holding it, then the player taken out of the window.
     stepOnFrame(^{
         // Artwork readiness is asynchronous; keep the fixture inside the outgoing window while waiting.

@@ -214,6 +214,19 @@ static void firePending(UICollectionView *list) {
 
 void SGRLibraryCollectionLaidOut(UICollectionView *view) {
     firePending(view);
+    static Class listClass;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ listClass = objc_getClass("_TtC21YourLibrary_CommonKit25YourLibraryCollectionView"); });
+    if (listClass && [view isKindOfClass:listClass]) {
+        if (view.isTracking || view.isDecelerating) return;
+        UIView *page = SGRLibraryPageAbove(view);
+        if (!page || objc_getAssociatedObject(page, &kFailedKey)) return;
+        BOOL needSort = !seen(page, &kSortSeenKey), needView = !seen(page, &kViewSeenKey);
+        if (!needSort && !needView) return;
+        noteSeen(page, needSort ? liveIn(view, kSortID) : nil, needView ? liveIn(view, kViewID) : nil);
+        if (seen(page, &kSortSeenKey) && seen(page, &kViewSeenKey)) [page setNeedsLayout];
+        return;
+    }
     NSNumber *was = objc_getAssociatedObject(view, &kClearableKey);
     if (!was) return;
     BOOL now = clearable(view);

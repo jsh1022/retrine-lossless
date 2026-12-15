@@ -14,7 +14,7 @@
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRRepaint.h"
 
-static char kPageGlassKey;
+static char kPageGlassKey, kPageRefreshKey;
 
 // Up to the presentation: the template views in between paint themselves opaque once, at setup.
 // Only the chain is cleared, not the subtree -- nothing else on the page is painted.
@@ -28,17 +28,7 @@ static UIView *clearAncestors(UIView *view) {
     return top;
 }
 
-%hook _TtC32Lyrics_FullscreenElementPageImpl14FullscreenView
-// A color kept here is re-applied whenever UIKit feels like it, so it is refused outright.
-- (void)setBackgroundColor:(UIColor *)color {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ SGLog(@"lyrics page paints itself %@ through UIView", color); });
-    %orig(nil);
-}
-
-- (void)layoutSubviews {
-    %orig;
-    UIView *page = (UIView *)self;
+static void applyLyricsPageGlass(UIView *page) {
     if (page.bounds.size.height < 200) return;
 
     page.layer.backgroundColor = NULL;
@@ -52,6 +42,33 @@ static UIView *clearAncestors(UIView *view) {
     glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     // Full bleed, so the shape is spelled out: a fresh pane does not promise square corners.
     SGShapeGlass(glass, 0, NO);
+}
+
+%hook _TtC32Lyrics_FullscreenElementPageImpl14FullscreenView
+// A color kept here is re-applied whenever UIKit feels like it, so it is refused outright.
+- (void)setBackgroundColor:(UIColor *)color {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ SGLog(@"lyrics page paints itself %@ through UIView", color); });
+    %orig(nil);
+}
+
+- (void)didMoveToWindow {
+    %orig;
+    SGViewFlushPendingRefresh((UIView *)self, &kPageRefreshKey);
+}
+
+- (void)layoutSubviews {
+    %orig;
+    UIView *page = (UIView *)self;
+    if (page.bounds.size.height < 200) return;
+    if (!SGViewForegroundActive(page)) {
+        SGViewDeferRefresh(page, &kPageRefreshKey, ^(UIView *host) {
+            applyLyricsPageGlass(host);
+        });
+        return;
+    }
+    SGViewClearPendingRefresh(page, &kPageRefreshKey);
+    applyLyricsPageGlass(page);
 }
 %end
 

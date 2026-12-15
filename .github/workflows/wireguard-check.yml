@@ -7,6 +7,9 @@ on:
     paths: ['WireGuard/**', 'tweak/Sources/Shared/WireGuard/**', 'tweak/Sources/Core/SGRebind.h', 'tweak/Sources/Core/SGRebind.m', 'tweak/Sources/App/ModSettings.x', 'tweak/layout/**/Localizable.strings', 'harness/wireguard/**', 'scripts/spotify-transport-scan.py', 'scripts/quick.sh', 'tweak/Makefile', '.github/workflows/wireguard-check.yml', '.github/workflows/runner-queue-watchdog.yml']
 permissions:
   contents: read
+concurrency:
+  group: wireguard-${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'pull_request' && github.run_attempt == '1' && 'latest' || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' && github.run_attempt == '1' }}
 env:
   GOTOOLCHAIN: local
 jobs:
@@ -28,8 +31,9 @@ jobs:
   runner-watchdog:
     name: Runner watchdog
     if: >-
-      always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
-      github.actor != 'dependabot[bot]' && fromJSON(github.run_attempt) < 2
+      github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
+      github.actor != 'dependabot[bot]' && github.event.pull_request.user.login != 'dependabot[bot]' &&
+      fromJSON(github.run_attempt) < 3
     permissions:
       actions: write
     uses: ./.github/workflows/runner-queue-watchdog.yml

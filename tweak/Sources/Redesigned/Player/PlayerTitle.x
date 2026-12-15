@@ -61,7 +61,162 @@ static NSString *const kExplicitID = @"Components.UI.ExplicitIcon", *const kAgeI
 // its baseline and a little over (47 px against 45), half its width after the title's last letter (23 px).
 static const CGFloat kMarkSidePerCapHeight = 1.1, kMarkGapPerSide = 0.5;
 static const CGFloat kSlidGap = 12;  // between the title slid beside the lyrics' thumbnail and the trailing controls
+static const CGFloat kAuxSlotWidth = 44, kAuxGlyphSize = 20, kMinTitleWidth = 40;
 static CGFloat sg_slide;             // how far the lyrics slide the title toward the trailing controls, 0 when they do not
+
+typedef NS_ENUM(NSInteger, SGRTitleAuxKind) {
+    SGRTitleAuxNone,
+    SGRTitleAuxDJ,
+    SGRTitleAuxVideo,
+};
+
+static BOOL viewVisibleToWindow(UIView *view);
+static BOOL titleRowVisible(UIStackView *row, UIView *unit, UIView *titleView);
+static __weak UIView *sg_titleUnit;
+static __weak UIStackView *sg_auxRow;
+static SGRTitleAuxKind sg_auxKind;
+static BOOL sg_auxValid;
+static BOOL sg_clearingAux;
+
+// Icon-only video/audio switch button hosted in the single title-row auxiliary slot.
+@interface SGRTitleAuxButton : UIButton
+@property (nonatomic, copy) NSString *symbolName;
+@property (nonatomic, copy) BOOL (^onTap)(void);
+@property (nonatomic, copy) void (^onVisibilityLoss)(void);
+@end
+static SGRTitleAuxButton *sg_videoButton;
+@implementation SGRTitleAuxButton
+- (instancetype)initWithFrame:(CGRect)frame {
+    if (!(self = [super initWithFrame:frame])) return nil;
+    self.accessibilityIdentifier = SGRTitleVideoSwitchIdentifier;
+    self.accessibilityTraits = UIAccessibilityTraitButton;
+    [self addTarget:self action:@selector(tapped) forControlEvents:UIControlEventTouchUpInside];
+    return self;
+}
+- (void)setHighlighted:(BOOL)highlighted {
+    [super setHighlighted:highlighted];
+    self.alpha = highlighted ? 0.6 : 1.0;
+}
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (!self.window && !sg_clearingAux && self.onVisibilityLoss) self.onVisibilityLoss();
+}
+- (void)setHidden:(BOOL)hidden {
+    BOOL was = self.hidden;
+    [super setHidden:hidden];
+    if (hidden && !was && !sg_clearingAux && self.onVisibilityLoss) self.onVisibilityLoss();
+}
+- (void)setAlpha:(CGFloat)alpha {
+    CGFloat was = self.alpha;
+    [super setAlpha:alpha];
+    if (alpha <= 0.01 && was > 0.01 && !sg_clearingAux && self.onVisibilityLoss) self.onVisibilityLoss();
+}
+- (void)tapped {
+    if (self != sg_videoButton || sg_auxKind != SGRTitleAuxVideo || !sg_auxValid
+        || SGRPlayerPageOpen() || !viewVisibleToWindow(self)
+        || !titleRowVisible(sg_auxRow, sg_titleUnit, sg_titleView)) {
+        if (self.onVisibilityLoss) self.onVisibilityLoss();
+        return;
+    }
+    if (self.onTap) self.onTap();
+}
+@end
+
+// Narrow hit-test bridge strictly covering the reserved DJ auxiliary slot; takes no accessibility identity
+// so VoiceOver sees the transformed real DJ control in DJMFooterUnitView exactly once at the drawn slot.
+@interface SGRTitleDJBridge : UIView
+@property (nonatomic, weak) UIView *djHolder;
+@property (nonatomic) BOOL active;
+@property (nonatomic, copy) void (^onWindowChange)(void);
+@end
+@implementation SGRTitleDJBridge
+- (instancetype)initWithFrame:(CGRect)frame {
+    if (!(self = [super initWithFrame:frame])) return nil;
+    self.backgroundColor = UIColor.clearColor;
+    self.isAccessibilityElement = NO;
+    self.accessibilityElementsHidden = YES;
+    return self;
+}
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    if (!self.window && self.active && !sg_clearingAux && self.onWindowChange) self.onWindowChange();
+}
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    if (!self.active || !self.userInteractionEnabled || self.hidden || self.alpha <= 0.01 || SGRPlayerPageOpen()) return nil;
+    if (!titleRowVisible(sg_auxRow, sg_titleUnit, sg_titleView) || !sg_titleLabel.text.length) return nil;
+    if (![self pointInside:point withEvent:event]) return nil;
+    UIView *target = self.djHolder;
+    if (!target || !target.window || target.window != self.window || target.hidden || target.alpha <= 0.01) return nil;
+    if (target.superview && (target.superview.hidden || target.superview.alpha <= 0.01)) return nil;
+    CGPoint inTarget = [target convertPoint:point fromView:self];
+    return [target hitTest:inTarget withEvent:event];
+}
+@end
+
+static BOOL sg_titleIsDJ;
+static CGRect sg_auxFrame = {{0, 0}, {0, 0}};
+static SGRTitleDJBridge *sg_djBridge;
+static __weak UIView *sg_djFooter, *sg_djHolder;
+static void (^sg_djPlace)(void);
+static __weak UIControl *sg_videoSwitchControl;
+static BOOL sg_videoActive;
+static BOOL (^sg_videoTap)(void);
+static void (^sg_floatingObserver)(void);
+static BOOL sg_inDJBind, sg_inVideoSet, sg_inFloatingNotify;
+static BOOL sg_pendingFloatingNotify, sg_pendingPageClosing, sg_floatingFollowUpScheduled;
+static BOOL sg_lastDJActive, sg_lastVideoMounted, sg_lastPageOpen;
+static BOOL sg_videoSlotReady, sg_lastVideoSlotReady;
+static CGRect sg_lastDJWindowRect = {{0, 0}, {0, 0}};
+static __weak UIStackView *sg_lastObservedRow;
+
+static BOOL isAuxView(UIView *view) {
+    return [view isKindOfClass:SGRTitleAuxButton.class] || [view isKindOfClass:SGRTitleDJBridge.class];
+}
+
+static BOOL isDJUnit(UIView *unit) {
+    for (UIView *v = unit; v; v = v.superview) {
+        UIResponder *next = v.nextResponder;
+        if ([next isKindOfClass:UIViewController.class] &&
+            [NSStringFromClass(next.class) hasSuffix:@"DJMInformationUnitViewController"]) return YES;
+    }
+    return NO;
+}
+
+static BOOL viewVisibleToWindow(UIView *view) {
+    if (!view || !view.window || CGRectIsEmpty(view.bounds)) return NO;
+    for (UIView *v = view; v; v = v.superview) {
+        if (v.hidden || v.alpha <= 0.01) return NO;
+        if ([v isKindOfClass:UIWindow.class]) break;
+    }
+    return YES;
+}
+
+static BOOL titleRowVisible(UIStackView *row, UIView *unit, UIView *titleView) {
+    if (!row || !row.window || !titleView) return NO;
+    if (row.bounds.size.width < 100 || row.bounds.size.height < 20) return NO;
+    if (!viewVisibleToWindow(titleView) || !viewVisibleToWindow(row)) return NO;
+    if (unit && !viewVisibleToWindow(unit)) return NO;
+    return YES;
+}
+
+static void clearAuxViews(void) {
+    sg_clearingAux = YES;
+    sg_auxKind = SGRTitleAuxNone;
+    sg_auxRow = nil;
+    sg_auxFrame = CGRectNull;
+    sg_auxValid = NO;
+    if (sg_djBridge) {
+        sg_djBridge.active = NO;
+        sg_djBridge.djHolder = nil;
+        [sg_djBridge removeFromSuperview];
+    }
+    if (sg_videoButton) {
+        sg_videoButton.onTap = nil;
+        sg_videoButton.onVisibilityLoss = nil;
+        [sg_videoButton removeFromSuperview];
+    }
+    sg_clearingAux = NO;
+}
 
 // The one mark after the title.
 @interface SGRTitleMark : UIImageView
@@ -78,6 +233,20 @@ static UIFont *shownFont(BOOL title, UIFont *given) {
     UIFontTextStyle style = lyrics ? (title ? UIFontTextStyleHeadline : UIFontTextStyleSubheadline) : UIFontTextStyleTitle3;
     UIFontWeight weight = title ? UIFontWeightSemibold : UIFontWeightRegular;
     return SGCategoryCappedFont(style, weight, UIContentSizeCategoryExtraExtraExtraLarge);
+}
+
+static IMP spotifys(UIView *view, SEL selector);
+static BOOL isTitle(UILabel *label);
+
+static UIFont *originalFont(UILabel *label) {
+    return objc_getAssociatedObject(label, &kOriginalFontKey) ?: label.font;
+}
+
+static void applyShownFont(UILabel *label) {
+    UIFont *font = shownFont(isTitle(label), originalFont(label));
+    if ([label.font isEqual:font]) return;
+    SEL setter = @selector(setFont:);
+    ((void (*)(id, SEL, UIFont *))spotifys(label, setter))(label, setter, font);
 }
 
 static NSString *setterKey(Class class, SEL selector) {
@@ -161,9 +330,14 @@ static void setShownAttributedText(UILabel *self, SEL _cmd, NSAttributedString *
     NSDictionary *attributes = text.length ? [text attributesAtIndex:0 effectiveRange:NULL] : @{};
     NSAttributedString *drawn = shown ? [[NSAttributedString alloc] initWithString:shown attributes:attributes] : text;
     ((void (*)(id, SEL, NSAttributedString *))spotifys(self, _cmd))(self, _cmd, drawn);
+<<<<<<< HEAD
     UIFont *given = attributes[NSFontAttributeName];
     if ([given isKindOfClass:UIFont.class])
         objc_setAssociatedObject(self, &kOriginalFontKey, given, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+=======
+    UIFont *given = [attributes[NSFontAttributeName] isKindOfClass:UIFont.class] ? attributes[NSFontAttributeName] : self.font;
+    if (given) objc_setAssociatedObject(self, &kOriginalFontKey, given, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     applyShownFont(self);
     SEL color = @selector(setTextColor:);
     if (!title) ((void (*)(id, SEL, UIColor *))spotifys(self, color))(self, color, SGRSecondary());
@@ -431,13 +605,13 @@ static BOOL holdTrailing(UIStackView *row, CGFloat hold) {
 }
 
 // The ⋯ (PlayerMenu.m): the nearest view on the title's trailing side that is still to be seen and is not arranged; nil
-// where there is none (the AI DJ's row).
+// where there is none (the AI DJ's row). Never mistakes our auxiliary slot button or DJ bridge for ⋯.
 static UIView *moreIn(UIStackView *row, UIView *element, BOOL rtl) {
     NSArray<UIView *> *arranged = row.arrangedSubviews;
     CGRect own = untransformed(element);
     UIView *more = nil;
     for (UIView *view in row.subviews) {
-        if ([arranged containsObject:view] || view.hidden || view.alpha < 0.01 || view.bounds.size.width < 1) continue;
+        if ([arranged containsObject:view] || isAuxView(view) || view.hidden || view.alpha < 0.01 || view.bounds.size.width < 1) continue;
         CGRect frame = view.frame;
         if (!(rtl ? CGRectGetMaxX(frame) < CGRectGetMaxX(own) : CGRectGetMinX(frame) > CGRectGetMinX(own))) continue;
         if (!more || (rtl ? CGRectGetMaxX(frame) > CGRectGetMaxX(more.frame) : CGRectGetMinX(frame) < CGRectGetMinX(more.frame))) more = view;
@@ -455,20 +629,80 @@ static UIView *addSlotIn(UIStackView *row) {
     return slot && !slot.hidden ? slot : nil;
 }
 
+static void syncAuxViewsIn(UIStackView *row) {
+    if (sg_auxKind == SGRTitleAuxDJ && sg_auxValid) {
+        if (sg_videoButton) {
+            sg_clearingAux = YES;
+            sg_videoButton.onTap = nil;
+            sg_videoButton.onVisibilityLoss = nil;
+            [sg_videoButton removeFromSuperview];
+            sg_clearingAux = NO;
+        }
+        if (!sg_djBridge) {
+            sg_djBridge = [SGRTitleDJBridge new];
+            sg_djBridge.onWindowChange = ^{ placeSoon(); };
+        }
+        sg_djBridge.djHolder = sg_djHolder;
+        sg_djBridge.active = YES;
+        sg_djBridge.hidden = NO;
+        sg_djBridge.userInteractionEnabled = YES;
+        if (sg_djBridge.superview != row) [row addSubview:sg_djBridge];
+        else if (row.subviews.lastObject != sg_djBridge) [row bringSubviewToFront:sg_djBridge];
+        if (!CGRectEqualToRect(sg_djBridge.frame, sg_auxFrame)) sg_djBridge.frame = sg_auxFrame;
+    } else if (sg_auxKind == SGRTitleAuxVideo && sg_auxValid) {
+        if (sg_djBridge) {
+            sg_clearingAux = YES;
+            sg_djBridge.active = NO;
+            sg_djBridge.djHolder = nil;
+            [sg_djBridge removeFromSuperview];
+            sg_clearingAux = NO;
+        }
+        if (!sg_videoButton) sg_videoButton = [SGRTitleAuxButton buttonWithType:UIButtonTypeCustom];
+        NSString *symbol = sg_videoActive ? @"speaker.wave.2" : @"play.rectangle";
+        if (![sg_videoButton.symbolName isEqualToString:symbol]) {
+            sg_videoButton.symbolName = symbol;
+            UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:kAuxGlyphSize weight:UIImageSymbolWeightSemibold];
+            UIImage *img = [UIImage systemImageNamed:symbol withConfiguration:cfg];
+            [sg_videoButton setImage:img forState:UIControlStateNormal];
+            [sg_videoButton setImage:img forState:UIControlStateHighlighted];
+        }
+        if (![sg_videoButton.tintColor isEqual:SGRPrimary()]) sg_videoButton.tintColor = SGRPrimary();
+        NSString *label = sg_videoSwitchControl.accessibilityLabel;
+        if (!label.length) {
+            label = sg_videoActive
+                ? SGL(@"player.video_switch.audio", @"Switch to audio")
+                : SGL(@"settings.player.hide_video_switch.title", @"Switch to video");
+        }
+        if (![sg_videoButton.accessibilityLabel isEqualToString:label]) sg_videoButton.accessibilityLabel = label;
+        sg_videoButton.onTap = sg_videoTap;
+        sg_videoButton.onVisibilityLoss = ^{
+            if (!sg_placing && !sg_clearingAux) placeRow();
+        };
+        for (UIView *v = row; v && ![v isKindOfClass:UIWindow.class]; v = v.superview) {
+            watchMarkVisibility(v, NO);
+        }
+        sg_videoButton.hidden = NO;
+        sg_videoButton.alpha = sg_videoButton.highlighted ? 0.6 : 1.0;
+        sg_videoButton.userInteractionEnabled = YES;
+        if (sg_videoButton.superview != row) [row addSubview:sg_videoButton];
+        else if (row.subviews.lastObject != sg_videoButton) [row bringSubviewToFront:sg_videoButton];
+        if (!CGRectEqualToRect(sg_videoButton.frame, sg_auxFrame)) sg_videoButton.frame = sg_auxFrame;
+    } else {
+        clearAuxViews();
+    }
+}
+
 // The title row as the Music app's: the title, any button of Spotify's arranged after it (an episode's skip ad pill,
-// the AI DJ's) and the ⋯ (PlayerMenu.m) side by side, never over one another.
-// The ⋯ standing in the row's end (a row without the add button, an episode's while its skip ad pill is up, or any row
-// with Star add button on, the star kept in the add button's slot) has the row's arranged views end before it by the
-// row's trailing margin. The title's arranged view then reaches the ⋯ or the star where it is the nearest view on its
-// trailing side, by a custom spacing after it, or the margin where nothing is arranged
-// after the title; ends Spotify's spacing short of an arranged view of Spotify's seen first (the pill); and in either,
-// `markRoom` sooner when the title is too long to leave the mark room. Slid by the lyrics, it reaches the nearest view
-// on its trailing side, else the row's end, less the slide and kSlidGap. Where none of these asks for room, Spotify's
-// spacing and margins are put back.
+// the AI DJ's) and the ⋯ (PlayerMenu.m) side by side, never over one another, plus one optional auxiliary slot
+// immediately leading Add/More (mirrored in RTL) shared exclusively between the relocated AI DJ control and the
+// icon-only video/audio switch.
 static void widenRow(UIView *titleView, UILabel *title, CGFloat markRoom) {
     UIView *element = arrangedHolder(titleView, nil);
     UIStackView *row = (UIStackView *)element.superview;
-    if (!row || row.axis != UILayoutConstraintAxisHorizontal) return;
+    if (!row || row.axis != UILayoutConstraintAxisHorizontal) {
+        clearAuxViews();
+        return;
+    }
     BOOL rtl = row.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
     NSArray<UIView *> *arranged = row.arrangedSubviews;
     UIView *next = nil;
@@ -489,7 +723,7 @@ static void widenRow(UIView *titleView, UILabel *title, CGFloat markRoom) {
     CGFloat edge = rtl ? CGRectGetMinX(row.bounds) : CGRectGetMaxX(row.bounds);
     // The ⋯ counted where the menu puts it this pass, its slot (put away, alpha 0) or the row's end, not where it is.
     for (UIView *view in row.subviews) {
-        if (view == element || view == more || view.hidden || (view.alpha < 0.01 && view != addSlot) || view.bounds.size.width < 1) continue;
+        if (view == element || view == more || isAuxView(view) || view.hidden || (view.alpha < 0.01 && view != addSlot) || view.bounds.size.width < 1) continue;
         CGRect frame = view.frame;
         BOOL trailing = rtl ? CGRectGetMaxX(frame) < CGRectGetMaxX(own) : CGRectGetMinX(frame) > CGRectGetMinX(own);
         CGFloat x = rtl ? CGRectGetMaxX(frame) : CGRectGetMinX(frame);
@@ -503,26 +737,58 @@ static void widenRow(UIView *titleView, UILabel *title, CGFloat markRoom) {
         edgeView = more;
         edge = moreEnd;
     }
+
+    BOOL rowVisible = titleRowVisible(row, sg_titleUnit, titleView);
+    BOOL pageOpen = SGRPlayerPageOpen();
+    UIWindow *win = row.window;
+    UIUserInterfaceIdiom idiom = row.traitCollection.userInterfaceIdiom;
+    if (idiom == UIUserInterfaceIdiomUnspecified) idiom = UIDevice.currentDevice.userInterfaceIdiom;
+    BOOL phonePortrait = win && idiom == UIUserInterfaceIdiomPhone && win.bounds.size.height > win.bounds.size.width;
+    BOOL djEligible = sg_titleIsDJ && !pageOpen && !SGRPlayerTwoColumns() && phonePortrait
+        && rowVisible && title.text.length > 0
+        && sg_djHolder && sg_djFooter && sg_djFooter.window && win == sg_djFooter.window
+        && !sg_djFooter.hidden && sg_djFooter.alpha > 0.01;
+    BOOL videoSlotEligible = !sg_titleIsDJ && !pageOpen && !SGRPlayerTwoColumns() && phonePortrait && rowVisible;
+    BOOL videoEligible = videoSlotEligible
+        && sg_videoSwitchControl && sg_videoTap && win == sg_videoSwitchControl.window;
+    SGRTitleAuxKind wantAux = djEligible ? SGRTitleAuxDJ : videoEligible ? SGRTitleAuxVideo : SGRTitleAuxNone;
+    CGFloat auxWidth = 0;
+    CGFloat avail = rtl ? CGRectGetMaxX(own) - edge : edge - CGRectGetMinX(own);
+    sg_videoSlotReady = videoSlotEligible && avail >= kAuxSlotWidth + kMinTitleWidth;
+    if (wantAux != SGRTitleAuxNone && avail >= kAuxSlotWidth + kMinTitleWidth) {
+        auxWidth = kAuxSlotWidth;
+        sg_auxKind = wantAux;
+        sg_auxRow = row;
+        sg_auxFrame = CGRectMake(rtl ? edge : edge - auxWidth, round(CGRectGetMidY(row.bounds) - auxWidth / 2), auxWidth, auxWidth);
+        sg_auxValid = YES;
+        edge = rtl ? edge + auxWidth : edge - auxWidth;
+    } else {
+        sg_auxKind = SGRTitleAuxNone;
+        sg_auxRow = nil;
+        sg_auxFrame = CGRectNull;
+        sg_auxValid = NO;
+    }
+
     NSNumber *spotifys = objc_getAssociatedObject(element, &kSpacingKey);
     if (!spotifys) {
         spotifys = @([row customSpacingAfterView:element]);
         objc_setAssociatedObject(element, &kSpacingKey, spotifys, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    BOOL spotifysView = edgeView && edgeView != addSlot && [arranged containsObject:edgeView];
+    BOOL spotifysView = !auxWidth && edgeView && edgeView != addSlot && [arranged containsObject:edgeView];
     CGFloat spotifysGap = spotifys.doubleValue == UIStackViewSpacingUseDefault ? row.spacing : spotifys.doubleValue;
     CGFloat stop = sg_slide ? sg_slide + kSlidGap : spotifysView ? spotifysGap : 0;
     CGFloat reach = (rtl ? CGRectGetMaxX(own) - edge : edge - CGRectGetMinX(own)) - stop;
     CGFloat inset = own.size.width - titleView.bounds.size.width;
     BOOL crowded = markRoom > 0 && title.intrinsicContentSize.width + markRoom > reach - inset;
-    BOOL bounded = sg_slide || crowded || (edgeView && !spotifysView);
+    BOOL bounded = auxWidth > 0 || sg_slide || crowded || (edgeView && !spotifysView);
     // Where the title's arranged view is to end, from its leading edge and what stands after it, neither of which the
     // spacing after it or the title's hold moves: each pass sets the same values, never one rounded from the last.
     CGFloat room = reach - (crowded ? markRoom : 0);
     CGFloat end = rtl ? CGRectGetMaxX(own) - room : CGRectGetMinX(own) + room;
     CGFloat spacing = spotifys.doubleValue;
     if (bounded && next) spacing = rtl ? end - CGRectGetMaxX(next.frame) : CGRectGetMinX(next.frame) - end;
-    // The last arranged view ends at the ⋯ or the row's end (the margin above), less the hold.
-    CGFloat hold = bounded && !next ? stop + (crowded ? markRoom : 0) : 0;
+    // The last arranged view ends at the ⋯ or the row's end (the margin above), less the auxiliary slot and hold.
+    CGFloat hold = bounded && !next ? auxWidth + stop + (crowded ? markRoom : 0) : 0;
     BOOL changed = holdTrailing(row, moreRoom + hold);
     CGFloat current = [row customSpacingAfterView:element];
     if (spacing == spotifys.doubleValue ? current != spacing : fabs(current - spacing) >= 0.25) {
@@ -531,6 +797,7 @@ static void widenRow(UIView *titleView, UILabel *title, CGFloat markRoom) {
     }
     objc_setAssociatedObject(row, &kTitleHoldKey, hold ? @(hold) : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (changed) [row layoutIfNeeded];
+    syncAuxViewsIn(row);
 }
 
 // The mark `title` ends with, in its container: after its last letter, or after the marquee's end when the title is
@@ -555,10 +822,14 @@ static void placeMark(SGRTitleMark *mark, UIView *titleView, UILabel *title) {
 }
 
 static void placeRowNow(void) {
+    sg_videoSlotReady = NO;
     UIView *titleView = sg_titleView, *artistView = sg_artistView;
     UILabel *title = sg_titleLabel;
     UIView *container = titleView.superview;
-    if (!title || !container) return;
+    if (!title || !container) {
+        clearAuxViews();
+        return;
+    }
     if (!madeUnder(container, kContainerPrefix)) {
         SGROverride laying[] = {{@selector(layoutSubviews), (IMP)layoutTitleContainer}};
         Class watched = subclassOf(object_getClass(container), kContainerPrefix, laying, 1);
@@ -639,12 +910,120 @@ static void placeRowNow(void) {
     if (shown) placeMark(mark, titleView, title);
 }
 
+static void schedulePendingFloatingNotify(void);
+
+static void notifyFloatingObserverNow(BOOL pageClosing) {
+    if (sg_inVideoSet || sg_inFloatingNotify || !sg_floatingObserver) {
+        sg_pendingFloatingNotify = YES;
+        sg_pendingPageClosing |= pageClosing;
+        return;
+    }
+    sg_inFloatingNotify = YES;
+    sg_floatingObserver();
+    sg_inFloatingNotify = NO;
+    if (pageClosing) {
+        sg_pendingFloatingNotify = YES;
+        sg_pendingPageClosing = NO;
+    }
+    if (sg_pendingFloatingNotify) schedulePendingFloatingNotify();
+}
+
+static void schedulePendingFloatingNotify(void) {
+    if (!sg_pendingFloatingNotify || sg_floatingFollowUpScheduled || !sg_floatingObserver) return;
+    sg_floatingFollowUpScheduled = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        sg_floatingFollowUpScheduled = NO;
+        if (!sg_pendingFloatingNotify || sg_inVideoSet || sg_inFloatingNotify || !sg_floatingObserver) return;
+        BOOL pageClosing = sg_pendingPageClosing;
+        sg_pendingFloatingNotify = NO;
+        sg_pendingPageClosing = NO;
+        notifyFloatingObserverNow(pageClosing);
+    });
+}
+
 // Once at a time: placing the row lays the container out, which would place it again.
 static void placeRow(void) {
     if (sg_placing) return;
     sg_placing = YES;
     placeRowNow();
     sg_placing = NO;
+
+    BOOL nowDJActive = (sg_auxKind == SGRTitleAuxDJ && sg_auxValid);
+    CGRect nowDJWindowRect = nowDJActive && sg_auxRow.window ? [sg_auxRow convertRect:sg_auxFrame toView:sg_auxRow.window] : CGRectNull;
+    BOOL djChanged = nowDJActive != sg_lastDJActive ||
+        (nowDJActive && (CGRectIsNull(sg_lastDJWindowRect) || !CGRectEqualToRect(nowDJWindowRect, sg_lastDJWindowRect)));
+    sg_lastDJActive = nowDJActive;
+    sg_lastDJWindowRect = nowDJWindowRect;
+    // The footer only places its row against the slot (DJPlayer.x), which moves nothing this measured.
+    if (djChanged && !sg_inDJBind && sg_djPlace) sg_djPlace();
+
+    UIStackView *currentRow = (UIStackView *)arrangedHolder(sg_titleView, nil).superview;
+    if (![currentRow isKindOfClass:UIStackView.class]) currentRow = nil;
+    BOOL nowVideoMounted = (sg_auxKind == SGRTitleAuxVideo && sg_auxValid && sg_videoButton.superview == sg_auxRow);
+    BOOL nowVideoSlotReady = sg_videoSlotReady;
+    BOOL pageOpen = SGRPlayerPageOpen();
+    BOOL pageClosing = !pageOpen && sg_lastPageOpen;
+    BOOL externalEdge = (nowVideoSlotReady && !sg_lastVideoSlotReady)
+        || (currentRow != sg_lastObservedRow) || (pageOpen != sg_lastPageOpen);
+    BOOL mountEdge = (nowVideoMounted != sg_lastVideoMounted);
+    sg_lastVideoMounted = nowVideoMounted;
+    sg_lastVideoSlotReady = nowVideoSlotReady;
+    sg_lastObservedRow = currentRow;
+    sg_lastPageOpen = pageOpen;
+    if (sg_inVideoSet) {
+        if (externalEdge) {
+            sg_pendingFloatingNotify = YES;
+            sg_pendingPageClosing |= pageClosing;
+        }
+    } else if (externalEdge || mountEdge) {
+        if (sg_inFloatingNotify) {
+            sg_pendingFloatingNotify = YES;
+            sg_pendingPageClosing |= pageClosing;
+        } else if (sg_floatingObserver) {
+            notifyFloatingObserverNow(pageClosing);
+        }
+    }
+}
+
+BOOL SGRPlayerTitleSetVideoSwitch(UIControl *control, BOOL videoActive, BOOL (^onTap)(void)) {
+    // Still no switch and nothing mounted: nothing for the row to place again.
+    if (!control && !onTap && !sg_videoSwitchControl && !sg_videoTap
+        && sg_auxKind != SGRTitleAuxVideo && !sg_videoButton.superview && !sg_lastVideoMounted) {
+        if (sg_pendingFloatingNotify && !sg_inFloatingNotify) schedulePendingFloatingNotify();
+        return NO;
+    }
+    sg_videoSwitchControl = control;
+    sg_videoActive = videoActive;
+    sg_videoTap = [onTap copy];
+    sg_inVideoSet = YES;
+    placeRow();
+    sg_inVideoSet = NO;
+    BOOL mounted = sg_auxKind == SGRTitleAuxVideo && sg_auxValid && sg_videoButton != nil && sg_videoButton.superview == sg_auxRow && !sg_videoButton.hidden;
+    if (sg_pendingFloatingNotify && !sg_inFloatingNotify) schedulePendingFloatingNotify();
+    return mounted;
+}
+
+void SGRPlayerTitleSetFloatingObserver(void (^observer)(void)) {
+    sg_floatingObserver = [observer copy];
+}
+
+void SGRPlayerTitleBindDJ(UIView *footerHost, UIView *djHolder, void (^place)(void)) {
+    sg_djFooter = footerHost;
+    sg_djHolder = djHolder;
+    sg_djPlace = [place copy];
+    sg_inDJBind = YES;
+    placeRow();
+    sg_inDJBind = NO;
+}
+
+BOOL SGRPlayerTitleDJSlotRectIn(UIView *host, CGRect *rectOut) {
+    if (rectOut) *rectOut = CGRectNull;
+    if (!host || !host.window || sg_auxKind != SGRTitleAuxDJ || !sg_auxValid || !sg_auxRow || sg_auxRow.window != host.window) {
+        return NO;
+    }
+    if (SGRPlayerPageOpen() || !titleRowVisible(sg_auxRow, sg_titleUnit, sg_titleView)) return NO;
+    if (rectOut) *rectOut = [host convertRect:sg_auxFrame fromView:sg_auxRow];
+    return YES;
 }
 
 void SGRShownTitleSlide(CGFloat slide) {
@@ -654,8 +1033,14 @@ void SGRShownTitleSlide(CGFloat slide) {
 
 void SGRShownTitleWatch(UIView *unit) {
     if (!unit) return;
+    sg_titleUnit = unit;
+    sg_titleIsDJ = isDJUnit(unit);
     sg_titleView = SGRFindByIdentifier(unit, @"now-playing-title-label", NULL);
     sg_artistView = SGRFindByIdentifier(unit, @"now-playing-subtitle-label", NULL);
+    for (UIView *v = sg_titleView; v && ![v isKindOfClass:UIWindow.class]; v = v.superview) {
+        watchMarkVisibility(v, NO);
+    }
+    SGRPlayerNoteRhythmLeaf(unit, SGRRhythmArtist, sg_artistView);
     UILabel *title = drawingLabel(sg_titleView);
     UILabel *artist = drawingLabel(sg_artistView);
     if ([title isKindOfClass:UILabel.class] && sg_titleLabel != title) {
@@ -679,6 +1064,9 @@ static void readTitleSettings(void) {
     if (!SGRedesignedUI()) return;
     readTitleSettings();
     [NSNotificationCenter.defaultCenter addObserverForName:SGRExplicitBadgeDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        placeRow();
+    }];
+    [NSNotificationCenter.defaultCenter addObserverForName:SGRPlayerTitleMenuDidUpdateNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
         placeRow();
     }];
     for (NSString *name in @[SGSimplifyTitlesDidChangeNotification, SGTranslatedTitleDidChangeNotification,

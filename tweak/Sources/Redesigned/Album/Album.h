@@ -82,6 +82,8 @@ BOOL SGRCreditRepeatsAlbum(NSString *albumArtist, NSString *rowArtist, NSString 
 #define SGRKeyPlaylistPlayCountsPlace @"spotifyglass.redesign.playlist.playCounts.place"
 #define SGRKeyPlaylistPlayCountsSource @"spotifyglass.redesign.playlist.playCounts.source"
 #define SGRKeyAlbumPlayCountsSource @"spotifyglass.redesign.album.playCounts.source"
+#define SGRKeyPlaylistPlayCountsPlace @"spotifyglass.redesign.playlist.playCounts.place"
+#define SGRKeyPlaylistPlayCountsSource @"spotifyglass.redesign.playlist.playCounts.source"
 // 0 Your plays (default), 1 Spotify plays. Placement remains independent.
 BOOL SGRAlbumUsesSpotifyCounts(void);
 NSString *SGRAlbumSpotifyPlaysText(NSNumber *plays);
@@ -113,7 +115,16 @@ void SGRAlbumSetTitle(UIView *view, NSString *title);
 // trimmed; 0 for none, and until the log has been read. The first call starts reading it.
 NSUInteger SGRAlbumPlayCount(NSString *album, NSString *title);
 NSUInteger SGRPlayCountForTrackURI(NSString *uri);
+<<<<<<< HEAD
 NSArray<NSNumber *> *SGRLocalCountsForAlbum(NSString *album);
+=======
+void SGRTrackPlaysMarkMenu(NSString *(^text)(void));
+void SGRShowListTrackTitle(UIView *cell, UILabel *label);
+void SGRRestoreListTrackTitle(UIView *cell);
+BOOL SGRRestoreTrackCount(UIView *cell);
+CGFloat SGRTrackCountTextWidth(NSString *text);
+void SGRDrawPlaylistTrackCount(UIView *cell, UIView *row, UILabel *title, UIView *subtitle, UIView *menu, NSString *text, CGFloat columnWidth);
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
 // Posted on the main thread, object nil, when the counts change: the log was read, grew, was imported into or
 // erased.
 extern NSNotificationName const SGRAlbumPlayCountsDidChangeNotification;
@@ -128,6 +139,7 @@ UIView *SGRAlbumPageOf(UIView *view);
 // The color the page's field is showing, SGRNeutralField() before one has been read: what the header's
 // cover has to dissolve into for there to be no seam.
 UIColor *SGRAlbumFieldColor(UIView *view);
+UIColor *SGRAlbumResolvedColor(UIView *view);
 // The cover of the page `view` is on, for its field to take its color from. The same image again is a no-op.
 void SGRAlbumSetArtwork(UIView *view, UIImage *image);
 // The color Spotify picked for the album, read off the wash it paints behind the header: the field shows it

@@ -323,8 +323,16 @@ SGModRow *SGWithTile(SGModRow *row, NSString *symbol, UIColor *color) {
     return SGWithSymbol(row, symbol);
 }
 
+static char kPageNewIdentifier;
+
 SGModRow *SGWithNew(SGModRow *row, NSString *identifier) {
     row.markedNewAs = identifier;
+    UIViewController *(^build)(void) = row.page;
+    if (build && !row.choice) row.page = ^UIViewController *{
+        UIViewController *page = build();
+        if (page) objc_setAssociatedObject(page, &kPageNewIdentifier, identifier, OBJC_ASSOCIATION_COPY_NONATOMIC);
+        return page;
+    };
     return row;
 }
 
@@ -340,20 +348,24 @@ SGModRow *SGSearchIdentified(SGModRow *row, NSString *identifier) {
 
 #pragma mark - the New mark
 
-static BOOL rowIsNew(SGModRow *row) {
-    if (!row.markedNewAs.length) return NO;
+static BOOL isNew(NSString *identifier) {
+    if (!identifier.length) return NO;
     NSDictionary *seen = [NSUserDefaults.standardUserDefaults dictionaryForKey:SGKeySeenNew];
-    return ![seen[row.markedNewAs] boolValue];
+    return ![seen[identifier] boolValue];
 }
 
 // Remembers the row as seen; answers whether it was new until now.
-static BOOL markSeen(SGModRow *row) {
-    if (!rowIsNew(row)) return NO;
+static BOOL markSeen(NSString *identifier) {
+    if (!isNew(identifier)) return NO;
     NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
     NSMutableDictionary *seen = [NSMutableDictionary dictionaryWithDictionary:[store dictionaryForKey:SGKeySeenNew] ?: @{}];
-    seen[row.markedNewAs] = @YES;
+    seen[identifier] = @YES;
     [store setObject:seen forKey:SGKeySeenNew];
     return YES;
+}
+
+void SGMarkVisitedPageSeen(UIViewController *page) {
+    markSeen(objc_getAssociatedObject(page, &kPageNewIdentifier));
 }
 
 // White bold caption2 on a system blue capsule, drawn into an image with 3pt of clear room before it, which the
@@ -375,13 +387,13 @@ static UIImage *newBadge(void) {
 
 // The title as VoiceOver reads it.
 static NSString *spokenTitle(SGModRow *row) {
-    return rowIsNew(row) ? [NSString stringWithFormat:@"%@, %@", row.title, SGL(@"settings.common.new", @"New")] : row.title;
+    return isNew(row.markedNewAs) ? [NSString stringWithFormat:@"%@, %@", row.title, SGL(@"settings.common.new", @"New")] : row.title;
 }
 
 // The cell's own label is what VoiceOver reads instead of the title with an image in it: the title, New, and
 // the line under it. A row that is not new reads its text as the cell does.
 static void speakNew(UITableViewCell *cell, SGModRow *row, UIListContentConfiguration *content) {
-    if (!rowIsNew(row)) {
+    if (!isNew(row.markedNewAs)) {
         cell.accessibilityLabel = nil;
         return;
     }
@@ -391,7 +403,7 @@ static void speakNew(UITableViewCell *cell, SGModRow *row, UIListContentConfigur
 // The mark after the title, in the title's own font and color, centered on its capitals.
 static void showNew(UITableViewCell *cell, SGModRow *row, UIListContentConfiguration *content) {
     speakNew(cell, row, content);
-    if (!rowIsNew(row)) return;
+    if (!isNew(row.markedNewAs)) return;
     UIFont *font = content.textProperties.font;
     NSMutableAttributedString *title = [[NSMutableAttributedString alloc] initWithString:[row.title stringByAppendingString:@"\u00A0"]
                                                                               attributes:@{NSFontAttributeName: font, NSForegroundColorAttributeName: content.textProperties.color}];
@@ -1002,14 +1014,21 @@ static void light(UITableViewCell *cell, NSTimeInterval hold, NSTimeInterval fad
     }
 }
 
+static BOOL sameText(NSString *a, NSString *b) {
+    return a == b || [a isEqualToString:b];
+}
+
 - (void)readValues {
     for (UITableViewCell *cell in self.tableView.visibleCells) {
-        if (![self.tableView indexPathForCell:cell]) continue;   // a row fading out
-        SGModRow *row = [self rowAt:[self.tableView indexPathForCell:cell]];
+        NSIndexPath *path = [self.tableView indexPathForCell:cell];
+        if (!path) continue;   // a row fading out
+        SGModRow *row = [self rowAt:path];
         if (SGAccessibilityTextSize() && row.value && !row.number
             && [cell.contentConfiguration isKindOfClass:UIListContentConfiguration.class]) {
             UIListContentConfiguration *content = (UIListContentConfiguration *)cell.contentConfiguration;
-            content.secondaryText = stackedValue(row);
+            NSString *text = stackedValue(row);
+            if (sameText(content.secondaryText, text)) continue;
+            content.secondaryText = text;
             cell.contentConfiguration = content;
             speakNew(cell, row, content);
             continue;
@@ -1018,18 +1037,21 @@ static void light(UITableViewCell *cell, NSTimeInterval hold, NSTimeInterval fad
             // valueAndChevron is sized to its text, so a new text gets a new one.
             NSString *text = row.value();
             UILabel *shown = (UILabel *)cell.accessoryView.subviews.firstObject;
-            if (![shown isKindOfClass:UILabel.class] || [shown.text isEqualToString:text]) continue;
+            if (![shown isKindOfClass:UILabel.class] || sameText(shown.text, text)) continue;
             cell.accessoryView = valueAndChevron(text);
             continue;
         }
         if (row.swatch) {
             UILabel *shown = (UILabel *)cell.accessoryView.subviews.lastObject;
-            if ([shown isKindOfClass:UILabel.class] && ![shown.text isEqualToString:row.value()]) cell.accessoryView = valueView(row);
+            NSString *text = row.value ? row.value() : nil;
+            if ([shown isKindOfClass:UILabel.class] && !sameText(shown.text, text)) cell.accessoryView = valueView(row);
             continue;
         }
         UILabel *label = (UILabel *)cell.accessoryView;
         if (!row.value || row.page || ![label isKindOfClass:UILabel.class]) continue;
-        label.text = row.value();
+        NSString *text = row.value();
+        if (sameText(label.text, text)) continue;
+        label.text = text;
         [label sizeToFit];
         [cell setNeedsLayout];
     }
@@ -1165,7 +1187,7 @@ static void light(UITableViewCell *cell, NSTimeInterval hold, NSTimeInterval fad
         return;
     }
     // A switch is seen when it is flipped and a menu when it is picked from, not when their row is touched.
-    if (!row.key && !row.readSwitch && !row.menu && markSeen(row)) dropNew([table cellForRowAtIndexPath:path], row);
+    if (!row.key && !row.readSwitch && !row.menu && markSeen(row.markedNewAs)) dropNew([table cellForRowAtIndexPath:path], row);
     if (row.page) SGShowPage(self,row.page());
     if (!row.action) return;
     row.action();
@@ -1182,7 +1204,7 @@ static void light(UITableViewCell *cell, NSTimeInterval hold, NSTimeInterval fad
     __weak typeof(self) weakSelf = self;
     [row.menu enumerateObjectsUsingBlock:^(NSString *name, NSUInteger i, BOOL *stop) {
         UIAction *item = [UIAction actionWithTitle:name image:nil identifier:nil handler:^(UIAction *action) {
-            markSeen(row);
+            markSeen(row.markedNewAs);
             if (row.chosen) row.chosen((NSInteger)i);
             [weakSelf.tableView reloadData];
         }];
@@ -1241,7 +1263,7 @@ static void light(UITableViewCell *cell, NSTimeInterval hold, NSTimeInterval fad
     NSIndexPath *path = [self pathOf:toggle];
     if (!path) return;
     SGModRow *row = [self rowAt:path];
-    if (markSeen(row)) dropNew([self.tableView cellForRowAtIndexPath:path], row);
+    if (markSeen(row.markedNewAs)) dropNew([self.tableView cellForRowAtIndexPath:path], row);
     if (row.storeSwitch) row.storeSwitch(on);
     else if (row.flag) SGSetFlagOverride(row.key, on ? @(!row.forceOff) : nil);
     else SGSetEnabled(row.key, on != row.inverted);

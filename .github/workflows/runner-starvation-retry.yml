@@ -18,7 +18,7 @@ jobs:
   retry:
     if: >-
       github.event.workflow_run.event == 'pull_request' &&
-      github.event.workflow_run.run_attempt < 2 &&
+      github.event.workflow_run.run_attempt < 3 &&
       (github.event.workflow_run.conclusion == 'failure' || github.event.workflow_run.conclusion == 'cancelled')
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -39,9 +39,9 @@ jobs:
           WATCH = "Runner watchdog / Watch queue"
 
           def decision(run, jobs, annotations):
-              if (run["event"] != "pull_request" or not 1 <= run["run_attempt"] < 2
+              if (run["event"] != "pull_request" or not 1 <= run["run_attempt"] < 3
                       or run["conclusion"] not in ("failure", "cancelled")):
-                  return False
+                  return None
               # An intentionally skipped watchdog (notably on forks) isn't a workload.
               unsuccessful = [j for j in jobs if j["conclusion"] != "success"
                               and not (j["conclusion"] == "skipped" and j["name"] in
@@ -50,28 +50,33 @@ jobs:
                             if j["conclusion"] in ("failure", "cancelled") and not j["steps"]
                             and any("was not acquired by Runner" in a["message"]
                                     for a in annotations[j["id"]])}
+              protected = [j for j in jobs if j["name"].startswith("Harnesses ") or j["name"] == "apple"]
+              expected_label = "macos-26-intel" if run["run_attempt"] % 2 == 0 else "macos-latest"
+              mac_ids = {j["id"] for j in protected if expected_label in (j.get("labels") or ())}
               # GitHub can cancel running siblings when another shard never acquires a runner.
-              if (any(j["id"] in unacquired and j["name"] not in ("Runner watchdog", WATCH)
-                      for j in unsuccessful)
+              if (mac_ids & unacquired
                       and all(j["id"] in unacquired or j["conclusion"] == "cancelled"
                               for j in unsuccessful)):
-                  return True
-              if (run["conclusion"] != "cancelled" or
+                  return "natural"
+              if (run["conclusion"] != "cancelled" or len(mac_ids) != len(protected) or
                       (run["head_repository"] or {}).get("full_name") != os.environ["GH_REPO"]):
-                  return False
+                  return None
               # Only accept the same-repo watchdog's receipt for these exact, untouched jobs.
               # A marker on a workload, a previous attempt, or beside a real failure is not evidence.
-              protected = [j for j in jobs if j["name"].startswith("Harnesses ")
-                           or j["name"] == "apple"]
+              unsuccessful_protected = [j for j in protected if j["conclusion"] != "success"]
               workloads = [j for j in unsuccessful if j["name"] != WATCH]
-              if (not protected or {j["id"] for j in protected} != {j["id"] for j in workloads}
-                      or any(j["conclusion"] != "cancelled" or j["runner_id"] or j["steps"] for j in protected)):
-                  return False
+              if (not unsuccessful_protected
+                      or {j["id"] for j in unsuccessful_protected} != {j["id"] for j in workloads}
+                      or any(j.get("status", "completed") != "completed" or j["conclusion"] != "cancelled"
+                             or j["runner_id"] or j["steps"] for j in unsuccessful_protected)):
+                  return None
               receipt = "Retrine runner starvation: cancelled queued jobs " + ",".join(
-                  str(i) for i in sorted(j["id"] for j in protected))
-              return any(j["name"] == WATCH and j["conclusion"] in ("success", "cancelled")
-                         and any(a["annotation_level"] == "warning" and a["message"] == receipt
-                                 for a in annotations[j["id"]]) for j in jobs)
+                  str(i) for i in sorted(j["id"] for j in unsuccessful_protected))
+              if any(j["name"] == WATCH and j["conclusion"] in ("success", "cancelled")
+                     and any(a["annotation_level"] == "warning" and a["message"] == receipt
+                             for a in annotations[j["id"]]) for j in jobs):
+                  return "receipt"
+              return None
 
           def api(endpoint):
               return json.loads(subprocess.check_output(
@@ -81,7 +86,7 @@ jobs:
               return json.loads(subprocess.check_output(
                   ["gh", "api", "--paginate", "--slurp", endpoint], text=True))
 
-          def still_latest(base, run):
+          def still_latest(base, run, proof):
               repo = run["head_repository"]
               if not repo:
                   return False
@@ -105,6 +110,11 @@ jobs:
               if len(linked) != 1:
                   return False
               pr = api(f"{base}/pulls/{linked[0]['number']}")
+              if proof == "receipt":
+                  actor = (run.get("actor") or {}).get("login")
+                  author = (pr.get("user") or {}).get("login")
+                  if not all(login and login != "dependabot[bot]" for login in (actor, author)):
+                      return False
               head = pr["head"]
               return (pr["state"] == "open" and pr["created_at"] <= run["created_at"]
                       and head["repo"] and head["repo"]["id"] == repo["id"]
@@ -130,7 +140,8 @@ jobs:
                           annotation
                           for page in pages(f"{base}/check-runs/{check_id}/annotations?per_page=100")
                           for annotation in page]
-              if not decision(current, jobs, annotations):
+              proof = decision(current, jobs, annotations)
+              if proof is None:
                   print("No retry: not a verified starvation attempt")
                   return
               # A manual retry may have started while annotations were being read.
@@ -138,8 +149,8 @@ jobs:
               if current["run_attempt"] != attempt or current["status"] != "completed":
                   print("No retry: run advanced during inspection")
                   return
-              if not still_latest(base, current):
-                  print("No retry: cannot confirm the latest run and current open PR head")
+              if not still_latest(base, current, proof):
+                  print("No retry: cannot verify a current, eligible PR run")
                   return
               subprocess.run(["gh", "run", "rerun", str(run["id"])], check=True)
 

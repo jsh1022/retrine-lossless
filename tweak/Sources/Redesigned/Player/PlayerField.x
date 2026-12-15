@@ -36,10 +36,27 @@ static UIColor *sg_spotifyColor;
 
 NSNotificationName const SGRPlayerVisibilityDidChangeNotification = @"SGRPlayerVisibilityDidChangeNotification";
 static BOOL sg_disappeared, sg_wasVisible;
+<<<<<<< HEAD
 static BOOL sg_appeared;
+=======
+static BOOL sg_appeared, sg_resigned;
+static NSHashTable *sg_backgroundedScenes;
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
 static __weak id sg_followedMorph;
 static __weak UIWindow *sg_coveredWindow;
 static CGRect sg_coveredRect;
+
+static id fieldWindowScene(UIWindow *window) {
+    return [window respondsToSelector:@selector(windowScene)] ? window.windowScene : nil;
+}
+
+static BOOL fieldSceneBackgrounded(UIWindow *window) {
+    id scene = fieldWindowScene(window);
+    if (!scene) return NO;
+    if ([sg_backgroundedScenes containsObject:scene]) return YES;
+    return [scene respondsToSelector:@selector(activationState)] &&
+        [(UIWindowScene *)scene activationState] == UISceneActivationStateBackground;
+}
 
 BOOL SGRPlayerIsVisible(void) {
     UIWindow *window = sg_field.window;
@@ -69,6 +86,14 @@ static void updateFieldVisibility(BOOL visible) {
     // the field leaving its window), each of which calls visibilityChanged again. A separate window can hide the
     // portrait player while its own view stays onscreen.
     sg_field.offscreen = (!visible && !SGRPlayerClosePending()) || SGRPlayerLandscapeCovers(sg_field.window);
+<<<<<<< HEAD
+=======
+    BOOL sampling = visible && !sg_field.offscreen && sg_appeared && !sg_resigned &&
+        !fieldSceneBackgrounded(sg_field.window) &&
+        UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
+    SGRBackdropInkSetSource(sampling ? sg_field : nil, sampling && !sg_field.backdropCovered &&
+        (sg_field.artworkMoving || SGRPlayerMotionMoving() || SGRPlayerVisualiserMoving()));
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
 }
 
 static void visibilityChanged(void) {
@@ -232,10 +257,18 @@ static UIImage *sg_deferredCover;
 static NSString *sg_followedCoverID;
 static NSUInteger sg_coverGeneration;
 
+static BOOL fieldAppIsActive(void) {
+    return !sg_resigned && SGRArtworkAppIsActive();
+}
+
 static void readCoverAccent(UIImage *image) {
     NSUInteger generation = sg_coverGeneration;
     [SGRPalette paletteForImage:image request:(SGRPaletteRequest){.flow = YES} completion:^(SGRPalette *palette) {
         if (generation != sg_coverGeneration) return;
+        if (!fieldAppIsActive()) {
+            sg_deferredCover = image;
+            return;
+        }
         UIColor *best = nil;
         CGFloat bestSaturation = -1;
         for (UIColor *color in palette.flowColors) {
@@ -259,7 +292,7 @@ static void followCover(UIImage *image, NSString *identity) {
         SGRPlayerSetCoverAccent(nil);
         return;
     }
-    if (!SGRArtworkAppIsActive()) {
+    if (!fieldAppIsActive()) {
         sg_deferredCover = image;
         return;
     }
@@ -268,15 +301,24 @@ static void followCover(UIImage *image, NSString *identity) {
 }
 
 static void resumeCoverAccent(void) {
-    if (sg_deferredCover && SGRArtworkAppIsActive()) followCover(sg_deferredCover, sg_followedCoverID);
+    if (sg_deferredCover && fieldAppIsActive()) followCover(sg_deferredCover, sg_followedCoverID);
 }
 
 static void showArtwork(SGRArtworkField *field, BOOL animated) {
-    NSString *identity = nil;
-    UIImage *image = SGRNowPlayingArtwork(NULL, &identity);
+    NSString *owner = nil, *identity = nil;
+    UIImage *image = SGRNowPlayingArtwork(&owner, &identity);
+    NSString *playing = SGURIString(SGPlayerState().track.URI);
+    if ((SGRPlayerPageOpen() || SGRPlayerTwoColumns()) && playing && ![owner isEqualToString:playing]) {
+        image = nil;
+        identity = nil;
+    }
     if (image) [field setArtwork:image identity:identity animated:animated];
     else [field clearArtwork];
     followCover(image, identity);
+}
+
+void SGRPlayerRefreshFieldArtwork(void) {
+    if (sg_field) showArtwork(sg_field, YES);
 }
 
 static SGRArtworkField *fieldIn(UIView *plane) {
@@ -353,6 +395,10 @@ static SGRArtworkField *fieldIn(UIView *plane) {
     dispatch_once(&once, ^{ SGLog(@"redesign player: Spotify's color %@ (%@), state %@", color, [color class], [state class]); });
     if (![color isKindOfClass:UIColor.class]) return;
     sg_spotifyColor = color;
+    NSString *owner = nil;
+    SGRNowPlayingArtwork(&owner, NULL);
+    NSString *playing = SGURIString(SGPlayerState().track.URI);
+    if ((SGRPlayerPageOpen() || SGRPlayerTwoColumns()) && playing && ![owner isEqualToString:playing]) return;
     UIView *plane = ((UIViewController *)self).viewIfLoaded;
     SGRArtworkField *field = plane ? objc_getAssociatedObject(plane, &kFieldKey) : nil;
     [field setProvisionalColor:color];
@@ -391,10 +437,17 @@ static char kTrackMetadataKey;
 @interface SGRPlayerCoverWatcher : NSObject <SGPlayerStateObserver>
 @end
 
-@implementation SGRPlayerCoverWatcher
+@implementation SGRPlayerCoverWatcher {
+    NSString *_track;
+}
 
 - (void)playerStateDidChange:(SPTPlayerState *)state {
     SGRPlayerHoldField();
+    NSString *track = SGURIString(state.track.URI);
+    if (track && ![track isEqualToString:_track]) {
+        _track = track;
+        if (sg_field && (SGRPlayerPageOpen() || SGRPlayerTwoColumns())) showArtwork(sg_field, YES);
+    }
 }
 
 @end
@@ -425,9 +478,18 @@ static SGRPlayerCoverWatcher *sg_coverWatcher;
     if (!SGRedesignedUI()) return;
     %init;
     %init(SGRFieldMorphCoverage);
+<<<<<<< HEAD
     [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
         SGRBackdropInkSetSource(nil);
     }];
+=======
+    for (NSNotificationName name in @[UIApplicationWillResignActiveNotification, UIApplicationDidEnterBackgroundNotification]) {
+        [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
+            sg_resigned = YES;
+            SGRBackdropInkSetSource(nil, NO);
+        }];
+    }
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     // Whatever the appearance callbacks said, a close the coordinator has ended is over, a drag let go back included.
     [NSNotificationCenter.defaultCenter addObserverForName:SGPlayerTransitionEndedNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
         sg_closing = NO;
@@ -439,6 +501,26 @@ static SGRPlayerCoverWatcher *sg_coverWatcher;
             resumeCoverAccent();
         });
     }];
+    for (NSNotificationName name in @[UISceneDidEnterBackgroundNotification, UISceneWillEnterForegroundNotification, UISceneDidActivateNotification]) {
+        [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
+            id scene = note.object;
+            if (!scene) return;
+            BOOL backgrounded = [note.name isEqualToString:UISceneDidEnterBackgroundNotification];
+            dispatch_block_t apply = ^{
+                if (!sg_backgroundedScenes) sg_backgroundedScenes = [NSHashTable weakObjectsHashTable];
+                if (backgrounded) [sg_backgroundedScenes addObject:scene];
+                else [sg_backgroundedScenes removeObject:scene];
+                if (fieldWindowScene(sg_field.window) != scene) return;
+                if (backgrounded) SGRBackdropInkSetSource(nil, NO);
+                else {
+                    visibilityChanged();
+                    resumeCoverAccent();
+                }
+            };
+            if (NSThread.isMainThread) apply();
+            else dispatch_async(dispatch_get_main_queue(), apply);
+        }];
+    }
     sg_coverWatcher = [SGRPlayerCoverWatcher new];
     SGAddPlayerStateObserver(sg_coverWatcher);
     [NSNotificationCenter.defaultCenter addObserverForName:SGRPlayerVisibilityDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {

@@ -16,7 +16,7 @@
 // stand-ins off and on while the player is open; the row's places, the hidden device name and the touch square stay.
 // Spotify has no lyrics control down here, so that one is the Kit's glyph button, and it turns the
 // lyrics in the player on and off (PlayerLyrics.x): on its disc while they are up, dimmed and dead for a
-// track that has none. With Music app icons off it draws Spotify's Encore quote pair instead
+// song that has none. For an episode it opens the transcript. With Music app icons off it draws Spotify's Encore quote pair instead
 // (SGRPlayerFooterGlyph), lit and dimmed the same way. In the iPad two column player (PlayerLyrics.x) Lyrics picks the
 // side column's lines and a queue glyph of the Kit's, where the row puts Spotify's queue button, picks its queue; each
 // is on while its side shows. The same glyph stands in a row Spotify builds without a queue button (a Free account's)
@@ -44,6 +44,7 @@
 #import "PlayerConnectVolume.h"
 #import "PlayerRouteModel.h"
 #import "Shared/Navigation/TabIcons.h"
+#import "Shared/Navigation/Links.h"
 #import "Shared/Player/PlayerState.h"
 #import <AVFoundation/AVFoundation.h>
 #import <stdatomic.h>
@@ -491,8 +492,16 @@ static void markQueueGlyphInk(BOOL animated, BOOL inkOnly) {
     markActive(queue, SGRPlayerFooterGlyph(queue, @"queue"), shown, animated, inkOnly);
 }
 
+static NSString *playingEpisode(void) {
+    NSString *uri = SGURIString(SGPlayerState().track.URI), *prefix = @"spotify:episode:";
+    return [uri hasPrefix:prefix] && uri.length > prefix.length ? [uri substringFromIndex:prefix.length] : nil;
+}
+
 static void updateLyricsButton(SGRGlyphButton *glyph) {
-    BOOL enabled = SGRPlayerLyricsAvailable() || SGRPlayerLyricsOpen(), open = SGRPlayerLyricsOpen();
+    BOOL episode = playingEpisode() != nil, open = SGRPlayerLyricsOpen();
+    glyph.accessibilityLabel = glyph.largeContentTitle = episode ? SGL(@"settings.player.transcript", @"Transcript")
+                                                                 : SGL(@"settings.main.lyrics.title", @"Lyrics");
+    BOOL enabled = episode || open || SGRPlayerLyricsAvailable();
     BOOL wasOpen = [glyph.glyph.symbol isEqualToString:kLyricsSymbolOpen];
     if (glyph.enabled == enabled && wasOpen == open) {
         // Nothing to animate, but the glyph may be another (a new reading of the backdrop does not look, markActive).
@@ -543,7 +552,12 @@ SGRGlyphButton *SGRPlayerLyricsGlyphIn(UIView *host) {
         glyph.contextMenuInteractionEnabled = YES;
         footerWeight(glyph);
         glyph.glyph.tintColor = footerRest(glyph);
-        glyph.onTap = ^{ SGRPlayerToggleLyrics(); };
+        glyph.onTap = ^{
+            NSString *episode = playingEpisode();
+            if (episode && !SGRPlayerLyricsOpen())
+                SGOpenSpotifyURI([NSURL URLWithString:[@"spotify:readalong:" stringByAppendingString:episode]]);
+            else SGRPlayerToggleLyrics();
+        };
         footerPress(glyph);
         objc_setAssociatedObject(host, &kLyricsGlyphKey, glyph, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
@@ -566,11 +580,13 @@ SGRGlyphButton *SGRPlayerLyricsGlyphIn(UIView *host) {
 // Spotify drew is given back: Connect's last image, the queue's two colors. Each is kept on its view while a stand-in
 // covers it. Switched on again, the next pass of the footer puts the stand-ins back over whatever Spotify draws then.
 static char kStandInKey, kClearKey, kSpotifyImageKey, kQueueRestColorKey, kQueueActiveColorKey;
-static char kConnectLitKey, kConnectInkKey, kConnectNameKey;
+static char kConnectLitKey, kConnectInkKey, kConnectNameKey, kConnectImageDeferredKey;
 static NSHashTable<UIImageView *> *sg_connectViews;
 static __weak UIView *sg_routeOwner;
 static NSString *sg_portID;
-static NSUInteger sg_routeGeneration;
+static NSString *sg_lastBluetoothUID;
+static NSUInteger sg_routeGeneration, sg_holdTicket;
+static BOOL sg_connectDrawDeferred;
 static NSString *sg_portSymbol, *sg_remoteSymbol;
 static NSString *sg_portType;
 static NSString *portSymbol(NSString *port);
@@ -583,6 +599,18 @@ static ProductSource sg_portSource;
 static NSString *sg_sheetSymbol;
 static NSUInteger sg_sheetSymbolEpoch;
 static _Atomic BOOL sg_backgrounded;
+static _Atomic BOOL sg_routeActive;
+
+static BOOL routeActive(void) {
+    BOOL active = !atomic_load(&sg_backgrounded) && UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
+    atomic_store(&sg_routeActive, active);
+    return active;
+}
+
+static BOOL routeNotificationActive(void) {
+    if (atomic_load(&sg_backgrounded)) return NO;
+    return NSThread.isMainThread ? routeActive() : atomic_load(&sg_routeActive);
+}
 static __weak UIViewController *sg_sheet;
 NSNotificationName const SGRLocalProductChanged = @"SGRLocalProductChanged";
 
@@ -636,11 +664,18 @@ static void setStandInInk(SGRGlyphView *glyph, UIImage *symbol, UIColor *lit) {
 static BOOL bluetoothPort(NSString *port);
 static NSString *restingSymbol(void) {
     if (!bluetoothPort(sg_portType) || !SGEnabled(SGRKeyPlayerMusicIcons)) return portSymbol(sg_portType);
+    if (!routeActive() || (!sg_routeOwner.window && !sg_sheet))
+        return (sg_lastBluetoothUID ? SGRAppleKnownProductSymbol(sg_lastBluetoothUID) : nil) ?: kConnectSymbol;
     AVAudioSessionPortDescription *device = AVAudioSession.sharedInstance.currentRoute.outputs.firstObject;
     return (bluetoothPort(device.portType) ? SGRAppleKnownProductSymbol(device.UID) : nil) ?: kConnectSymbol;
 }
 
 static void drawConnect(UIImageView *drawn) {
+    if (!routeActive()) {
+        sg_connectDrawDeferred = YES;
+        return;
+    }
+    sg_connectDrawDeferred = NO;
     SGRGlyphView *glyph = shownStandIn(drawn);
     NSNumber *lit = objc_getAssociatedObject(drawn, &kConnectLitKey);
     if (!glyph || !lit) return;
@@ -661,8 +696,18 @@ static void drawConnect(UIImageView *drawn) {
     }
 }
 
+static void takeConnectImage(UIImageView *drawn);
+
 void SGRPlayerRefreshConnect(void) {
-    for (UIImageView *drawn in sg_connectViews.allObjects) drawConnect(drawn);
+    if (!routeActive()) {
+        sg_connectDrawDeferred = YES;
+        return;
+    }
+    sg_connectDrawDeferred = NO;
+    for (UIImageView *drawn in sg_connectViews.allObjects) {
+        if (objc_getAssociatedObject(drawn, &kConnectImageDeferredKey)) takeConnectImage(drawn);
+        else drawConnect(drawn);
+    }
 }
 
 static void setConnectInk(UIImageView *drawn, UIColor *ink) {
@@ -964,26 +1009,27 @@ static void requestRoute(BOOL resolveProduct);
 // An output read for the first time draws the neutral glyph, not the generic speaker, until the read answers or the hold
 // (SGRAppleProductHold) runs out: then the route is asked again and the speaker drawn if nothing named the device.
 static BOOL holdFirstSight(AVAudioSessionPortDescription *device) {
-    static NSUInteger scheduled;
     NSTimeInterval hold = bluetoothPort(device.portType) ? SGRAppleProductHold(device.UID) : 0;
     if (hold <= 0) return NO;
-    NSUInteger ticket = ++scheduled;
+    NSUInteger ticket = ++sg_holdTicket;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(hold * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (ticket == scheduled) requestRoute(YES);
+        if (ticket == sg_holdTicket) requestRoute(YES);
     });
     return YES;
 }
 
 static void requestRoute(BOOL resolveProduct) {
+    if (!routeActive()) return;
     NSUInteger generation = ++sg_routeGeneration;
     NSUInteger epoch = SGRAppleProductsEpoch();
     id remote;
     BOOL elsewhere = SGRConnectObserve(&remote);
     if (epoch != SGRAppleProductsEpoch() || generation != sg_routeGeneration) return;
     sg_remoteSymbol = remoteSymbol(remote);
-    if (atomic_load(&sg_backgrounded) || !SGEnabled(SGRKeyPlayerMusicIcons)) {
+    if (!SGEnabled(SGRKeyPlayerMusicIcons)) {
         SGRAppleProductsStop();
         sg_portType = nil;
+        sg_lastBluetoothUID = nil;
         clearPort(epoch);
         return;
     }
@@ -991,6 +1037,7 @@ static void requestRoute(BOOL resolveProduct) {
     NSString *port = device.portType;
     sg_portType = port;
     BOOL bluetooth = bluetoothPort(port);
+    sg_lastBluetoothUID = bluetooth ? [device.UID copy] : nil;
     NSString *currentUID = bluetooth ? (device.UID.length ? device.UID : nil) : (device.UID ?: port);
     BOOL visible = sg_routeOwner.window || sg_sheet;
     if (bluetooth && !visible) { stopHiddenProducts(epoch); return; }
@@ -1025,7 +1072,7 @@ static void requestRoute(BOOL resolveProduct) {
         // The completion's own queue: the system's routes and output devices may wait on the media server.
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             // Switched off since it was asked: no device is looked up, its Bluetooth product included.
-            if (!SGEnabled(SGRKeyPlayerMusicIcons)) return;
+            if (atomic_load(&sg_backgrounded) || !SGEnabled(SGRKeyPlayerMusicIcons)) return;
             NSString *name;
             ProductSource source = PortSource;
             BOOL split = askFlag(route, @"isSplitRoute");
@@ -1039,7 +1086,7 @@ static void requestRoute(BOOL resolveProduct) {
             NSString *line = [NSString stringWithFormat:@"%@ %@ product %@ -> %@ from %lu", NSStringFromClass([route class]),
                               port, sendTo(route, @"productIdentifier", nil), name, (unsigned long)source];
             dispatch_async(dispatch_get_main_queue(), ^{
-                if (SGRConnectIsPlayingRemotely() || generation != sg_routeGeneration ||
+                if (!routeActive() || generation != sg_routeGeneration || SGRConnectIsPlayingRemotely() ||
                     epoch != SGRAppleProductsEpoch() || (!sg_routeOwner.window && !sg_sheet)) return;
                 if (sg_portSource == RouteKindSource ? !route : (currentUID && source < sg_portSource)) return;
                 // AirPods coming back from their case: the session already plays to Bluetooth while the system still
@@ -1068,6 +1115,7 @@ void SGRPlayerWatchProduct(UIViewController *sheet, BOOL visible) {
 }
 
 static void updateRemote(void) {
+    if (!routeActive()) return;
     NSString *remote = remoteSymbol(SGRRemoteConnectEntity());
     if (remote != sg_remoteSymbol && ![remote isEqual:sg_remoteSymbol]) requestRoute(YES);
 }
@@ -1105,6 +1153,12 @@ static void takeConnectImage(UIImageView *drawn) {
     // Music app's glyphs are switched off. The clear placeholder must never replace that record.
     if (!glyph || (clear && image == clear)) return;
     objc_setAssociatedObject(drawn, &kSpotifyImageKey, image, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (!routeActive()) {
+        objc_setAssociatedObject(drawn, &kConnectImageDeferredKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        sg_connectDrawDeferred = YES;
+        return;
+    }
+    objc_setAssociatedObject(drawn, &kConnectImageDeferredKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     UIColor *token = SGRAccentImageSource(image).color;
     if (!image || (!image.isSymbolImage && !image.CGImage && !token) || CGRectIsEmpty((CGRect){.size = image.size})) {
         // Leave an unsupported image to Spotify. An empty assignment clears both glyphs.
@@ -1144,6 +1198,7 @@ static void standInForConnect(UIImageView *drawn) {
         SGRGlyphView *glyph = shownStandIn(drawn);
         if (!glyph) return;
         [glyph removeFromSuperview];
+        objc_setAssociatedObject(drawn, &kConnectImageDeferredKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         // Recorded on every image Spotify set since the stand-in went in, the first included (takeConnectImage below).
         UIImage *spotify = objc_getAssociatedObject(drawn, &kSpotifyImageKey);
         // The stored image was outside the view tree during any intervening accent changes.
@@ -1280,7 +1335,7 @@ static const struct { NSUInteger product; const char *name; } kModelChoices[] = 
 };
 
 static AVAudioSessionPortDescription *eligibleModelOutput(void) {
-    if (!SGEnabled(SGRKeyPlayerMusicIcons) || SGRConnectIsPlayingRemotely()) return nil;
+    if (!routeActive() || !SGEnabled(SGRKeyPlayerMusicIcons) || SGRConnectIsPlayingRemotely()) return nil;
     AVAudioSessionPortDescription *device = AVAudioSession.sharedInstance.currentRoute.outputs.firstObject;
     NSString *uid = device.UID;
     if (!bluetoothPort(device.portType) || !uid.length || SGRAppleProductSymbolForUID(uid) || ![sg_portID isEqual:uid] ||
@@ -1351,9 +1406,9 @@ UIView *SGRPlayerConnectGlyphIn(UIView *host, UIView *connect) {
     UIView *glyph = connectGlyphIn(connect);
     static NSUInteger lookedAgain;   // a Connect with no glyph at all is left alone after this many
     if (glyph) lookedAgain = 0;
-    if (connect && !glyph && lookedAgain++ < 20) {
+    if (connect && !glyph && routeActive() && lookedAgain++ < 20) {
         __weak UIView *weakHost = host;
-        dispatch_async(dispatch_get_main_queue(), ^{ [weakHost setNeedsLayout]; });
+        dispatch_async(dispatch_get_main_queue(), ^{ if (routeActive()) [weakHost setNeedsLayout]; });
     }
     SGForEachView(connect, ^(UIView *view) {
         if ([view isKindOfClass:UILabel.class] || [NSStringFromClass(view.class) containsString:@"MarqueeLabel"]) {
@@ -1527,14 +1582,87 @@ void SGRPlayerHoldMargin(UIView *view, CGFloat contentX) {
 // each, the moves this file and PlayerLyrics.x add left out, so a pass that finds the gaps right changes nothing.
 // Only in a player taller than wide with one column, and only the ordinary player's units (found by Spotify's ids);
 // elsewhere, or when one is missing, Spotify's own spacing comes back.
-static char kArtistKey, kSliderKey, kPlayKey, kRhythmKey;
+static char kArtistKey, kSliderKey, kChapterSliderKey, kPlayKey, kRhythmKey;
 
-// The arranged view of `stack` that holds `view`.
-static UIView *arrangedIn(UIStackView *stack, UIView *view) {
+static UIView *arrangedIn(UIStackView *stack, UIView *view, BOOL visibleOnly) {
     for (UIView *v = view; v; v = v.superview) {
+        if (visibleOnly && v.hidden) return nil;
         if (v.superview == stack) return [stack.arrangedSubviews containsObject:v] ? v : nil;
     }
     return nil;
+}
+
+static BOOL sliderInnerBranchVisible(UIView *slider, UIView *arranged) {
+    if (!slider || !arranged || arranged.hidden) return NO;
+    // Check inner wrappers strictly below the arranged unit so lyrics fadeControls (arranged.alpha = 0) keeps rhythm.
+    for (UIView *v = slider; v && v != arranged; v = v.superview) {
+        if (v.hidden || v.alpha <= 0.01) return NO;
+    }
+    return YES;
+}
+
+static UIView *rhythmSliderIn(UIStackView *stack) {
+    UIView *standard = SGRFindByIdentifier(stack, @"SPTNowPlayingSliderV2", &kSliderKey);
+    BOOL standardVisible = sliderInnerBranchVisible(standard, arrangedIn(stack, standard, YES));
+    if (standardVisible && standard.bounds.size.height >= 1) return standard;
+    UIView *chapter = SGRFindByIdentifier(stack, @"ProgressBar.AudioScrubberView.Slider", &kChapterSliderKey);
+    BOOL chapterVisible = sliderInnerBranchVisible(chapter, arrangedIn(stack, chapter, YES));
+    if (chapterVisible && chapter.bounds.size.height >= 1) return chapter;
+    // Retain a mounted slider from a visible branch before its first non-zero frame so pending.slider discovers it;
+    // rhythmReady enforces bounds.size.height >= 1 for measurement.
+    if (standardVisible) return standard;
+    if (chapterVisible) return chapter;
+    return nil;
+}
+
+static BOOL isDJPlayer(UIView *row, UIView *controls) {
+    NSString *rowClass = NSStringFromClass(row.class);
+    if ([rowClass containsString:@"DJMFooterUnitView"]) return YES;
+    NSString *rowUnit = NSStringFromClass(unitOf(row).class);
+    if ([rowUnit containsString:@"DJMFooterUnitViewController"]) return YES;
+    NSString *controlsUnit = NSStringFromClass(unitOf(controls).class);
+    return [controlsUnit containsString:@"DJMHeadUnitViewController"];
+}
+
+static BOOL videoSurfaceActive(UIView *view) {
+    SEL sel = @selector(isAttached);
+    if (![view respondsToSelector:sel]) return NO;
+    IMP imp = [view methodForSelector:sel];
+    return imp ? ((BOOL (*)(id, SEL))imp)(view, sel) : NO;
+}
+
+static void scanVideoBottom(UIView *root, UIView *player, UIView *skip, CGFloat baseStackTop, CGFloat *surfaceBottom) {
+    if (!root || root == skip || root.hidden || root.alpha <= 0.01) return;
+    NSString *name = NSStringFromClass(root.class);
+    if ([name containsString:@"VerticalVideoCellImplementation"]) return;
+    if ([name containsString:@"SPTVideoSurfaceImpl"]) {
+        if (videoSurfaceActive(root)) {
+            CGRect rect = [root convertRect:root.bounds toView:player];
+            CGRect visible = CGRectIntersection(rect, player.bounds);
+            if (!CGRectIsNull(visible) && visible.size.width >= 1 && visible.size.height >= 1) {
+                CGFloat top = CGRectGetMinY(visible);
+                CGFloat bottom = CGRectGetMaxY(visible);
+                // Full-bleed background/vertical surfaces sit behind the stack and cannot be cleared by removing spacing.
+                if (!(top <= 1 && bottom > baseStackTop)) *surfaceBottom = MAX(*surfaceBottom, bottom);
+            }
+        }
+        return;
+    }
+    for (UIView *child in root.subviews) {
+        scanVideoBottom(child, player, skip, baseStackTop, surfaceBottom);
+    }
+}
+
+static BOOL visibleVideoBottomIn(UIView *player, UIView *skip, CGFloat baseStackTop, CGFloat *videoBottom) {
+    CGFloat surfaceBottom = -CGFLOAT_MAX;
+    for (UIView *child in player.subviews) {
+        scanVideoBottom(child, player, skip, baseStackTop, &surfaceBottom);
+    }
+    if (surfaceBottom > -CGFLOAT_MAX) {
+        *videoBottom = surfaceBottom;
+        return YES;
+    }
+    return NO;
 }
 
 // Where `y` of `view` is in `player`, its arranged view's transform left out.
@@ -1557,57 +1685,148 @@ static BOOL spaceAfter(UIStackView *stack, UIView *view, CGFloat spacing) {
     return YES;
 }
 
-// From `gap` to `target`, by the spacing after `view`; YES when the spacing changed. The spacing the measured frames were laid out with is read from
+typedef struct {
+    __unsafe_unretained UIView *view;
+    CGFloat laidOut, extra;
+    BOOL valid;
+} SGRRhythmGap;
+
+// From `gap` to `target`, by the spacing after `view`. The spacing the measured frames were laid out with is read from
 // the frames themselves (the room between `view` and the arranged view after it), not from the stack's setting, which
 // may be ahead of a layout still to come: a pass before it would add the same room again. Never under Spotify's own
 // spacing, and never more than the target over it.
-static BOOL closeGap(UIStackView *stack, UIView *view, CGFloat gap, CGFloat target) {
+static SGRRhythmGap measureGap(UIStackView *stack, UIView *view, CGFloat gap, CGFloat target) {
     NSArray<UIView *> *arranged = stack.arrangedSubviews;
     NSUInteger index = [arranged indexOfObject:view];
     UIView *next = nil;
     for (NSUInteger i = index + 1; index != NSNotFound && i < arranged.count && !next; i++) {
         if (!arranged[i].hidden) next = arranged[i];
     }
-    if (!next) return NO;
+    if (!next) return (SGRRhythmGap){0};
     CGFloat laidOut = (next.center.y - next.bounds.size.height / 2) - (view.center.y + view.bounds.size.height / 2);
-    return spaceAfter(stack, view, round(MIN(MAX(stack.spacing, laidOut + target - gap), stack.spacing + target)));
+    CGFloat desired = round(MIN(MAX(stack.spacing, laidOut + target - gap), stack.spacing + target));
+    return (SGRRhythmGap){ view, laidOut, MAX(0, desired - stack.spacing), YES };
 }
 
-static void dropRhythm(UIStackView *stack) {
-    NSHashTable<UIView *> *spaced = objc_getAssociatedObject(stack, &kRhythmKey);
-    for (UIView *view in spaced.allObjects) [stack setCustomSpacing:UIStackViewSpacingUseDefault afterView:view];
-    [spaced removeAllObjects];
-}
-
-// YES while the rhythm holds the stack: `rowMiddle` is where the footer row's middle ends up in `player`. `respaced`
-// says whether a spacing changed, which moves the stack's views only once the player lays the stack out again.
-static BOOL keepRhythm(UIStackView *stack, UIView *player, CGFloat rowMiddle, BOOL wanted, BOOL *respaced) {
-    *respaced = NO;
-    UIView *artist = SGRFindByIdentifier(stack, @"now-playing-subtitle-label", &kArtistKey);
-    UIView *slider = SGRFindByIdentifier(stack, @"SPTNowPlayingSliderV2", &kSliderKey);
-    UIView *play = SGRFindByIdentifier(stack, @"SPTNowPlayingPlayButton", &kPlayKey);
-    UIView *info = arrangedIn(stack, artist), *duration = arrangedIn(stack, slider), *controls = arrangedIn(stack, play);
-    NSArray<UIView *> *arranged = stack.arrangedSubviews;
-    BOOL ordered = info && duration && controls && [arranged indexOfObject:info] < [arranged indexOfObject:duration]
-        && [arranged indexOfObject:duration] < [arranged indexOfObject:controls];
-    if (!wanted || !ordered || artist.bounds.size.height < 1 || slider.bounds.size.height < 1) {
-        dropRhythm(stack);
-        return NO;
+static void clampGapsForVideo(UIStackView *stack, UIView *player, SGRRhythmGap *gaps, NSUInteger count) {
+    CGFloat currentStackTop = CGRectGetMinY([stack convertRect:stack.bounds toView:player]);
+    CGFloat baseStackTop = currentStackTop;
+    CGFloat idealTotal = 0;
+    for (NSUInteger i = 0; i < count; i++) {
+        if (!gaps[i].valid) continue;
+        baseStackTop += gaps[i].laidOut - stack.spacing;
+        idealTotal += gaps[i].extra;
     }
-    CGFloat artistBottom = untransformedY(stack, info, artist, CGRectGetMaxY(artist.bounds), player);
-    CGFloat bar = untransformedY(stack, duration, slider, CGRectGetMidY(slider.bounds), player);
-    CGFloat playMiddle = untransformedY(stack, controls, play, CGRectGetMidY(play.bounds), player);
+    CGFloat videoBottom = 0;
+    if (!visibleVideoBottomIn(player, stack, baseStackTop, &videoBottom)) return;
+    CGFloat maxExtra = MAX(0, floor(baseStackTop - videoBottom));
+    if (idealTotal <= maxExtra) return;
+    if (maxExtra <= 0) {
+        for (NSUInteger i = 0; i < count; i++) gaps[i].extra = 0;
+        return;
+    }
+    CGFloat scale = maxExtra / idealTotal;
+    for (NSUInteger i = 0; i < count; i++) {
+        if (gaps[i].valid) gaps[i].extra = floor(gaps[i].extra * scale);
+    }
+}
+
+static BOOL applyGap(UIStackView *stack, SGRRhythmGap gap) {
+    if (!gap.valid) return NO;
+    CGFloat spacing = stack.spacing + gap.extra;
+    if (gap.extra == 0 && [stack customSpacingAfterView:gap.view] == UIStackViewSpacingUseDefault) return NO;
+    return spaceAfter(stack, gap.view, spacing);
+}
+
+static BOOL dropSpacingExcept(UIStackView *stack, UIView *keep) {
+    NSHashTable<UIView *> *spaced = objc_getAssociatedObject(stack, &kRhythmKey);
+    BOOL changed = NO;
+    for (UIView *view in spaced.allObjects) {
+        if (view == keep) continue;
+        if ([stack customSpacingAfterView:view] != UIStackViewSpacingUseDefault) {
+            [stack setCustomSpacing:UIStackViewSpacingUseDefault afterView:view];
+            changed = YES;
+        }
+        [spaced removeObject:view];
+    }
+    return changed;
+}
+
+static BOOL dropRhythm(UIStackView *stack) {
+    return dropSpacingExcept(stack, nil);
+}
+
+typedef struct {
+    __unsafe_unretained UIView *artist, *slider, *play, *info, *duration, *controls;
+} SGRRhythmUnits;
+
+typedef NS_ENUM(NSUInteger, SGRRhythmState) {
+    SGRRhythmNone,
+    SGRRhythmControls,
+    SGRRhythmFull,
+};
+
+static BOOL rhythmReady(UIStackView *stack, SGRRhythmUnits *u) {
+    if (stack.hidden || u->artist.bounds.size.height < 1 || u->slider.bounds.size.height < 1 || u->play.bounds.size.height < 1) return NO;
+    u->info = arrangedIn(stack, u->artist, YES);
+    u->duration = arrangedIn(stack, u->slider, YES);
+    u->controls = arrangedIn(stack, u->play, YES);
+    if (!sliderInnerBranchVisible(u->slider, u->duration)) return NO;
+    NSArray<UIView *> *arranged = stack.arrangedSubviews;
+    return u->info && u->duration && u->controls && [arranged indexOfObject:u->info] < [arranged indexOfObject:u->duration]
+        && [arranged indexOfObject:u->duration] < [arranged indexOfObject:u->controls];
+}
+
+static BOOL controlsRhythmReady(UIStackView *stack, UIView *row, SGRRhythmUnits *u) {
+    if (stack.hidden || u->play.bounds.size.height < 1) return NO;
+    u->controls = arrangedIn(stack, u->play, YES);
+    UIView *footer = arrangedIn(stack, row, YES);
+    if (!u->controls || !footer) return NO;
+    NSArray<UIView *> *arranged = stack.arrangedSubviews;
+    return [arranged indexOfObject:u->controls] < [arranged indexOfObject:footer] && isDJPlayer(row, u->controls);
+}
+
+// Which rhythm holds the stack: `rowMiddle` is where the footer row's middle ends up in `player`. `respaced`
+// says whether a spacing changed, which moves the stack's views only once the player lays the stack out again.
+static SGRRhythmState keepRhythm(UIStackView *stack, UIView *player, UIView *row, CGFloat rowMiddle, BOOL wanted, SGRRhythmUnits u, BOOL *respaced) {
+    *respaced = NO;
+    if (!wanted) {
+        *respaced = dropRhythm(stack);
+        return SGRRhythmNone;
+    }
     CGFloat toRow = kPlayToVolume + (SGRPlayerVolumeOn() ? SGRPlayerVolumeToRow : 0);
-    BOOL afterInfo = closeGap(stack, info, bar - artistBottom, kArtistToBar);
-    BOOL afterBar = closeGap(stack, duration, playMiddle - bar, kBarToPlay);
-    BOOL afterControls = closeGap(stack, controls, rowMiddle - playMiddle, toRow);
-    *respaced = afterInfo || afterBar || afterControls;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        SGLog(@"redesign player: rhythm from gaps %.0f, %.0f and %.0f to the Music app's %.0f, %.0f and %.0f", bar - artistBottom,
-              playMiddle - bar, rowMiddle - playMiddle, kArtistToBar, kBarToPlay, toRow);
-    });
-    return YES;
+    if (rhythmReady(stack, &u)) {
+        CGFloat artistBottom = untransformedY(stack, u.info, u.artist, CGRectGetMaxY(u.artist.bounds), player);
+        CGFloat bar = untransformedY(stack, u.duration, u.slider, CGRectGetMidY(u.slider.bounds), player);
+        CGFloat playMiddle = untransformedY(stack, u.controls, u.play, CGRectGetMidY(u.play.bounds), player);
+        SGRRhythmGap gaps[3] = {
+            measureGap(stack, u.info, bar - artistBottom, kArtistToBar),
+            measureGap(stack, u.duration, playMiddle - bar, kBarToPlay),
+            measureGap(stack, u.controls, rowMiddle - playMiddle, toRow),
+        };
+        clampGapsForVideo(stack, player, gaps, 3);
+        BOOL afterInfo = applyGap(stack, gaps[0]);
+        BOOL afterBar = applyGap(stack, gaps[1]);
+        BOOL afterControls = applyGap(stack, gaps[2]);
+        *respaced = afterInfo || afterBar || afterControls;
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            SGLog(@"redesign player: rhythm from gaps %.0f, %.0f and %.0f to the Music app's %.0f, %.0f and %.0f", bar - artistBottom,
+                  playMiddle - bar, rowMiddle - playMiddle, kArtistToBar, kBarToPlay, toRow);
+        });
+        return SGRRhythmFull;
+    }
+    if (controlsRhythmReady(stack, row, &u)) {
+        BOOL cleared = dropSpacingExcept(stack, u.controls);
+        CGFloat playMiddle = untransformedY(stack, u.controls, u.play, CGRectGetMidY(u.play.bounds), player);
+        SGRRhythmGap gap = measureGap(stack, u.controls, rowMiddle - playMiddle, toRow);
+        clampGapsForVideo(stack, player, &gap, 1);
+        BOOL afterControls = applyGap(stack, gap);
+        *respaced = cleared || afterControls;
+        return SGRRhythmControls;
+    }
+    *respaced = dropRhythm(stack);
+    return SGRRhythmNone;
 }
 
 // The stack moves its views for new spacing only when the player lays it out, a pass the footer's own is part of and
@@ -1615,8 +1834,9 @@ static BOOL keepRhythm(UIStackView *stack, UIView *player, CGFloat rowMiddle, BO
 // and nothing laid the footer out again (its size had not changed). So one pass of the player's, out of every layout, on
 // the next turn of the run loop, and the footer placed after it against where the controls are then. That pass asks for
 // none of its own (sg_rhythmSettling), whatever it finds; one is pending per player at a time.
-static char kRhythmPendingKey;
+static char kRhythmPendingKey, kVideoRefreshPendingKey;
 static BOOL sg_rhythmSettling;
+static NSMapTable<UIView *, UIView *> *sg_playerRows;
 
 static void settleRhythm(UIView *player, UIView *row) {
     if (sg_rhythmSettling || objc_getAssociatedObject(player, &kRhythmPendingKey)) return;
@@ -1635,10 +1855,126 @@ static void settleRhythm(UIView *player, UIView *row) {
     });
 }
 
+static BOOL hasAttachedVideoSurface(UIView *view) {
+    if ([NSStringFromClass(view.class) containsString:@"SPTVideoSurfaceImpl"]) return videoSurfaceActive(view);
+    for (UIView *child in view.subviews) {
+        if (hasAttachedVideoSurface(child)) return YES;
+    }
+    return NO;
+}
+
+static void refreshVideoRhythmForSurface(UIView *surface) {
+    if (!surface) return;
+    if (!NSThread.isMainThread) {
+        __weak UIView *weakSurface = surface;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            UIView *liveSurface = weakSurface;
+            if (liveSurface) refreshVideoRhythmForSurface(liveSurface);
+        });
+        return;
+    }
+    if (sg_rhythmSettling || !sg_playerRows) return;
+    UIView *player = nil, *row = nil;
+    for (UIView *v = surface; v; v = v.superview) {
+        UIView *candidate = [sg_playerRows objectForKey:v];
+        if (candidate) {
+            player = v;
+            row = candidate;
+            break;
+        }
+    }
+    if (!player || !row || !player.window || row.superview.superview != player) return;
+    if (objc_getAssociatedObject(player, &kVideoRefreshPendingKey)) return;
+    objc_setAssociatedObject(player, &kVideoRefreshPendingKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    __weak UIView *weakPlayer = player, *weakRow = row;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIView *livePlayer = weakPlayer, *liveRow = weakRow;
+        if (!livePlayer) return;
+        objc_setAssociatedObject(livePlayer, &kVideoRefreshPendingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (!livePlayer.window || liveRow.superview.superview != livePlayer) return;
+        SGRPlayerLowerRow(liveRow);
+    });
+}
+
+@interface SGRPendingRhythm : NSObject <SGRRhythmReporter>
+@property(nonatomic, weak) UIView *row;
+@property(nonatomic, weak) UIView *artist, *slider, *play;
+@property(nonatomic) BOOL checkQueued, controlsSettled;
+- (void)queueCheckIn:(UIStackView *)stack;
+@end
+
+static BOOL wantsRhythm(UIView *player, BOOL columns) {
+    return !columns && player.bounds.size.height > player.bounds.size.width;
+}
+
+@implementation SGRPendingRhythm
+- (UIView *)mountedRowIn:(UIStackView *)stack {
+    UIView *row = self.row;
+    if (row.window && row.superview == stack && stack.superview && wantsRhythm(stack.superview, SGRPlayerTwoColumns())) return row;
+    objc_setAssociatedObject(stack, @selector(sgr_noteRhythmLeaf:role:inStack:), nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return nil;
+}
+
+- (void)sgr_noteRhythmLeaf:(UIView *)leaf role:(SGRRhythmLeaf)role inStack:(UIStackView *)stack {
+    if (![self mountedRowIn:stack]) return;
+    switch (role) {
+        case SGRRhythmArtist: self.artist = leaf; break;
+        case SGRRhythmSlider: self.slider = leaf; break;
+        case SGRRhythmPlay:
+            if (self.play != leaf) self.controlsSettled = NO;
+            self.play = leaf;
+            break;
+    }
+    [self queueCheckIn:stack];
+}
+
+- (BOOL)hasMountedLeavesIn:(UIStackView *)stack {
+    if (!arrangedIn(stack, self.artist, NO)) self.artist = nil;
+    if (!arrangedIn(stack, self.slider, NO)) self.slider = nil;
+    if (!arrangedIn(stack, self.play, NO)) self.play = nil;
+    return self.artist && self.slider && self.play;
+}
+
+- (BOOL)hasDJControlsLeafIn:(UIStackView *)stack row:(UIView *)row {
+    if (!arrangedIn(stack, self.play, NO)) self.play = nil;
+    UIView *controls = arrangedIn(stack, self.play, NO);
+    return controls && isDJPlayer(row, controls);
+}
+
+- (void)queueCheckIn:(UIStackView *)stack {
+    UIView *row = [self mountedRowIn:stack];
+    if (!row || self.checkQueued) return;
+    BOOL full = [self hasMountedLeavesIn:stack];
+    BOOL djControls = !full && !self.controlsSettled && [self hasDJControlsLeafIn:stack row:row];
+    if (!full && !djControls) return;
+    self.checkQueued = YES;
+    __weak UIStackView *weakStack = stack;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        self.checkQueued = NO;
+        UIStackView *live = weakStack;
+        if (objc_getAssociatedObject(live, @selector(sgr_noteRhythmLeaf:role:inStack:)) != self) return;
+        UIView *liveRow = [self mountedRowIn:live];
+        if (!liveRow) return;
+        SGRRhythmUnits u = {self.artist, self.slider, self.play};
+        if ([self hasMountedLeavesIn:live] && rhythmReady(live, &u)) {
+            objc_setAssociatedObject(live, @selector(sgr_noteRhythmLeaf:role:inStack:), nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            SGRPlayerLowerRow(liveRow);
+            return;
+        }
+        if (!self.controlsSettled && [self hasDJControlsLeafIn:live row:liveRow] && controlsRhythmReady(live, liveRow, &u)) {
+            self.controlsSettled = YES;
+            SGRPlayerLowerRow(liveRow);
+        }
+    });
+}
+@end
+
 void SGRPlayerLowerRow(UIView *row) {
     UIView *stack = row.superview, *player = stack.superview;
     UIWindow *window = row.window;
     if (![stack isKindOfClass:UIStackView.class] || !player || !window) return;
+    if (!sg_playerRows) sg_playerRows = [NSMapTable weakToWeakObjectsMapTable];
+    [sg_playerRows setObject:row forKey:player];
     // Where the stack put the row, the row's own transform left out, and where it belongs.
     CGFloat middle = [stack convertPoint:row.center toView:player].y;
     CGFloat height = player.bounds.size.height;
@@ -1650,9 +1986,32 @@ void SGRPlayerLowerRow(UIView *row) {
     CGAffineTransform down = CGAffineTransformMakeTranslation(0, move);
     if (!CGAffineTransformEqualToTransform(row.transform, down)) row.transform = down;
     BOOL respaced;
-    BOOL rhythm = keepRhythm((UIStackView *)stack, player, middle + move, !columns && height > player.bounds.size.width, &respaced);
+    BOOL wanted = wantsRhythm(player, columns);
+    SGRPendingRhythm *pending = objc_getAssociatedObject(stack, @selector(sgr_noteRhythmLeaf:role:inStack:));
+    SGRRhythmUnits u = {};
+    if (wanted) {
+        u.artist = SGRFindByIdentifier(stack, @"now-playing-subtitle-label", &kArtistKey);
+        u.slider = rhythmSliderIn((UIStackView *)stack);
+        u.play = SGRFindByIdentifier(stack, @"SPTNowPlayingPlayButton", &kPlayKey);
+    }
+    SGRRhythmState state = keepRhythm((UIStackView *)stack, player, row, middle + move, wanted, u, &respaced);
+    BOOL rhythm = state != SGRRhythmNone;
+    if (wanted && state != SGRRhythmFull) {
+        if (pending.row != row) {
+            pending = [SGRPendingRhythm new];
+            pending.row = row;
+            objc_setAssociatedObject(stack, @selector(sgr_noteRhythmLeaf:role:inStack:), pending, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        pending.controlsSettled = (state == SGRRhythmControls);
+        if (u.artist) pending.artist = u.artist;
+        if (u.slider) pending.slider = u.slider;
+        if (u.play) pending.play = u.play;
+        [pending queueCheckIn:(UIStackView *)stack];
+    } else if (pending) {
+        objc_setAssociatedObject(stack, @selector(sgr_noteRhythmLeaf:role:inStack:), nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
     if (respaced) settleRhythm(player, row);
-    SGRPlayerStackWithoutVolume(player, rhythm && !SGRPlayerVolumeOn());
+    SGRPlayerStackWithoutVolume(player, state == SGRRhythmFull && !SGRPlayerVolumeOn());
 
     // Only the controls, and only straight above: a volume row between them keeps its place and theirs.
     UIView *above = rowAbove(row);
@@ -1801,30 +2160,139 @@ static void placeQueueGlyph(UIView *host, UIView *spotifyQueue, CGPoint center) 
 }
 %end
 
+%group SGRFooterVideoHooks
+%hook SPTVideoSurfaceImpl
+- (void)willMoveToSuperview:(UIView *)newSuperview {
+    if (!newSuperview) refreshVideoRhythmForSurface((UIView *)self);
+    %orig;
+}
+
+- (void)didMoveToSuperview {
+    %orig;
+    refreshVideoRhythmForSurface((UIView *)self);
+}
+
+- (void)willMoveToWindow:(UIWindow *)newWindow {
+    if (!newWindow) refreshVideoRhythmForSurface((UIView *)self);
+    %orig;
+}
+
+- (void)didMoveToWindow {
+    %orig;
+    refreshVideoRhythmForSurface((UIView *)self);
+}
+
+- (void)setHidden:(BOOL)hidden {
+    BOOL was = ((UIView *)self).hidden;
+    %orig;
+    if (was != hidden) refreshVideoRhythmForSurface((UIView *)self);
+}
+
+- (void)setAlpha:(CGFloat)alpha {
+    CGFloat was = ((UIView *)self).alpha;
+    %orig;
+    if ((was <= 0.01) != (alpha <= 0.01)) refreshVideoRhythmForSurface((UIView *)self);
+}
+
+- (void)layoutSubviews {
+    %orig;
+    refreshVideoRhythmForSurface((UIView *)self);
+}
+%end
+
+%hook _TtC28NowPlaying_ContentLayersImpl23HorizontalVideoCellImpl
+- (void)setHidden:(BOOL)hidden {
+    BOOL was = ((UIView *)self).hidden;
+    %orig;
+    if (was != hidden && hasAttachedVideoSurface((UIView *)self)) refreshVideoRhythmForSurface((UIView *)self);
+}
+
+- (void)setAlpha:(CGFloat)alpha {
+    CGFloat was = ((UIView *)self).alpha;
+    %orig;
+    if ((was <= 0.01) != (alpha <= 0.01) && hasAttachedVideoSurface((UIView *)self)) refreshVideoRhythmForSurface((UIView *)self);
+}
+
+- (void)layoutSubviews {
+    %orig;
+    if (hasAttachedVideoSurface((UIView *)self)) refreshVideoRhythmForSurface((UIView *)self);
+}
+%end
+
+%hook _TtC28NowPlaying_ContentLayersImpl24HorizontalVideoViewModel
+- (void)videoSurfaceDidAttachVideo:(id)surface {
+    %orig;
+    if ([surface isKindOfClass:UIView.class]) refreshVideoRhythmForSurface((UIView *)surface);
+}
+- (void)videoSurfaceDidDetachVideo:(id)surface {
+    %orig;
+    if ([surface isKindOfClass:UIView.class]) refreshVideoRhythmForSurface((UIView *)surface);
+}
+%end
+
+%hook _TtC22NowPlaying_ElementsKit14VideoElementUI
+- (void)videoSurfaceDidAttachVideo:(id)surface {
+    %orig;
+    if ([surface isKindOfClass:UIView.class]) refreshVideoRhythmForSurface((UIView *)surface);
+}
+- (void)videoSurfaceDidDetachVideo:(id)surface {
+    %orig;
+    if ([surface isKindOfClass:UIView.class]) refreshVideoRhythmForSurface((UIView *)surface);
+}
+%end
+%end
+
+%group SGRFooterVideoAttachedHook
+%hook SPTVideoSurfaceImpl
+- (void)setIsAttached:(BOOL)attached {
+    %orig;
+    refreshVideoRhythmForSurface((UIView *)self);
+}
+%end
+%end
+
 %ctor {
     if (!SGRedesignedUI()) return;
     %init;
+    %init(SGRFooterVideoHooks);
+    Class surfaceClass = NSClassFromString(@"SPTVideoSurfaceImpl");
+    if (surfaceClass && class_getInstanceMethod(surfaceClass, @selector(setIsAttached:))) %init(SGRFooterVideoAttachedHook);
     [NSNotificationCenter.defaultCenter addObserverForName:SGRConnectEntityChanged object:nil queue:nil usingBlock:^(NSNotification *note) {
+        if (!routeNotificationActive()) return;
         if (NSThread.isMainThread) requestRoute(YES);
         else dispatch_async(dispatch_get_main_queue(), ^{ requestRoute(YES); });
     }];
     [NSNotificationCenter.defaultCenter addObserverForName:SGRAppleProductChangedNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        if (!routeNotificationActive()) return;
         requestRoute(YES);
     }];
     [NSNotificationCenter.defaultCenter addObserverForName:SGRAppleProductResetNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        if (!routeNotificationActive()) return;
         if (sg_routeOwner.window || sg_sheet) requestRoute(YES);
     }];
-    [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
-        atomic_store(&sg_backgrounded, YES);
-        SGRAppleProductsInvalidate();
-        dispatch_async(dispatch_get_main_queue(), ^{ if (atomic_load(&sg_backgrounded)) requestRoute(NO); });
-    }];
-    for (NSString *name in @[AVAudioSessionRouteChangeNotification, SGPlayerPlaybackLocationDidChangeNotification,
-                             UIApplicationWillEnterForegroundNotification, @"MPAVRoutingControllerActiveSystemRouteDidChangeNotification"])
+    for (NSString *name in @[UIApplicationWillResignActiveNotification, UIApplicationDidEnterBackgroundNotification])
         [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
-            BOOL foreground = [note.name isEqual:UIApplicationWillEnterForegroundNotification];
-            if (foreground) atomic_store(&sg_backgrounded, NO);
-            else {
+            atomic_store(&sg_routeActive, NO);
+            if (atomic_exchange(&sg_backgrounded, YES)) return;
+            void (^stop)(void) = ^{
+                ++sg_routeGeneration;
+                ++sg_holdTicket;
+                SGRAppleProductsInvalidate();
+                SGRAppleProductsStop();
+            };
+            if (NSThread.isMainThread) stop();
+            else dispatch_async(dispatch_get_main_queue(), stop);
+        }];
+    for (NSString *name in @[AVAudioSessionRouteChangeNotification, SGPlayerPlaybackLocationDidChangeNotification,
+                             UIApplicationDidBecomeActiveNotification, @"MPAVRoutingControllerActiveSystemRouteDidChangeNotification"])
+        [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
+            BOOL foreground = [note.name isEqual:UIApplicationDidBecomeActiveNotification];
+            if (foreground) {
+                atomic_store(&sg_backgrounded, NO);
+                if (NSThread.isMainThread) routeActive();
+                else atomic_store(&sg_routeActive, YES);
+            } else {
+                if (!routeNotificationActive()) return;
                 BOOL unchanged = NO;
                 if ([note.name isEqual:AVAudioSessionRouteChangeNotification] &&
                     [note.userInfo[AVAudioSessionRouteChangeReasonKey] unsignedIntegerValue] == AVAudioSessionRouteChangeReasonRouteConfigurationChange) {
@@ -1838,6 +2306,7 @@ static void placeQueueGlyph(UIView *host, UIView *spotifyQueue, CGPoint center) 
             }
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (!foreground || sg_routeOwner.window || sg_sheet) requestRoute(YES);
+                else if (sg_connectDrawDeferred) SGRPlayerRefreshConnect();
             });
         }];
     SGRequireClasses(@[@"_TtC20NowPlaying_ModesImpl18FooterElementsUnit", @"SPTEncoreIconView"]);

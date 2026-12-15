@@ -76,7 +76,11 @@ static SGHostedAuthController *SGHostedAutomaticAuth;
         if (@available(iOS 17.0, *)) {
             config.websiteDataStore.proxyConfigurations = proxies;
         } else {
+<<<<<<< HEAD
             self.status.text=@"이 iOS 버전에서는 Amazon Music 전용 웹 인증을 사용할 수 없습니다.";
+=======
+            self.status.text=SGL(@"settings.audio_sources.amazon_proxy.unsupported", @"Amazon Music-only web authentication is unavailable on this iOS version.");
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
             [self finishAutomatic:SGHostedAutomaticAuthFailed];
             return;
         }

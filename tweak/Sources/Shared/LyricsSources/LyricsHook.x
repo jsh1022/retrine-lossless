@@ -4,8 +4,12 @@
 #import "Core/SGCore.h"
 #import "LyricsSources.h"
 #import "Shared/AdBlock/Protobuf.h"
+#import "Shared/LiveActivity/LiveActivity.h"
+#import "Shared/LyricsPiP/LyricsPiP.h"
 #import "Headers/SPTPlayer.h"
+#import <objc/message.h>
 #import <os/lock.h>
+#import <stdatomic.h>
 
 // Its lyrics are offered wherever Spotify offers lyrics at all.
 static NSString *const kDonorTrack = @"0VjIjW4GlUZAMYd2vXMi3b";
@@ -20,6 +24,14 @@ static NSString *const kUnnamedProvider = @"Retrine";
 typedef void (^SGDisposition)(NSURLSessionResponseDisposition disposition);
 typedef void (^SGForwardResponse)(NSURLResponse *response, SGDisposition handler);
 typedef void (^SGForwardEnd)(NSError *error);
+
+@class SGLyricsInterest;
+extern SGLyricsInterest *SGLyricsNewInterest(NSString *, id, BOOL (^)(void));
+extern SGLyricsInterest *SGKaraokeAssignedInterest(NSString *);
+extern void SGLyricsRequestOwned(SGLyricsInterest *, BOOL, void (^)(SGLyricsResult *, BOOL));
+extern id SGLyricsResolveAnswer(NSString *, NSArray **, BOOL *);
+extern void SGKaraokeReconcile(NSString *, SGLyricsInterest *);
+extern void SGLyricsOwnersChanged(void);
 
 typedef NS_ENUM(NSInteger, SGLyricsTaskKind) {
     SGLyricsTaskCardList,   // scrollsita, answered 200
@@ -42,18 +54,103 @@ typedef NS_ENUM(NSInteger, SGLyricsTaskKind) {
 @property (nonatomic) BOOL held, delivering, ended;
 @property (nonatomic, strong) SGLyricsResult *chain;   // what a donor 200 was let through on
 @property (nonatomic, strong) NSData *handing;         // the body this file is giving Spotify's delegate
+@property (nonatomic, weak) NSURLSessionTask *observed;
 @property (nonatomic, copy) SGDisposition realHandler;
 @property (nonatomic) BOOL bodyGiven, chose;
 @property (nonatomic) NSURLSessionResponseDisposition choice;
 @end
 
 @implementation SGLyricsTaskState
+- (void)observeValueForKeyPath:(NSString *)path ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    NSURLSessionTask *task = object;
+    if (task.state != NSURLSessionTaskStateCanceling && task.state != NSURLSessionTaskStateCompleted) return;
+    SGDisposition handler;
+    @synchronized (self) {
+        if (!self.held) return;
+        handler = self.realHandler;
+        self.realHandler = nil;
+        self.held = NO;
+    }
+    if (handler) handler(NSURLSessionResponseCancel);
+    dispatch_async(dispatch_get_main_queue(), ^{ SGLyricsOwnersChanged(); });
+}
+- (void)dealloc {
+    [_observed removeObserver:self forKeyPath:@"state"];
+}
 @end
 
 static char kStateKey, kAnswerKey;
 static BOOL sg_everyTrack; // Read once at launch.
 static NSData *sg_sectionTemplate;
 static os_unfair_lock sg_templateLock = OS_UNFAIR_LOCK_INIT;
+static atomic_bool sg_appBackground;
+static atomic_bool sg_bgDemandSnapshot;
+
+static void refreshEveryTrackStateOnMain(void) {
+    UIApplication *app = UIApplication.sharedApplication;
+    BOOL inBackground = app ? (app.applicationState == UIApplicationStateBackground) : atomic_load(&sg_appBackground);
+    BOOL bgNeeded = SGLyricsBackgroundNeeded();
+    atomic_store(&sg_appBackground, inBackground);
+    atomic_store(&sg_bgDemandSnapshot, bgNeeded);
+}
+
+// Lock-free on all threads: hot metadata/network callers never acquire preference locks or touch UIKit off main;
+// lifecycle, PiP, Live Activity, and defaults observers keep the atomic snapshot current on main.
+static BOOL everyTrackActiveNow(void) {
+    if (NSThread.isMainThread) {
+        UIApplication *app = UIApplication.sharedApplication;
+        BOOL inBackground = app ? (app.applicationState == UIApplicationStateBackground) : atomic_load(&sg_appBackground);
+        if (!inBackground) return YES;
+        return atomic_load(&sg_bgDemandSnapshot);
+    }
+    return !atomic_load(&sg_appBackground) || atomic_load(&sg_bgDemandSnapshot);
+}
+
+static void installEveryTrackObservers(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        dispatch_block_t init = ^{
+            if (@available(iOS 17.0, *)) {
+                Class bridge = objc_getClass("SGLiveActivityBridge");
+                SEL enable = NSSelectorFromString(@"enableStateObservation");
+                if (bridge && [bridge respondsToSelector:enable]) ((void (*)(id, SEL))objc_msgSend)(bridge, enable);
+            }
+            refreshEveryTrackStateOnMain();
+        };
+        if (NSThread.isMainThread) init();
+        else dispatch_async(dispatch_get_main_queue(), init);
+        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        NSArray<NSNotificationName> *events = @[
+            UIApplicationDidEnterBackgroundNotification,
+            UIApplicationWillEnterForegroundNotification,
+            UIApplicationDidBecomeActiveNotification,
+            UIApplicationDidFinishLaunchingNotification,
+            NSUserDefaultsDidChangeNotification,
+            SGLyricsPiPDidChangeNotification,
+            SGLiveActivityDidChangeNotification,
+        ];
+        for (NSNotificationName event in events) {
+            [center addObserverForName:event object:nil queue:nil usingBlock:^(NSNotification *note) {
+                NSNotificationName name = note.name;
+                dispatch_block_t apply = ^{
+                    if ([name isEqual:UIApplicationDidEnterBackgroundNotification]) {
+                        atomic_store(&sg_appBackground, true);
+                        atomic_store(&sg_bgDemandSnapshot, SGLyricsBackgroundNeeded());
+                    } else if ([name isEqual:UIApplicationWillEnterForegroundNotification] ||
+                               [name isEqual:UIApplicationDidBecomeActiveNotification]) {
+                        atomic_store(&sg_appBackground, false);
+                        atomic_store(&sg_bgDemandSnapshot, SGLyricsBackgroundNeeded());
+                    } else {
+                        if ([name isEqual:NSUserDefaultsDidChangeNotification]) SGPrefsChanged();
+                        refreshEveryTrackStateOnMain();
+                    }
+                };
+                if (NSThread.isMainThread) apply();
+                else dispatch_async(dispatch_get_main_queue(), apply);
+            }];
+        }
+    });
+}
 
 #pragma mark - reading requests
 
@@ -101,7 +198,6 @@ static NSURLRequest *donorRequestFor(NSURLRequest *request) {
     donor.URL = url;
     [NSURLProtocol setProperty:track forKey:kDonorForKey inRequest:donor];
     SGLog(@"lyrics: Spotify has none for %@, its request goes to the donor", track);
-    SGLyricsPrefetch(track);
     return donor;
 }
 
@@ -114,7 +210,7 @@ static NSURLRequest *lyricsRequestFor(NSURLRequest *request) {
     NSMutableURLRequest *marked = [request mutableCopy];
     if (![NSURLProtocol propertyForKey:kPinGenerationKey inRequest:marked])
         [NSURLProtocol setProperty:SGLyricsPinGeneration(track) forKey:kPinGenerationKey inRequest:marked];
-    return sg_everyTrack ? (donorRequestFor(marked) ?: marked) : marked;
+    return (sg_everyTrack && everyTrackActiveNow()) ? (donorRequestFor(marked) ?: marked) : marked;
 }
 
 static BOOL currentChoice(SGLyricsTaskState *state) {
@@ -178,31 +274,15 @@ static NSData *decide(NSString *track, SGLyricsResult *chain, NSData *spotifyBod
         (chain.texts.count && (pinned || chain.synced || spotifyTiming == SGKaraokeTimingNone));
     NSData *page = replace ? pageBody(chain, colours) : nil;
 
-    NSArray<SGKaraokeLine *> *viewLines = nil;
-    NSString *credit = chain.provider;
-    if (chain.instrumental) {
-        viewLines = @[];
-    } else if (pinned) {
-        viewLines = chain.karaokeLines;
-    } else if (SGLyricsUseSpotify(chain.karaokeLines, spotifyLines, NO)) {
-        viewLines = spotifyLines;
-        credit = @"Spotify";
-    } else if (chain.karaokeLines.count) {
-        viewLines = chain.karaokeLines;
-    }
-    if (viewLines && viewLines != spotifyLines) {
-        if (!SGKaraokeKeepSourceLines(track, viewLines, chain)) return nil;
-    } else {
-        if (viewLines) SGKaraokeKeepSpotifyLines(track, viewLines);
-        else SGLyricsSetCredit(track, credit);
-    }
-    // Spotify's JSON may have the song timed where its page does not.
-    if (!pinned && !chain.instrumental && !donor && spotifyBody.length && SGKaraokeLinesTiming(viewLines) == SGKaraokeTimingNone) SGKaraokeAskSpotifyForTiming(track);
+    id live = SGLyricsResolveAnswer(track, NULL, NULL);
+    if (chain && (![live isKindOfClass:SGLyricsResult.class] || !SGLyricsSameSheet(live, chain))) return nil;
+    if (spotifyLines) SGKaraokeKeepSpotifyLines(track, spotifyLines);
+    else if (!live && !chain) SGLyricsSetCredit(track, nil);
+    SGKaraokeReconcile(track, SGKaraokeAssignedInterest(track));
 
     NSString *provider = chain.provider.length ? chain.provider : kUnnamedProvider;
     NSString *pageGets = page ? [NSString stringWithFormat:@"%@'s lines", provider] : spotifyBody ? @"Spotify's own" : @"none";
-    NSString *viewGets = viewLines ? [NSString stringWithFormat:@"%@'s lines, %@", viewLines == spotifyLines ? @"Spotify" : provider, SGKaraokeTimingName(viewLines)] : @"nothing";
-    SGLog(@"lyrics: page of %@ gets %@; the lyrics view gets %@", track, pageGets, viewGets);
+    SGLog(@"lyrics: page of %@ gets %@", track, pageGets);
     return page;
 }
 
@@ -251,7 +331,7 @@ static NSData *amendedCardList(NSData *body, NSString *track) {
         sectionTemplate(section.payload);
         return body;
     }
-    if (!SGLyricsMayHave(track)) return body;
+    if (!sg_everyTrack || !everyTrackActiveNow() || !SGLyricsMayHave(track)) return body;
     NSMutableData *amended = [SGPBSerialize(@[SGPBBytes(1, lyricsSection(track))]) mutableCopy];
     [amended appendData:structure.payload];
     structure.payload = amended;
@@ -315,7 +395,7 @@ static SGLyricsTaskState *classify(NSURLSessionTask *task, NSURLResponse *respon
     state.status = [response isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)response).statusCode : 0;
     NSString *cardTrack = cards ? cardListTrack(urlOf(task)) : nil;
     if (cardTrack) {
-        if (state.status != 200) return nil;
+        if (state.status != 200 || !sg_everyTrack || !everyTrackActiveNow()) return nil;
         state.kind = SGLyricsTaskCardList;
         state.track = cardTrack;
         state.body = [NSMutableData data];
@@ -369,7 +449,7 @@ static void answerMissing(id delegate, NSURLSession *session, NSURLSessionDataTa
     NSData *page = decide(state.track, chain, nil, state.donor, nil);
     if (!page) {
         SGLog(@"lyrics: no source has lyrics for %@ either, it ends in Spotify's own %ld", state.track, (long)state.status);
-        @synchronized (state) { state.dropping = NO; }
+        if (!state.donor) { @synchronized (state) { state.dropping = NO; } }
         forward(response, handler);
         return;
     }
@@ -416,7 +496,7 @@ static void answerHeld(id delegate, NSURLSession *session, NSURLSessionDataTask 
     if (ended || cancelled) {
         SGLog(@"lyrics: the request for %@ ended before the sources answered, nothing delivered", state.track);
         // URLSession holds the end of a canceled task back until it has a disposition.
-        if (cancelled) handler(NSURLSessionResponseCancel);
+        handler(NSURLSessionResponseCancel);
         return;
     }
     if (!currentChoice(state)) {
@@ -442,8 +522,31 @@ static void receivedResponse(id delegate, NSURLSession *session, NSURLSessionDat
         forward(response, handler);
         return;
     }
-    SGLyricsFetchForSpotify(state.track, ^(SGLyricsResult *chain) {
-        answerHeld(delegate, session, task, state, chain, response, handler, forward);
+    @synchronized (state) { state.realHandler = handler; }
+    state.observed = task;
+    [task addObserver:state forKeyPath:@"state" options:NSKeyValueObservingOptionInitial context:NULL];
+    __weak NSURLSessionDataTask *weakTask = task;
+    __weak SGLyricsTaskState *weakState = state;
+    SGLyricsInterest *interest = SGLyricsNewInterest(state.track, [NSObject new], ^BOOL {
+        SGLyricsTaskState *pending = weakState;
+        NSURLSessionDataTask *live = weakTask;
+        @synchronized (pending) {
+            return live && pending.held && !pending.ended && currentChoice(pending) &&
+                live.state != NSURLSessionTaskStateCanceling && live.state != NSURLSessionTaskStateCompleted;
+        }
+    });
+    SGLyricsRequestOwned(interest, YES, ^(SGLyricsResult *chain, BOOL retired) {
+        SGDisposition release;
+        @synchronized (state) {
+            release = state.realHandler;
+            state.realHandler = nil;
+            state.held = NO;
+        }
+        [task removeObserver:state forKeyPath:@"state"];
+        state.observed = nil;
+        if (!release) return;
+        if (retired) release(NSURLSessionResponseCancel);
+        else answerHeld(delegate, session, task, state, chain, response, release, forward);
     });
 }
 
@@ -468,13 +571,24 @@ static void finishSpotify(id delegate, NSURLSession *session, NSURLSessionDataTa
         return;
     }
     if (isJSON(body)) {
+        SGKaraokeKeepSpotifyLines(state.track, SGKaraokeLinesFromBody(body));
         give(delegate, session, task, state, body);
         forward(nil);
         return;
     }
-    SGLyricsFetchForSpotify(state.track, ^(SGLyricsResult *chain) {
+    __block BOOL pendingEnd = YES;
+    SGLyricsInterest *interest = SGLyricsNewInterest(state.track, [NSObject new], ^BOOL {
+        return pendingEnd && currentChoice(state);
+    });
+    SGLyricsRequestOwned(interest, YES, ^(SGLyricsResult *chain, BOOL retired) {
+        pendingEnd = NO;
         if (!currentChoice(state)) { forward(staleChoiceError()); return; }
-        NSData *page = decide(state.track, chain, body, NO, coloursIn(body));
+        NSData *page = nil;
+        if (!retired) page = decide(state.track, chain, body, NO, coloursIn(body));
+        else {
+            NSArray *lines = SGKaraokeLinesFromBody(body);
+            if (SGKaraokeLinesTiming(lines) != SGKaraokeTimingNone) SGKaraokeKeepSpotifyLines(state.track, lines);
+        }
         give(delegate, session, task, state, page ?: body);
         forward(nil);
     });
@@ -511,10 +625,16 @@ static void completed(id delegate, NSURLSession *session, NSURLSessionTask *task
     NSURLSessionDataTask *dataTask = (NSURLSessionDataTask *)task;
     NSData *body;
     BOOL held, delivering;
+    SGDisposition pending = nil;
     @synchronized (state) {
         body = state.body;
         state.body = nil;
         held = state.held;
+        if (held) {
+            pending = state.realHandler;
+            state.realHandler = nil;
+            state.held = NO;
+        }
         delivering = state.delivering;
         state.ended = YES;
     }
@@ -526,7 +646,7 @@ static void completed(id delegate, NSURLSession *session, NSURLSessionTask *task
             finishSpotify(delegate, session, dataTask, state, body, error, forward);
         });
     } else if (held) {
-        // Ended while the sources walk: the end goes through now, and their answer to nobody.
+        if (pending) pending(NSURLSessionResponseCancel);
         forward(error);
     } else if (state.kind == SGLyricsTaskDonor) {
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -538,6 +658,30 @@ static void completed(id delegate, NSURLSession *session, NSURLSessionTask *task
     } else {
         forward(error);
     }
+}
+
+// Spotify's own verdict is noted before it is overridden, for the donor to go by. The getter runs for
+// every track in every list many times a second, so it skips all work when inactive with no background reader.
+static NSDictionary *forcedTrackMetadata(SPTPlayerTrack *trackObject, NSDictionary *metadata) {
+    if (!sg_everyTrack || !everyTrackActiveNow()) return metadata;
+    NSString *track = trackOf(trackObject);
+    if (!track) return metadata;
+    BOOL has = [@"true" isEqual:metadata[@"has_lyrics"]];
+    SGLyricsNoteSpotifyHas(track, has);
+    SGKaraokeRememberTrack(trackObject, track);
+    if (has || !SGLyricsMayHave(track)) return metadata;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ SGLog(@"lyrics: has_lyrics forced on, first for spotify:track:%@", track); });
+    // The track keeps its metadata, so its forced copy is made once and kept beside the dictionary it copies.
+    static char kForcedKey;
+    NSArray *kept = metadata ? objc_getAssociatedObject(trackObject, &kForcedKey) : nil;
+    if (kept && kept.firstObject == metadata) return kept.lastObject;
+    NSMutableDictionary *forced = metadata ? [metadata mutableCopy] : [NSMutableDictionary dictionary];
+    forced[@"has_lyrics"] = @"true";
+    if (!metadata) return forced;
+    NSDictionary *shared = [forced copy];   // handed out again, so as unchangeable as the one Spotify hands out
+    objc_setAssociatedObject(trackObject, &kForcedKey, @[metadata, shared], OBJC_ASSOCIATION_RETAIN);
+    return shared;
 }
 
 #pragma mark - hooks
@@ -580,29 +724,10 @@ static void completed(id delegate, NSURLSession *session, NSURLSessionTask *task
 
 %group SGLyricsEveryTrack
 
-// Spotify's own verdict is noted before it is overridden, for the donor to go by. The getter runs for
-// every track in every list many times a second, so it does a few lookups and nothing more.
 %hook SPTPlayerTrack
 - (NSDictionary *)metadata {
     NSDictionary *metadata = %orig;
-    NSString *track = trackOf(self);
-    if (!track) return metadata;
-    BOOL has = [@"true" isEqual:metadata[@"has_lyrics"]];
-    SGLyricsNoteSpotifyHas(track, has);
-    SGKaraokeRememberTrack(self, track);
-    if (has || !SGLyricsMayHave(track)) return metadata;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ SGLog(@"lyrics: has_lyrics forced on, first for spotify:track:%@", track); });
-    // The track keeps its metadata, so its forced copy is made once and kept beside the dictionary it copies.
-    static char kForcedKey;
-    NSArray *kept = metadata ? objc_getAssociatedObject(self, &kForcedKey) : nil;
-    if (kept && kept.firstObject == metadata) return kept.lastObject;
-    NSMutableDictionary *forced = metadata ? [metadata mutableCopy] : [NSMutableDictionary dictionary];
-    forced[@"has_lyrics"] = @"true";
-    if (!metadata) return forced;
-    NSDictionary *shared = [forced copy];   // handed out again, so as unchangeable as the one Spotify hands out
-    objc_setAssociatedObject(self, &kForcedKey, @[metadata, shared], OBJC_ASSOCIATION_RETAIN);
-    return shared;
+    return forcedTrackMetadata(self, metadata);
 }
 %end
 
@@ -633,7 +758,10 @@ static void completed(id delegate, NSURLSession *session, NSURLSessionTask *task
     if (!SGLyricsEnabled()) return;
     %init(SGLyricsReplies);
     BOOL everyTrack = sg_everyTrack = SGEnabled(SGKeyLyricsAllTracks);
-    if (everyTrack) { %init(SGLyricsEveryTrack); }
+    if (everyTrack) {
+        installEveryTrackObservers();
+        %init(SGLyricsEveryTrack);
+    }
     {
         // The generator gives a class that only inherits the method an override of its own, which would
         // put a second hook in front of NSURLSession's.

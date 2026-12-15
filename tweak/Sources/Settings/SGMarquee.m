@@ -5,14 +5,78 @@ static const CGFloat kSpeed = 30, kFade = 16;
 static const CFTimeInterval kRest = 2;
 static NSString *const kScroll = @"sg.marquee";
 
+static BOOL sg_marqueeInactive;
+static NSHashTable<SGMarqueeLabel *> *sg_marqueeLabels;
+static NSHashTable *sg_marqueeBackgroundedScenes;
+
+static id marqueeWindowScene(UIWindow *window) {
+    return [window respondsToSelector:@selector(windowScene)] ? window.windowScene : nil;
+}
+
+static BOOL marqueeSceneBackgrounded(UIWindow *window) {
+    id scene = marqueeWindowScene(window);
+    if (!scene) return NO;
+    if ([sg_marqueeBackgroundedScenes containsObject:scene]) return YES;
+    return [scene respondsToSelector:@selector(activationState)] &&
+        [(UIWindowScene *)scene activationState] == UISceneActivationStateBackground;
+}
+
+static BOOL marqueeAppIsActive(void) {
+    UIApplication *app = UIApplication.sharedApplication;
+    return !sg_marqueeInactive && (!app || app.applicationState == UIApplicationStateActive);
+}
+
+@interface SGMarqueeLabel ()
+- (void)updatePauseState;
+@end
+
+static void ensureMarqueeActivityObserver(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        sg_marqueeLabels = [NSHashTable weakObjectsHashTable];
+        sg_marqueeBackgroundedScenes = [NSHashTable weakObjectsHashTable];
+        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        for (NSNotificationName name in @[UIApplicationWillResignActiveNotification, UIApplicationDidEnterBackgroundNotification, UIApplicationDidBecomeActiveNotification]) {
+            [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
+                BOOL active = [note.name isEqualToString:UIApplicationDidBecomeActiveNotification];
+                dispatch_block_t apply = ^{
+                    sg_marqueeInactive = !active;
+                    for (SGMarqueeLabel *label in [sg_marqueeLabels allObjects]) [label updatePauseState];
+                };
+                if (NSThread.isMainThread) apply();
+                else dispatch_async(dispatch_get_main_queue(), apply);
+            }];
+        }
+        for (NSNotificationName name in @[UISceneDidEnterBackgroundNotification, UISceneWillEnterForegroundNotification, UISceneDidActivateNotification]) {
+            [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
+                id scene = note.object;
+                if (!scene) return;
+                BOOL backgrounded = [note.name isEqualToString:UISceneDidEnterBackgroundNotification];
+                dispatch_block_t apply = ^{
+                    if (backgrounded) [sg_marqueeBackgroundedScenes addObject:scene];
+                    else [sg_marqueeBackgroundedScenes removeObject:scene];
+                    for (SGMarqueeLabel *label in [sg_marqueeLabels allObjects]) {
+                        if (marqueeWindowScene(label.window) == scene) [label updatePauseState];
+                    }
+                };
+                if (NSThread.isMainThread) apply();
+                else dispatch_async(dispatch_get_main_queue(), apply);
+            }];
+        }
+    });
+}
+
 @implementation SGMarqueeLabel {
     UILabel *_label;
     CAGradientLayer *_fade;
     CGFloat _scrolled;   // how far, and which way, the running animation travels; 0 while still, NAN to start over
+    BOOL _layerPaused;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
     if (!(self = [super initWithFrame:frame])) return nil;
+    ensureMarqueeActivityObserver();
+    [sg_marqueeLabels addObject:self];
     self.clipsToBounds = YES;
     self.isAccessibilityElement = YES;
     self.accessibilityTraits = UIAccessibilityTraitStaticText;
@@ -21,6 +85,7 @@ static NSString *const kScroll = @"sg.marquee";
     _fade = [CAGradientLayer layer];
     _fade.startPoint = CGPointMake(0, 0.5);
     _fade.endPoint = CGPointMake(1, 0.5);
+    [self applyPauseState];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(setNeedsLayout)
                                                name:UIAccessibilityReduceMotionStatusDidChangeNotification object:nil];
     return self;
@@ -34,17 +99,49 @@ static NSString *const kScroll = @"sg.marquee";
 - (UIFont *)font { return _label.font; }
 - (UIColor *)textColor { return _label.textColor; }
 
+- (BOOL)effectivelyPaused {
+    return _scrollingPaused || !marqueeAppIsActive() || marqueeSceneBackgrounded(self.window);
+}
+
+- (void)applyPauseState {
+    BOOL paused = [self effectivelyPaused];
+    if (_layerPaused == paused) return;
+    _layerPaused = paused;
+    CALayer *layer = _label.layer;
+    BOOL hasAnimation = [layer animationForKey:kScroll] != nil && !isnan(_scrolled);
+    CFTimeInterval offset = [layer convertTime:CACurrentMediaTime() fromLayer:nil];
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    layer.speed = paused ? 0 : 1;
+    layer.timeOffset = paused ? offset : 0;
+    if (!paused) {
+        layer.beginTime = 0;
+        if (hasAnimation) layer.beginTime = [layer convertTime:CACurrentMediaTime() fromLayer:nil] - offset;
+    }
+    [CATransaction commit];
+}
+
+- (void)updatePauseState {
+    [self applyPauseState];
+    if (![self effectivelyPaused] && isnan(_scrolled) && self.window) {
+        [self setNeedsLayout];
+        [self layoutIfNeeded];
+    }
+}
+
 - (void)setText:(NSString *)text {
     if ([text isEqualToString:_label.text]) return;
     _label.text = text;
     self.accessibilityLabel = text;
     _scrolled = NAN;   // starts over from its start
+    if ([self effectivelyPaused]) [_label.layer removeAnimationForKey:kScroll];
     [self setNeedsLayout];
 }
 
 - (void)setFont:(UIFont *)font {
     _label.font = font;
     _scrolled = NAN;
+    if ([self effectivelyPaused]) [_label.layer removeAnimationForKey:kScroll];
     [self setNeedsLayout];
 }
 
@@ -55,28 +152,20 @@ static NSString *const kScroll = @"sg.marquee";
 - (void)setScrollingPaused:(BOOL)paused {
     if (_scrollingPaused == paused) return;
     _scrollingPaused = paused;
-    CALayer *layer = _label.layer;
-    CFTimeInterval offset = [layer convertTime:CACurrentMediaTime() fromLayer:nil];
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    layer.speed = paused ? 0 : 1;
-    layer.timeOffset = paused ? offset : 0;
-    if (!paused) {
-        layer.beginTime = 0;
-        layer.beginTime = [layer convertTime:CACurrentMediaTime() fromLayer:nil] - offset;
-    }
-    [CATransaction commit];
+    [self updatePauseState];
 }
 
 - (void)didMoveToWindow {
     [super didMoveToWindow];
     // A view out of its window loses its animations; back in one, it scrolls again.
     _scrolled = NAN;
+    [self applyPauseState];
     [self setNeedsLayout];
 }
 
 - (void)layoutSubviews {
     [super layoutSubviews];
+    [self applyPauseState];
     CGSize size = self.bounds.size;
     CGFloat textWidth = ceil([_label sizeThatFits:CGSizeMake(CGFLOAT_MAX, size.height)].width);
     CGFloat overflow = textWidth - size.width;
@@ -101,9 +190,27 @@ static NSString *const kScroll = @"sg.marquee";
     // The distance the text moves, toward its trailing side: leftward (negative) left to right.
     CGFloat travel = scrolls ? (rtl ? 1 : -1) * (overflow + kFade) : 0;
     if (travel == _scrolled && [_label.layer animationForKey:kScroll]) return;
+    if ([self effectivelyPaused] || !scrolls) {
+        [_label.layer removeAnimationForKey:kScroll];
+        if (![self effectivelyPaused] && (_label.layer.beginTime != 0 || _label.layer.timeOffset != 0)) {
+            [CATransaction begin];
+            [CATransaction setDisableActions:YES];
+            _label.layer.beginTime = 0;
+            _label.layer.timeOffset = 0;
+            [CATransaction commit];
+        }
+        _scrolled = scrolls ? NAN : 0;
+        return;
+    }
     _scrolled = travel;
     [_label.layer removeAnimationForKey:kScroll];
-    if (!scrolls) return;
+    if (_label.layer.beginTime != 0 || _label.layer.timeOffset != 0) {
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        _label.layer.beginTime = 0;
+        _label.layer.timeOffset = 0;
+        [CATransaction commit];
+    }
     CFTimeInterval glide = fabs(travel) / kSpeed, total = 2 * (kRest + glide);
     CAKeyframeAnimation *scroll = [CAKeyframeAnimation animationWithKeyPath:@"transform.translation.x"];
     scroll.values = @[@0, @0, @(travel), @(travel), @0];

@@ -17,12 +17,17 @@ typedef NS_ENUM(NSInteger, SGRGlassMaterial) {
     SGRGlassMaterialRegular,
     SGRGlassMaterialClear,
 };
+<<<<<<< HEAD
 // A shade laid in the iOS 26 glass. Below 26 the blur stays as it is.
+=======
+// A shade laid in system or Legacy glass. Accent is system-only.
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
 #define SGRKeyGlassTint @"spotifyglass.redesign.glass.tint"
 typedef NS_ENUM(NSInteger, SGRGlassTint) {
     SGRGlassTintNone,
     SGRGlassTintLight,
     SGRGlassTintDark,
+    SGRGlassTintAccent,
 };
 // Touch response, on until switched off: the glass gives under a finger on the control it sits in (interactive
 // glass). The control takes the touch either way; off, the glass simply stays still.
@@ -52,6 +57,11 @@ void SGRGlassRestyle(UIView *view);
 // laid the unit out again, trees/continuous/1.txt 2026-09-17). Takes no touches; made once per control
 // under `key`, and made again when Reduce Transparency changes the kind of shape.
 UIView *SGRGlassInside(UIView *control, const void *key, CGFloat side);
+<<<<<<< HEAD
+=======
+UIView *SGRGlassInsideAt(UIView *control, const void *key, CGFloat side, CGPoint center);
+BOOL SGRIsGlassShape(UIView *view);
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
 
 // The same, in a capsule `size` across rather than a circle: for the one control of an action row that
 // leads (the playlist header's Play). `prominent` lays a white film inside the shape, so that control

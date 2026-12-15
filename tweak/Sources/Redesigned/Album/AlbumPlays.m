@@ -6,8 +6,8 @@
 // A play with no album -- Spotify's basic export carries none -- matches no row.
 //
 // The counts are added up off the main thread from a snapshot of the log, once when an album row first asks
-// and again whenever the log changes. The log only ever grows at its end except when it is erased or read
-// again, so an unchanged log generation adds only the plays past the ones already counted.
+// and again when active with pending changes. An unchanged log generation adds only the plays past the
+// ones already counted.
 // Threading: main thread only, but for the adding up.
 #import "Core/SGCore.h"
 #import "Shared/ListeningStats/ListeningStats.h"
@@ -16,10 +16,24 @@
 
 NSNotificationName const SGRAlbumPlayCountsDidChangeNotification = @"SGRAlbumPlayCountsDidChange";
 
+<<<<<<< HEAD
 static NSDictionary<NSString *, NSNumber *> *sgr_counts, *sgr_countsByURI;
+=======
+static NSDictionary<NSString *, NSNumber *> *sgr_counts;
+static NSDictionary<NSString *, NSNumber *> *sgr_countsByURI;
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
 static NSUInteger sgr_generation;     // the log generation the counts were taken from
 static NSUInteger sgr_counted;          // how many of its plays they cover
-static BOOL sgr_started, sgr_busy, sgr_again;
+static BOOL sgr_started, sgr_active, sgr_pending;
+static NSObject *sgr_request;
+
+#ifdef SGR_ALBUM_COUNT_PROBE
+void SGRDeliverAlbumCount(dispatch_block_t completion);
+#else
+static void SGRDeliverAlbumCount(dispatch_block_t completion) {
+    dispatch_async(dispatch_get_main_queue(), completion);
+}
+#endif
 
 static NSString *folded(NSString *text) {
     NSString *clean = [text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
@@ -34,32 +48,39 @@ static NSString *keyOf(NSString *album, NSString *title) {
 
 static void refresh(void);
 
+<<<<<<< HEAD
 static void counted(NSUInteger generation, NSUInteger total, NSDictionary *counts, NSDictionary *countsByURI) {
     sgr_busy = NO;
     BOOL changed = ![counts isEqualToDictionary:sgr_counts ?: @{}] ||
         ![countsByURI isEqualToDictionary:sgr_countsByURI ?: @{}];
+=======
+static void counted(NSObject *request, NSUInteger generation, NSUInteger total, NSDictionary *counts, NSDictionary *countsByURI) {
+    if (request != sgr_request) return;
+    sgr_request = nil;
+    BOOL changed = ![counts isEqualToDictionary:sgr_counts ?: @{}] || ![countsByURI isEqualToDictionary:sgr_countsByURI ?: @{}];
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     sgr_counts = counts;
     sgr_countsByURI = countsByURI;
     sgr_generation = generation;
     sgr_counted = total;
     if (changed) [NSNotificationCenter.defaultCenter postNotificationName:SGRAlbumPlayCountsDidChangeNotification object:nil];
-    if (sgr_again) {
-        sgr_again = NO;
-        refresh();
-    }
+    refresh();
 }
 
 static void refresh(void) {
-    if (sgr_busy) {
-        sgr_again = YES;
-        return;
-    }
-    sgr_busy = YES;
+    if (!sgr_active || !sgr_pending || sgr_request) return;
+    sgr_pending = NO;
+    NSObject *request = sgr_request = [NSObject new];
     SGPlayLog *log = SGListeningLog();
     [log loadWithCompletion:^{
+        if (request != sgr_request) return;
         // A failed load has no complete history to count.
         if (log.loadError) {
+<<<<<<< HEAD
             counted(log.playsGeneration, 0, @{}, @{});
+=======
+            counted(request, log.playsGeneration, 0, @{}, @{});
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
             return;
         }
         NSUInteger generation = log.playsGeneration;
@@ -75,7 +96,11 @@ static void refresh(void) {
             // The same album and title come round again and again; each is folded once.
             NSMutableDictionary<NSString *, NSString *> *keys = [NSMutableDictionary dictionary];
             for (SGPlay *play in fresh) {
+<<<<<<< HEAD
                 if ([play.uri hasPrefix:@"spotify:track:"]) countsByURI[play.uri] = @(countsByURI[play.uri].unsignedIntegerValue + 1);
+=======
+                if (play.uri.length) countsByURI[play.uri] = @(countsByURI[play.uri].unsignedIntegerValue + 1);
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
                 if (!play.album.length || !play.title.length) continue;
                 NSString *raw = [NSString stringWithFormat:@"%@\x1f%@", play.album, play.title];
                 NSString *key = keys[raw];
@@ -87,7 +112,11 @@ static void refresh(void) {
             }
             NSDictionary *done = [counts copy];
             NSDictionary *doneByURI = [countsByURI copy];
+<<<<<<< HEAD
             dispatch_async(dispatch_get_main_queue(), ^{ counted(generation, total, done, doneByURI); });
+=======
+            SGRDeliverAlbumCount(^{ counted(request, generation, total, done, doneByURI); });
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
         });
     }];
 }
@@ -95,12 +124,27 @@ static void refresh(void) {
 static void startCounting(void) {
     if (!sgr_started) {
         sgr_started = YES;
-        // queue:nil and over to main: the log is the main thread's, but a notification observed on the main
-        // queue makes whoever posts it wait (AGENTS.md).
-        [NSNotificationCenter.defaultCenter addObserverForName:SGPlayLogDidChangeNotification object:SGListeningLog()
-                                                         queue:nil usingBlock:^(NSNotification *note) {
-            dispatch_async(dispatch_get_main_queue(), ^{ refresh(); });
+        UIApplication *app = UIApplication.sharedApplication;
+        sgr_active = !app || app.applicationState == UIApplicationStateActive;
+        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        for (NSNotificationName name in @[UIApplicationWillResignActiveNotification, UIApplicationDidEnterBackgroundNotification]) {
+            [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
+                sgr_active = NO;
+                if (sgr_request) {
+                    sgr_request = nil;
+                    sgr_pending = YES;
+                }
+            }];
+        }
+        [center addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+            sgr_active = YES;
+            refresh();
         }];
+        [center addObserverForName:SGPlayLogDidChangeNotification object:SGListeningLog() queue:nil usingBlock:^(NSNotification *note) {
+            sgr_pending = YES;
+            refresh();
+        }];
+        sgr_pending = YES;
         refresh();
     }
 }
@@ -113,6 +157,7 @@ NSUInteger SGRAlbumPlayCount(NSString *album, NSString *title) {
 
 NSUInteger SGRPlayCountForTrackURI(NSString *uri) {
     if (!uri.length) return 0;
+<<<<<<< HEAD
     startCounting();
     return sgr_countsByURI[uri].unsignedIntegerValue;
 }
@@ -128,3 +173,8 @@ NSArray<NSNumber *> *SGRLocalCountsForAlbum(NSString *album) {
     }];
     return counts;
 }
+=======
+    SGRAlbumPlayCount(nil, nil); // Starts or resumes the same append-only history reader.
+    return sgr_countsByURI[uri].unsignedIntegerValue;
+}
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3

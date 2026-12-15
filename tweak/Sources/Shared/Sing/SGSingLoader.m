@@ -329,6 +329,10 @@ void SGSingLoaderRelease(void) {
 void SGSingLoaderSetForeground(BOOL foreground) {
     sg_foreground = foreground;
     if (foreground) startFast();
+    else if (sg_prepareLoad && sg_prepareLoad != sg_fastLoad) {
+        abandon(sg_prepareLoad);
+        sg_prepareLoad = nil;
+    }
 }
 
 BOOL SGSingLoaderHasRoom(void) {

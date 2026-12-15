@@ -96,13 +96,39 @@ static void pendingCase(UIView *preview, UIViewController *player, NSUInteger st
     });
 }
 
-void SGHarnessCheckPreviewTap(UIView *preview, UIViewController *player, dispatch_block_t givePreviewBack) {
+static void checkMountedPreview(UIView *preview, UIViewController *player, dispatch_block_t givePreviewBack) {
     HARNESS_CHECK(preview.layer.mask && !SGRPlayerLyricsOpen());
     tapPreview(preview, @"masked preview selected the covering cell", ^BOOL { return pager.selections > 0; }, ^{
         if (SGRPlayerLyricsOpen() || pager.selections != 1)
             HARNESS_FAIL(@"masked preview: lyrics open=%d, selections=%lu (wanted NO, 1)", SGRPlayerLyricsOpen(), (unsigned long)pager.selections);
+        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        UIView *cover = SGRPlayerShowingCover();
+        CGFloat rounding = cover.layer.cornerRadius;
+        HARNESS_CHECK(rounding > 0);
+        UIView *line = nil;
+        for (UIView *view in player.view.subviews)
+            if ([view isKindOfClass:NSClassFromString(@"SGRLyricLineView")]) line = view;
+        NSTimer *recheck = [line valueForKey:@"timer"];
+        HARNESS_CHECK(recheck.valid);
+        CALayer *mask = preview.layer.mask;
+        CALayer *spotify = [CALayer layer];
+        preview.layer.mask = spotify;
+        [recheck fire];
+        HARNESS_CHECK(preview.layer.mask == mask);
+        recheck = [line valueForKey:@"timer"];
+        [center postNotificationName:UIApplicationWillResignActiveNotification object:nil];
         givePreviewBack();
-        HARNESS_CHECK(!preview.layer.mask && SGRPlayerLyricsAvailable());
+        HARNESS_CHECK(preview.layer.mask == mask && !recheck.valid && ![line valueForKey:@"timer"]);
+        [center postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
+        cover.layer.cornerRadius = 0;
+        [cover.superview setNeedsLayout];
+        [cover.superview layoutIfNeeded];
+        HARNESS_CHECK(cover.layer.cornerRadius == 0 && preview.layer.mask == mask);
+        [center postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+        [cover.superview layoutIfNeeded];
+        HARNESS_CHECK(cover.layer.cornerRadius == rounding);
+        HARNESS_CHECK(preview.layer.mask == spotify && !preview.accessibilityElementsHidden && SGRPlayerLyricsAvailable());
+        preview.layer.mask = nil;
         if ([NSProcessInfo.processInfo.environment[@"HARNESS_SCENARIO"] isEqual:@"preview-pending"]) {
             pendingCase(preview, player, 0);
             return;
@@ -114,4 +140,10 @@ void SGHarnessCheckPreviewTap(UIView *preview, UIViewController *player, dispatc
             exit(0);
         });
     });
+}
+
+void SGHarnessCheckPreviewTap(UIView *preview, UIViewController *player, dispatch_block_t givePreviewBack) {
+    HarnessWhen(@"foreground preview takeover", ^BOOL {
+        return UIApplication.sharedApplication.applicationState == UIApplicationStateActive && preview.layer.mask;
+    }, ^{ checkMountedPreview(preview, player, givePreviewBack); });
 }

@@ -61,10 +61,17 @@ static void fetchCounts(void) {
         scheduleCounts();
     };
     NSData *request = SGSpotifyExtensionRequest(tracks, @[@10, @185]);
+<<<<<<< HEAD
     dispatch_block_t cancel = SGSpotifyMetadataRequestWithRetryAfter(SGSpotifyExtendedMetadataPath, request,
         ^(NSData *reply, NSInteger status, NSError *error, NSTimeInterval retryAfter) {
         NSDictionary *counts = status == 200 && !error ? SGRAlbumCountsInReply(reply, tracks) : nil;
         dispatch_async(dispatch_get_main_queue(), ^{ finish(counts, status, retryAfter); });
+=======
+    dispatch_block_t cancel = SGSpotifyMetadataRequest(SGSpotifyExtendedMetadataPath, request,
+        ^(NSData *reply, NSInteger status, NSError *error) {
+        NSDictionary *counts = status == 200 && !error ? SGRAlbumCountsInReply(reply, tracks) : nil;
+        dispatch_async(dispatch_get_main_queue(), ^{ finish(counts, status, -1); });
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     });
     // The metadata transport can wait for Spotify's headers before creating a task.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 25 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{

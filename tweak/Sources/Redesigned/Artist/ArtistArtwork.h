@@ -3,6 +3,8 @@
 // Loaded release rows, identified by their controls and dated subtitle, never
 // by localized section headings. The request below retains their evidence.
 NSArray<NSString *> *SGRArtistReleaseTitles(UIView *root);
+// The title a release row under `row` shows, nil for none.
+NSString *SGRArtistRowTitle(UIView *row);
 
 // One page/hero owns one request state. The live identity is checked at delivery,
 // not just when a new request starts (two artists can have exactly the same name).

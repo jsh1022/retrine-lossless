@@ -79,10 +79,21 @@ static double loadDouble(atomic_uint_fast64_t *slot) {
 #pragma mark - the output's sound, read (AudioEffects.h)
 
 static _Atomic(SGAudioOutputReader) sg_reader;
+static os_unfair_lock sg_readerLock = OS_UNFAIR_LOCK_INIT;
 static float sg_mono[kScratchFrames];
 
+static void readOutput(AudioUnitRenderActionFlags *flags, UInt32 frames, AudioBufferList *data);
+
 void SGAudioSetOutputReader(SGAudioOutputReader reader) {
-    atomic_store_explicit(&sg_reader, reader, memory_order_release);
+    os_unfair_lock_lock(&sg_readerLock);
+    if (reader) {
+        atomic_store_explicit(&sg_reader, reader, memory_order_release);
+        SGPlayerSetOutputReader(readOutput);
+    } else {
+        SGPlayerSetOutputReader(NULL);
+        atomic_store_explicit(&sg_reader, NULL, memory_order_release);
+    }
+    os_unfair_lock_unlock(&sg_readerLock);
 }
 
 // The buffer, as the effects left it, mixed to mono for the reader: its first two channels, or its one.
@@ -418,7 +429,7 @@ static BOOL applyMaster(void) {
         if (engine) SGDSPEngineCollect(engine);
     }
     if (!SGDSPSwitch(SGKeyDSP)) {
-        SGPlayerSetOutputProcessing(NULL, readOutput);
+        SGPlayerSetOutputEffects(NULL);
         SGPlayerSetOutputControl(NO, 0, 0, 100);
         setTending(NO);
         if (atomic_exchange(&sg_running, false)) SGLog(@"dsp: off, Spotify's sound passes as it is");
@@ -460,7 +471,7 @@ static BOOL applyMaster(void) {
         SGLog(@"dsp: on");
     }
     setTending(SGPlayerMusicOutputRunning());
-    SGPlayerSetOutputProcessing(renderEffects, readOutput);
+    SGPlayerSetOutputEffects(renderEffects);
     return everything;
 }
 
@@ -542,7 +553,6 @@ static void followRoute(void) {
 }
 
 %ctor {
-    SGPlayerSetOutputProcessing(NULL, readOutput);
     // Posted on the audio session's thread: handed to main without waiting, so it cannot deadlock against main.
     [NSNotificationCenter.defaultCenter addObserverForName:AVAudioSessionRouteChangeNotification object:nil queue:nil
                                                 usingBlock:^(NSNotification *note) {

@@ -36,21 +36,40 @@ static NSString *identifierIn(UIView *root) {
     return found;
 }
 
+static BOOL glyphSize(CGSize size, CGFloat maximum) {
+    return size.width >= 12 && size.height >= 12 && size.width <= maximum && size.height <= maximum;
+}
+
+static BOOL hasInk(CGImageRef image) {
+    size_t w = CGImageGetWidth(image), h = CGImageGetHeight(image);
+    CGContextRef mask = CGBitmapContextCreate(NULL, w, h, 8, w, NULL, (CGBitmapInfo)kCGImageAlphaOnly);
+    if (!mask) return NO;
+    CGContextDrawImage(mask, CGRectMake(0, 0, w, h), image);
+    const uint8_t *alpha = CGBitmapContextGetData(mask);
+    size_t i = 0;
+    while (i < w * h && !alpha[i]) i++;
+    CGContextRelease(mask);
+    return i < w * h;
+}
+
 // An image view's picture, else the small view at the row's leading edge drawn into one (Encore draws its icons into
 // a view of its own, Redesigned/Playlist/PlaylistMenu.x).
 UIImage *SGRContextMenuGlyph(UIView *root, NSString *title) {
     __block UIImageView *image = nil;
-    __block UIView *drawn = nil;
-    __block CGFloat drawnX = CGFLOAT_MAX;
+    __block CGFloat imageX = CGFLOAT_MAX;
     SGForEachView(root, ^(UIView *view) {
-        if (view == root || !SGRContextMenuShows(view)) return;
+        if (view == root || !SGRContextMenuShows(view) || ![view isKindOfClass:UIImageView.class]) return;
+        UIImageView *candidate = (UIImageView *)view;
+        if (!candidate.image) return;
         CGSize size = view.bounds.size;
-        if (size.width < 12 || size.width > 40 || size.height < 12 || size.height > 40) return;
-        if (!image && [view isKindOfClass:UIImageView.class] && ((UIImageView *)view).image) image = (UIImageView *)view;
+        if (!glyphSize(size, 48)) {
+            if (size.width > 64 || size.height > 64 || !glyphSize(candidate.image.size, 40)) return;
+            if (size.width >= 1 && size.height >= 1 && !glyphSize(size, 64)) return;
+        }
         CGFloat x = [view convertRect:view.bounds toView:root].origin.x;
-        if (![view isKindOfClass:UILabel.class] && !view.subviews.count && x < drawnX) {
-            drawn = view;
-            drawnX = x;
+        if (!image || (root.bounds.size.width > 0 && x < imageX)) {
+            image = candidate;
+            imageX = x;
         }
     });
     // A cover (Encore's media image view, as Liked Songs' own) would draw as a solid square: a symbol in the
@@ -62,10 +81,21 @@ UIImage *SGRContextMenuGlyph(UIView *root, NSString *title) {
         return [UIImage systemImageNamed:name withConfiguration:size];
     }
     if (image) return [image.image imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
-    if (!drawn || drawnX > root.bounds.size.width / 3) return nil;
-    UIImage *picture = [[[UIGraphicsImageRenderer alloc] initWithSize:drawn.bounds.size] imageWithActions:^(UIGraphicsImageRendererContext *context) {
-        [drawn.layer renderInContext:context.CGContext];
-    }];
+    __block UIImage *picture = nil;
+    __block CGFloat drawnX = CGFLOAT_MAX;
+    SGForEachView(root, ^(UIView *view) {
+        if (view == root || !SGRContextMenuShows(view) || view.subviews.count || !glyphSize(view.bounds.size, 40)
+            || [view isKindOfClass:UILabel.class] || [view isKindOfClass:UIImageView.class]) return;
+        CGFloat x = [view convertRect:view.bounds toView:root].origin.x;
+        if (x >= drawnX || x > root.bounds.size.width / 3) return;
+        UIImage *snapshot = [[[UIGraphicsImageRenderer alloc] initWithSize:view.bounds.size] imageWithActions:^(UIGraphicsImageRendererContext *context) {
+            [view.layer renderInContext:context.CGContext];
+        }];
+        if (hasInk(snapshot.CGImage)) {
+            picture = snapshot;
+            drawnX = x;
+        }
+    });
     return [picture imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
 }
 
@@ -81,7 +111,18 @@ static BOOL rowEnabled(UITableView *table, NSIndexPath *path, UITableViewCell *c
 
 SGRSheetRow *SGRContextMenuReadRow(UITableView *table, NSIndexPath *path) {
     UITableViewCell *cell = [table cellForRowAtIndexPath:path];
-    if (!cell && [table.dataSource respondsToSelector:@selector(tableView:cellForRowAtIndexPath:)]) cell = [table.dataSource tableView:table cellForRowAtIndexPath:path];
+    BOOL detached = !cell;
+    if (detached && [table.dataSource respondsToSelector:@selector(tableView:cellForRowAtIndexPath:)])
+        cell = [table.dataSource tableView:table cellForRowAtIndexPath:path];
+    if (!cell) return nil;
+    if (detached || cell.bounds.size.width < 1 || cell.bounds.size.height < 1) {
+        CGRect frame = cell.frame;
+        frame.size.width = table.bounds.size.width > 0 ? table.bounds.size.width : 375;
+        if (frame.size.height < 1) frame.size.height = table.rowHeight > 0 ? table.rowHeight : 44;
+        cell.frame = frame;
+        [cell setNeedsLayout];
+        [cell layoutIfNeeded];
+    }
     NSArray<UILabel *> *labels = labelsIn(cell);
     if (!labels.count) return nil;
     SGRSheetRow *row = [SGRSheetRow new];

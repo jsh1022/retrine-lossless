@@ -21,7 +21,9 @@
 // swapped for one the signature has, the same in the app and every extension.
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
+#import <os/lock.h>
 #import <os/log.h>
+#import <sys/stat.h>
 
 typedef struct __SecTask *SecTaskRef;
 extern SecTaskRef SecTaskCreateFromSelf(CFAllocatorRef allocator);
@@ -33,6 +35,8 @@ extern CFTypeRef SecTaskCopyValueForEntitlement(SecTaskRef task, CFStringRef ent
 
 static os_log_t sLog;
 static NSArray<NSString *> *sEntitled;
+static os_unfair_lock sContainerCacheLock = OS_UNFAIR_LOCK_INIT;
+static NSMutableDictionary<NSString *, NSURL *> *sContainerCache;
 static NSURL *(*sOrigContainerURL)(id, SEL, NSString *);
 static id (*sOrigInitWithSuiteName)(id __attribute__((ns_consumed)), SEL, NSString *) NS_RETURNS_RETAINED;
 
@@ -52,43 +56,92 @@ static NSArray<NSString *> *EntitledGroups(CFStringRef entitlement) {
   return [groups sortedArrayUsingSelector:@selector(compare:)];
 }
 
-// The folder that stands in for `group`, or nil when the process may use the group as it is (or
-// has no group at all to put it in).
-static NSURL *RedirectedContainer(NSString *group) {
-  if (![group isKindOfClass:NSString.class] || ![group hasPrefix:@"group."]) return nil;
-  if ([sEntitled containsObject:group]) return nil;
+static BOOL EnsurePreferencesDirectory(NSURL *container) {
+  NSURL *prefs = [container URLByAppendingPathComponent:@"Library/Preferences" isDirectory:YES];
+  struct stat st;
+  if (stat(prefs.fileSystemRepresentation, &st) == 0) return S_ISDIR(st.st_mode);
+  return [NSFileManager.defaultManager createDirectoryAtURL:prefs
+      withIntermediateDirectories:YES attributes:nil error:NULL];
+}
+
+typedef NS_ENUM(NSInteger, SGRedirectResult) {
+  SGRedirectNone,
+  SGRedirectReady,
+  SGRedirectFailed,
+};
+
+// The folder that stands in for `group`, distinguishing a failed preparation from a group that
+// needs no redirection (directly entitled, non-group, or no entitled host container).
+static SGRedirectResult RedirectedContainer(NSString *group, NSURL **outURL) {
+  if (outURL) *outURL = nil;
+  if (![group isKindOfClass:NSString.class] || ![group hasPrefix:@"group."]) return SGRedirectNone;
+  if ([sEntitled containsObject:group]) return SGRedirectNone;
+  os_unfair_lock_lock(&sContainerCacheLock);
+  NSURL *cached = sContainerCache[group];
+  os_unfair_lock_unlock(&sContainerCacheLock);
+  if (cached) {
+    if (outURL) *outURL = cached;
+    return SGRedirectReady;
+  }
   NSFileManager *fm = NSFileManager.defaultManager;
   // AltStore and SideStore register the original group with the team appended, which is the
   // real thing already.
   NSString *prefix = [group stringByAppendingString:@"."];
   for (NSString *entitled in sEntitled) {
-    if ([entitled hasPrefix:prefix]) return sOrigContainerURL(fm, @selector(containerURLForSecurityApplicationGroupIdentifier:), entitled);
+    if ([entitled hasPrefix:prefix]) {
+      NSURL *url = sOrigContainerURL(fm, @selector(containerURLForSecurityApplicationGroupIdentifier:), entitled);
+      if (url) {
+        os_unfair_lock_lock(&sContainerCacheLock);
+        sContainerCache[group] = url;
+        os_unfair_lock_unlock(&sContainerCacheLock);
+        if (outURL) *outURL = url;
+        return SGRedirectReady;
+      }
+      return SGRedirectNone;
+    }
   }
   for (NSString *entitled in sEntitled) {
     NSURL *host = sOrigContainerURL(fm, @selector(containerURLForSecurityApplicationGroupIdentifier:), entitled);
     if (!host) continue;
     NSURL *url = [host URLByAppendingPathComponent:group isDirectory:YES];
-    [fm createDirectoryAtURL:[url URLByAppendingPathComponent:@"Library/Preferences" isDirectory:YES]
-        withIntermediateDirectories:YES attributes:nil error:NULL];
-    return url;
+    if (EnsurePreferencesDirectory(url)) {
+      os_unfair_lock_lock(&sContainerCacheLock);
+      sContainerCache[group] = url;
+      os_unfair_lock_unlock(&sContainerCacheLock);
+      if (outURL) *outURL = url;
+      return SGRedirectReady;
+    }
+    if (sLog) os_log(sLog, "[spotifyglass] appgroups: failed to prepare preferences container");
+    return SGRedirectFailed;
   }
-  return nil;
+  return SGRedirectNone;
 }
 
 static NSURL *SGContainerURL(id self, SEL _cmd, NSString *group) {
-  NSURL *url = RedirectedContainer(group);
-  return url ?: sOrigContainerURL(self, _cmd, group);
+  NSURL *url = nil;
+  switch (RedirectedContainer(group, &url)) {
+    case SGRedirectReady: return url;
+    case SGRedirectFailed: return nil;
+    case SGRedirectNone: return sOrigContainerURL(self, _cmd, group);
+  }
 }
 
 // initWithSuiteName: is the public door every UserDefaults(suiteName:) goes through; the container
 // variant is what App Group suites resolve to inside Foundation, so it is handed the stand-in.
 static id SGInitWithSuiteName(NSUserDefaults *self __attribute__((ns_consumed)), SEL _cmd, NSString *suite) NS_RETURNS_RETAINED {
-  NSURL *url = RedirectedContainer(suite);
-  if (url && [self respondsToSelector:@selector(_initWithSuiteName:container:)]) {
-    os_log(sLog, "[spotifyglass] appgroups: redirected settings container");
-    return [self _initWithSuiteName:suite container:url];
+  NSURL *url = nil;
+  switch (RedirectedContainer(suite, &url)) {
+    case SGRedirectReady:
+      if ([self respondsToSelector:@selector(_initWithSuiteName:container:)]) {
+        if (sLog) os_log(sLog, "[spotifyglass] appgroups: redirected settings container");
+        return [self _initWithSuiteName:suite container:url];
+      }
+      return sOrigInitWithSuiteName(self, _cmd, suite);
+    case SGRedirectFailed:
+      return nil;
+    case SGRedirectNone:
+      return sOrigInitWithSuiteName(self, _cmd, suite);
   }
-  return sOrigInitWithSuiteName(self, _cmd, suite);
 }
 
 // The group the extension credentials go in: the signer's own copy of Spotify's (AltStore re-teams
@@ -135,6 +188,7 @@ static void InstallAppGroups(void) {
   InstallKeychainHook();
   sEntitled = EntitledGroups(CFSTR("com.apple.security.application-groups"));
   if (sEntitled.count == 0) return;
+  sContainerCache = [NSMutableDictionary dictionary];
 
   Method m = class_getInstanceMethod(NSFileManager.class, @selector(containerURLForSecurityApplicationGroupIdentifier:));
   sOrigContainerURL = (void *)method_setImplementation(m, (IMP)SGContainerURL);

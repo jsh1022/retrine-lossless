@@ -11,8 +11,14 @@
   `KaraokeTiming.m` runs together into words, as the Lyricsfile's are: which pieces join, and where each
   word and line ends;
 - the QQ Music and KuGou asks against made-up search replies: titles, singers and lengths that do not
+<<<<<<< HEAD
   fit are passed over, the closest KuGou lengths are tried first and at most three, and QQ's LRC is read;
 - QQ QRC XML/UTF-8 and zlib payloads, absolute unequal word clocks, joined pieces, entities, non-ASCII,
+=======
+  fit are passed over, the closest KuGou lengths are tried first and at most three, and QQ verifies
+  smartbox hits by track metadata and resolved singer ID before asking for lyrics;
+- QQ QRC hex-encrypted zlib and base64 UTF-8/zlib payloads, absolute unequal word clocks, joined pieces, entities, non-ASCII,
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
   malformed clocks and the 1 MiB expansion limit; a failed QRC reply falls back to the old LRC request.
   Short catalog names reject IU/MIURA while keeping exact names, edge aliases and middle joined credits;
 - the actual shared JSON transport with a worker session double: JSON decode and pure transforms
@@ -61,9 +67,10 @@ settings alert on a phone. This binary does not walk the source order or draw ly
 transport and settings integration can be checked with clang's syntax-only mode without a Theos build.
 No replies containing real lyrics are stored in the fixtures.
 The QRC grammar follows https://docs.betterlyrics.org/docs/qrc-format (text before each absolute
-millisecond clock). Current QQ wire encoding remains a device/provider check: crypt=0,qrc=1 must
-return base64 UTF-8 QRC or base64 zlib QRC in `lyric`; otherwise crypt=0,qrc=0 must still return LRC.
-This harness does not establish encrypted QRC compatibility or transition-frame timing on a phone.
+millisecond clock). The frozen hex in `check.m` encrypts the adjacent invented XML using zlib level 1
+and the independent [QQMusicDES reference](https://github.com/wangqr/QQMusicDES).
+`crypt=0,qrc=1` can return QQ-encrypted zlib in ASCII hex or base64 UTF-8/zlib; an unreadable reply
+triggers one `crypt=0,qrc=0` LRC request. These checks do not measure transition-frame timing on a phone.
 Build products use a unique temporary directory removed on exit; `LYRICS_SOURCE_ROOT` can point to
 an isolated source copy for mutation checks without changing the checkout.
 

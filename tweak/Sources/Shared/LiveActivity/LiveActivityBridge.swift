@@ -10,8 +10,8 @@ public final class SGLiveActivityBridge: NSObject {
     private static let log = Logger(subsystem: "spotifyglass", category: "live activity")
     // Under ActivityKit's 4096, with room for its own wrapping.
     private static let maxStateBytes = 3800
-    // Each state is stale this long after it is sent: three times LiveActivity.x's kRefresh, which sends
-    // even an unchanged card again, so only a card Spotify can no longer feed goes stale.
+    // Default stale window when the caller does not pass a longer quiet-background window: three times
+    // LiveActivity.x's kRefresh, so an active card goes stale promptly once Spotify is gone.
     private static let staleAfter: TimeInterval = 60
 
     private typealias State = SGLyricsAttributes.ContentState
@@ -24,6 +24,43 @@ public final class SGLiveActivityBridge: NSObject {
     // Ended by end() but maybe not yet by ActivityKit, which goes one change at a time: not showing from the call on,
     // so a fresh one can be asked for at once.
     private static let ending = OSAllocatedUnfairLock(initialState: Set<String>())
+    private static let observation = OSAllocatedUnfairLock(initialState: (enabled: false, ids: Set<String>()))
+    private static let stateDidChangeNotification = Notification.Name("spotifyglass.liveActivity.didChange")
+
+    private static func notifyStateChanged() {
+        NotificationCenter.default.post(name: stateDidChangeNotification, object: nil)
+    }
+
+    @objc public static func enableStateObservation() {
+        observation.withLock { $0.enabled = true }
+        watchActive()
+    }
+
+    private static func watchState<A: ActivityAttributes>(_ activity: Activity<A>) {
+        let id = activity.id
+        let shouldWatch = observation.withLock { state -> Bool in
+            guard state.enabled else { return false }
+            return state.ids.insert(id).inserted
+        }
+        guard shouldWatch else { return }
+        Task.detached {
+            for await state in activity.activityStateUpdates {
+                if state != .active && state != .stale { break }
+            }
+            observation.withLock { _ = $0.ids.remove(id) }
+            notifyStateChanged()
+        }
+    }
+
+    private static func watchActive() {
+        guard observation.withLock({ $0.enabled }) else { return }
+        for activity in Activity<SGLyricsAttributes>.activities where activity.activityState == .active || activity.activityState == .stale {
+            watchState(activity)
+        }
+        for activity in Activity<SGLyricsWatchAttributes>.activities where activity.activityState == .active || activity.activityState == .stale {
+            watchState(activity)
+        }
+    }
 
     private static var showing: [String] {
         let gone = ending.withLock { $0 }
@@ -31,7 +68,11 @@ public final class SGLiveActivityBridge: NSObject {
             .filter { !gone.contains($0) }
     }
 
-    @objc public static var isShowing: Bool { !showing.isEmpty }
+    @objc public static var isShowing: Bool {
+        let active = !showing.isEmpty
+        if active { watchActive() }
+        return active
+    }
 
     // When the one showing was asked for, kept across launches so one kept from a launch in the background is aged
     // too. Nil when unknown.
@@ -52,7 +93,7 @@ public final class SGLiveActivityBridge: NSObject {
     // Updates and ends go out one at a time in the order asked for, since ActivityKit applies
     // concurrent ones in whatever order they finish. An update still waiting gives way to a newer one.
     private enum Change: Sendable {
-        case update(String, ActivityContent<State>, background: Bool)
+        case update(String, ActivityContent<State>, background: Bool, quiet: Bool)
         case end([String], background: Bool)
     }
 
@@ -111,7 +152,7 @@ public final class SGLiveActivityBridge: NSObject {
         pending.withLock { pending in
             pending.resend?.cancel()
             pending.resend = nil
-            if case .update(let id, _, _) = change, case .update(let waiting, _, _)? = pending.changes.last, waiting == id {
+            if case .update(let id, _, _, _) = change, case .update(let waiting, _, _, _)? = pending.changes.last, waiting == id {
                 pending.changes.removeLast()
             }
             pending.changes.append(change)
@@ -180,19 +221,22 @@ public final class SGLiveActivityBridge: NSObject {
         }
     }
 
-    // The last state sent, to tell which updates are worth the second copy.
-    private static let lastSent = OSAllocatedUnfairLock<State?>(initialState: nil)
+    // The last state and stale policy sent, to tell which updates need the bounded second copy.
+    private static let lastSent = OSAllocatedUnfairLock<(state: State, quiet: Bool)?>(initialState: nil)
 
-    // A dropped line is replaced by the next line or kRefresh's resend within seconds, and an unchanged state
-    // was already sent, so only a change to the track, controls or timer gets the second copy.
-    private static func onlyLinesChanged(_ state: State) -> Bool {
+    // A dropped active lyric line is replaced by the next line or kRefresh's resend within seconds.
+    // Track/control/timer changes and any update adopting a quiet stale policy (which has no 20 s
+    // heartbeat behind it) keep the bounded 1-second reliability copy in background.
+    private static func needsSecondCopy(_ state: State, quiet: Bool) -> Bool {
         lastSent.withLock { last in
-            defer { last = state }
-            guard var before = last else { return false }
+            defer { last = (state, quiet) }
+            guard var before = last?.state else { return true }
+            if quiet && last?.quiet != true { return true }
             before.line = state.line
             before.nextLine = state.nextLine
             before.translation = state.translation
-            return before == state
+            if before != state { return true }
+            return quiet && last?.state != state
         }
     }
 
@@ -240,11 +284,13 @@ public final class SGLiveActivityBridge: NSObject {
             return (change, pending.taken)
         }) {
             switch change {
-            case .update(let id, let content, let background):
-                let again = !onlyLinesChanged(content.state) && background
+            case .update(let id, let content, let background, let quiet):
+                let retry = needsSecondCopy(content.state, quiet: quiet)
+                let again = background && retry
                 await update(id, content)
                 if again, !Task.isCancelled, await quietForASecond(since: taken), !Task.isCancelled { await update(id, content) }
             case .end(let ids, let background):
+                lastSent.withLock { $0 = nil }
                 await end(ids)
                 // Rare, and ending one already ended does nothing: a second later it goes again whatever came since.
                 if background && !Task.isCancelled {
@@ -262,33 +308,15 @@ public final class SGLiveActivityBridge: NSObject {
         await backgroundTime.finish(generation)
     }
 
-    // A new activity can only be requested while the app is in the foreground; an update works from the background.
-    // One call per new state. View and tab are SGLiveActivityView's and SGLiveActivityTab's values;
-    // titles, artists and URIs pair up by index, the tracks up next; timerEnd is nil without a timer.
-    @objc public static func show(view: Int, paused: Bool, line: String, nextLine: String,
-                                  titles: [String], artists: [String], uris: [String],
-                                  tab: Int, title: String, artist: String, shuffle: Bool, repeatMode: Int,
-                                  timerEnd: Date?, timerEndOfTrack: Bool, timerEndOfAlbum: Bool,
-                                  tint: String?, trackStart: Date?, trackEnd: Date?, pausedAt: NSNumber?, translation: String?,
-                                  cover: Data?, textSize: Int, alignment: Int, noLyrics: Bool, withoutLyrics: Int,
-                                  colors: Int, accent: String?, progressBar: Bool, explicitBadge: Bool) -> Bool {
-        let tracks = titles.indices.map {
-            SGLyricsAttributes.Track(title: titles[$0], artist: artists[$0], uri: uris[$0])
-        }
-        var state = SGLyricsAttributes.ContentState(
-            view: SGLyricsAttributes.View(rawValue: view) ?? .lyrics, paused: paused,
-            line: line, nextLine: nextLine, tracks: tracks,
-            tab: SGLyricsAttributes.Tab(rawValue: tab) ?? .controls, title: title, artist: artist,
-            shuffle: shuffle, repeatMode: repeatMode, timerEnd: timerEnd, timerEndOfTrack: timerEndOfTrack,
-            tint: tint, trackStart: trackStart, trackEnd: trackEnd, pausedAt: pausedAt?.doubleValue,
-            translation: translation, cover: cover, textSize: textSize, timerEndOfAlbum: timerEndOfAlbum,
-            alignment: alignment, noLyrics: noLyrics, withoutLyrics: withoutLyrics, colors: colors, accent: accent,
-            progressBar: progressBar, explicitBadge: explicitBadge ? true : nil)
-        // Budget the actual encoded state, including UTF-8 and JSON escaping. URIs are identities:
-        // never truncate one into a different action; drop queue entries if text alone is insufficient.
+    // Single execution owner (MainActor, matching show()'s caller) reuses one JSONEncoder.
+    @MainActor private static let stateEncoder = JSONEncoder()
+
+    // Budget the actual encoded state, including UTF-8 and JSON escaping. URIs are identities:
+    // never truncate one into a different action; drop queue entries if text alone is insufficient.
+    @MainActor private static func fittedState(_ initial: State) -> State? {
+        var state = initial
         do {
-            let encoder = JSONEncoder()
-            while try encoder.encode(state).count > maxStateBytes {
+            while try stateEncoder.encode(state).count > maxStateBytes {
                 if state.cover != nil { state.cover = nil; continue }
                 let texts = [state.line, state.nextLine, state.translation ?? "", state.title, state.artist]
                     + state.tracks.flatMap { [$0.title, $0.artist] }
@@ -296,7 +324,7 @@ public final class SGLiveActivityBridge: NSObject {
                       !texts[index].isEmpty else {
                     if !state.tracks.isEmpty { state.tracks.removeLast(); continue }
                     log.error("[spotifyglass] live activity: state exceeds the payload budget without display text")
-                    return false
+                    return nil
                 }
                 // Character boundaries preserve composed glyphs. Even one enormous grapheme shrinks to empty.
                 let shortened = String(texts[index].prefix(texts[index].count / 2))
@@ -314,11 +342,39 @@ public final class SGLiveActivityBridge: NSObject {
             }
         } catch {
             log.error("[spotifyglass] live activity: state cannot be encoded: \(String(describing: error), privacy: .public)")
-            return false
+            return nil
         }
-        let content = ActivityContent(state: state, staleDate: Date(timeIntervalSinceNow: staleAfter))
+        return state
+    }
+
+    // A new activity can only be requested while the app is in the foreground; an update works from the background.
+    // One call per new state. View and tab are SGLiveActivityView's and SGLiveActivityTab's values;
+    // titles, artists and URIs pair up by index, the tracks up next; timerEnd is nil without a timer.
+    @objc public static func show(view: Int, paused: Bool, line: String, nextLine: String,
+                                  titles: [String], artists: [String], uris: [String],
+                                  tab: Int, title: String, artist: String, shuffle: Bool, repeatMode: Int,
+                                  timerEnd: Date?, timerEndOfTrack: Bool, timerEndOfAlbum: Bool,
+                                  tint: String?, trackStart: Date?, trackEnd: Date?, pausedAt: NSNumber?, translation: String?,
+                                  cover: Data?, textSize: Int, alignment: Int, noLyrics: Bool, withoutLyrics: Int,
+                                  colors: Int, accent: String?, progressBar: Bool, explicitBadge: Bool,
+                                  staleAfter: TimeInterval) -> Bool {
+        let tracks = titles.indices.map {
+            SGLyricsAttributes.Track(title: titles[$0], artist: artists[$0], uri: uris[$0])
+        }
+        let initialState = SGLyricsAttributes.ContentState(
+            view: SGLyricsAttributes.View(rawValue: view) ?? .lyrics, paused: paused,
+            line: line, nextLine: nextLine, tracks: tracks,
+            tab: SGLyricsAttributes.Tab(rawValue: tab) ?? .controls, title: title, artist: artist,
+            shuffle: shuffle, repeatMode: repeatMode, timerEnd: timerEnd, timerEndOfTrack: timerEndOfTrack,
+            tint: tint, trackStart: trackStart, trackEnd: trackEnd, pausedAt: pausedAt?.doubleValue,
+            translation: translation, cover: cover, textSize: textSize, timerEndOfAlbum: timerEndOfAlbum,
+            alignment: alignment, noLyrics: noLyrics, withoutLyrics: withoutLyrics, colors: colors, accent: accent,
+            progressBar: progressBar, explicitBadge: explicitBadge ? true : nil)
+        guard let state = MainActor.assumeIsolated({ fittedState(initialState) }) else { return false }
+        let effectiveStaleAfter = staleAfter > 0 ? staleAfter : Self.staleAfter
+        let content = ActivityContent(state: state, staleDate: Date(timeIntervalSinceNow: effectiveStaleAfter))
         if let id = showing.first {
-            queue(.update(id, content, background: inBackground))
+            queue(.update(id, content, background: inBackground, quiet: effectiveStaleAfter > Self.staleAfter))
             return true
         }
         guard canStart else {
@@ -328,11 +384,17 @@ public final class SGLiveActivityBridge: NSObject {
         do {
             let id: String
             if #available(iOS 18.0, *) {
-                id = try Activity.request(attributes: SGLyricsWatchAttributes(), content: content, pushType: nil).id
+                let activity = try Activity.request(attributes: SGLyricsWatchAttributes(), content: content, pushType: nil)
+                id = activity.id
+                watchState(activity)
             } else {
-                id = try Activity.request(attributes: SGLyricsAttributes(), content: content, pushType: nil).id
+                let activity = try Activity.request(attributes: SGLyricsAttributes(), content: content, pushType: nil)
+                id = activity.id
+                watchState(activity)
             }
+            lastSent.withLock { $0 = (state, effectiveStaleAfter > Self.staleAfter) }
             UserDefaults.standard.set(["id": id, "at": Date()], forKey: startedKey)
+            notifyStateChanged()
             log.notice("[spotifyglass] live activity: started \(id, privacy: .public)")
             return true
         } catch {
@@ -350,6 +412,7 @@ public final class SGLiveActivityBridge: NSObject {
             return ids
         }
         guard !ids.isEmpty else { return }
+        notifyStateChanged()
         queue(.end(ids, background: inBackground))
     }
 

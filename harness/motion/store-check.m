@@ -128,6 +128,15 @@ static void checkIdleLaunchTrim(NSURL *folder) {
 - (void)resume {}
 - (void)cancel { self.cancelled = YES; }
 @end
+static NSData *fakeMP4Bytes(NSUInteger bytes) {
+    static const uint8_t kHeader[16] = {
+        0x00, 0x00, 0x00, 0x10, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0x00, 0x00, 0x00, 0x00
+    };
+    NSMutableData *data = [NSMutableData dataWithLength:bytes];
+    if (bytes >= sizeof(kHeader)) [data replaceBytesInRange:NSMakeRange(0, sizeof(kHeader)) withBytes:kHeader];
+    return data;
+}
+
 @interface StoreSession : NSObject
 @property (nonatomic, strong) id<NSURLSessionDataDelegate> delegate;
 @property (nonatomic, strong) StoreTask *task;
@@ -135,6 +144,7 @@ static void checkIdleLaunchTrim(NSURL *folder) {
 - (id)dataTaskWithRequest:(NSURLRequest *)request;
 - (void)finishTasksAndInvalidate;
 - (void)receive:(NSUInteger)bytes expected:(int64_t)expected;
+- (void)receiveData:(NSData *)data expected:(int64_t)expected;
 - (void)finish:(NSError *)error;
 @end
 static NSMutableArray<StoreSession *> *sessions;
@@ -146,14 +156,17 @@ static NSMutableArray<StoreSession *> *sessions;
     return self.task;
 }
 - (void)finishTasksAndInvalidate {}
-- (void)receive:(NSUInteger)bytes expected:(int64_t)expected {
+- (void)receiveData:(NSData *)data expected:(int64_t)expected {
     self.task.countOfBytesExpectedToReceive = expected;
     NSDictionary *headers = expected >= 0 ? @{@"Content-Length": [@(expected) stringValue]} : @{};
     NSHTTPURLResponse *response = [[NSHTTPURLResponse alloc] initWithURL:self.url statusCode:200 HTTPVersion:@"HTTP/1.1" headerFields:headers];
     [self.delegate URLSession:(id)self dataTask:(id)self.task didReceiveResponse:response
         completionHandler:^(NSURLSessionResponseDisposition disposition) {}];
-    if (bytes) [self.delegate URLSession:(id)self dataTask:(id)self.task didReceiveData:[NSMutableData dataWithLength:bytes]];
-    self.task.countOfBytesReceived = bytes;
+    if (data.length) [self.delegate URLSession:(id)self dataTask:(id)self.task didReceiveData:data];
+    self.task.countOfBytesReceived = data.length;
+}
+- (void)receive:(NSUInteger)bytes expected:(int64_t)expected {
+    [self receiveData:bytes ? fakeMP4Bytes(bytes) : [NSData data] expected:expected];
 }
 - (void)finish:(NSError *)error {
     // NSURLSession invokes delegates off-main; dispatch_sync to the store may run inline
@@ -305,6 +318,39 @@ static void checkCancellation(void) {
     [oversize receive:0 expected:30000001]; [oversize finish:cancelError()];
     waitFor(^BOOL { return delivered; });
     CHECK(sessions.count == count + 1);
+
+    // An HTTP 200 HTML error page or non-ISO-BMFF garbage must not be promoted into the cache,
+    // and must leave the URL clean so a subsequent valid MP4 download succeeds.
+    NSURL *htmlURL = [NSURL URLWithString:@"https://fixture.invalid/html-200.mp4"];
+    count = sessions.count; delivered = NO;
+    SGMotionRequestFile(htmlURL, ^(NSURL *file) { CHECK(!file); delivered = YES; });
+    StoreSession *htmlAttempt = latestAfter(count);
+    NSData *html = [@"<!DOCTYPE html><html><body>Access Denied</body></html>" dataUsingEncoding:NSUTF8StringEncoding];
+    [htmlAttempt receiveData:html expected:(int64_t)html.length];
+    [htmlAttempt finish:nil];
+    waitFor(^BOOL { return delivered; });
+    CHECK(sessions.count == count + 1);
+    __block BOOL peekDone = NO;
+    SGMotionPeekFile(htmlURL, ^(NSURL *file) { CHECK(!file); peekDone = YES; });
+    waitFor(^BOOL { return peekDone; });
+
+    count = sessions.count; delivered = NO;
+    SGMotionRequestFile(htmlURL, ^(NSURL *file) { CHECK(!file); delivered = YES; });
+    StoreSession *zeroAttempt = latestAfter(count);
+    [zeroAttempt receiveData:[NSMutableData dataWithLength:64] expected:64];
+    [zeroAttempt finish:nil];
+    waitFor(^BOOL { return delivered; });
+    CHECK(sessions.count == count + 1);
+
+    count = sessions.count;
+    __block NSURL *validRecovered = nil;
+    SGMotionRequestFile(htmlURL, ^(NSURL *file) { CHECK(file != nil); validRecovered = file; });
+    StoreSession *validAttempt = latestAfter(count);
+    [validAttempt receive:64 expected:64];
+    [validAttempt finish:nil];
+    waitFor(^BOOL { return validRecovered != nil; });
+    CHECK(sessions.count == count + 1);
+
     method_setImplementation(method, original);
     sessions = nil;
 }

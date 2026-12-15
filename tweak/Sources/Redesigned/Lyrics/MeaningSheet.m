@@ -60,13 +60,19 @@ static NSAttributedString *linkedBody(NSString *body) {
     NSArray *_failedKey;
     // The annotation on screen shows its own words rather than its translation.
     BOOL _original;
+    BOOL _redactQuote;
 }
 
 - (instancetype)initWithLine:(NSString *)lineText meanings:(NSArray<SGLyricsMeaning *> *)meanings {
+    return [self initWithLine:lineText meanings:meanings redactQuote:NO];
+}
+
+- (instancetype)initWithLine:(NSString *)lineText meanings:(NSArray<SGLyricsMeaning *> *)meanings redactQuote:(BOOL)redactQuote {
     self = [super initWithNibName:nil bundle:nil];
     if (!self) return nil;
     _lineText = [lineText copy];
     _meanings = [meanings copy];
+    _redactQuote = redactQuote;
     _translations = [NSMutableDictionary dictionary];
     _translationOrder = [NSMutableArray array];
     _inFlight = [NSMutableSet set];
@@ -126,6 +132,7 @@ static NSAttributedString *linkedBody(NSString *body) {
     [self.view addSubview:_scroll];
 
     _quote = [self labelWithFont:[UIFont systemFontOfSize:20 weight:UIFontWeightBold] color:SGRPrimary()];
+    if (_redactQuote) SGViewSetRedactsDiagnosticText(_quote, YES);
     UIButtonConfiguration *badge = [UIButtonConfiguration filledButtonConfiguration];
     badge.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
     badge.buttonSize = UIButtonConfigurationSizeMini;
@@ -320,8 +327,12 @@ static NSAttributedString *linkedBody(NSString *body) {
 @end
 
 void SGRShowMeanings(NSString *lineText, NSArray<SGLyricsMeaning *> *meanings) {
+    SGRShowMeaningsRedactingQuote(lineText, meanings, NO);
+}
+
+void SGRShowMeaningsRedactingQuote(NSString *lineText, NSArray<SGLyricsMeaning *> *meanings, BOOL redactQuote) {
     if (!meanings.count) return;
     UIViewController *top = SGTopController();
     if (!top || [top isKindOfClass:SGRMeaningSheet.class]) return;
-    [top presentViewController:[[SGRMeaningSheet alloc] initWithLine:lineText meanings:meanings] animated:YES completion:nil];
+    [top presentViewController:[[SGRMeaningSheet alloc] initWithLine:lineText meanings:meanings redactQuote:redactQuote] animated:YES completion:nil];
 }

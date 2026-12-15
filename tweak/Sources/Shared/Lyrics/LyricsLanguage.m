@@ -8,7 +8,12 @@ NSNotificationName const SGSimplifyTitlesDidChangeNotification = @"spotifyglass.
 
 static NSString *languageTag(id tag) {
     if (![tag isKindOfClass:NSString.class] || ![tag length] || [tag length] > 64) return nil;
-    if ([tag rangeOfString:@"^[A-Za-z]{2,8}([_-][A-Za-z0-9]{1,8})*$" options:NSRegularExpressionSearch].location == NSNotFound) return nil;
+    static NSRegularExpression *regex;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        regex = [NSRegularExpression regularExpressionWithPattern:@"^[A-Za-z]{2,8}([_-][A-Za-z0-9]{1,8})*$" options:0 error:nil];
+    });
+    if ([regex rangeOfFirstMatchInString:tag options:0 range:NSMakeRange(0, [tag length])].location == NSNotFound) return nil;
     return [[tag stringByReplacingOccurrencesOfString:@"_" withString:@"-"] lowercaseString];
 }
 
@@ -167,8 +172,12 @@ NSString *SGLyricsSimplifiedTitle(NSString *title) {
             NSRange dash = [clean rangeOfString:@" - " options:NSBackwardsSearch];
             if (dash.location != NSNotFound) {
                 NSString *suffix = [clean substringFromIndex:NSMaxRange(dash)];
-                NSString *pattern = @"(?i)(?<![\\p{L}\\p{N}])(?:remaster(?:ed)?|live|version|edit|mix|mono|stereo|feat\\.|ft\\.|with|bonus|demo|acoustic|instrumental|from|single|radio|deluxe|anniversary|리마스터|라이브|ver\\.)(?![\\p{L}\\p{N}])";
-                if ([suffix rangeOfString:pattern options:NSRegularExpressionSearch].location != NSNotFound) cut = dash.location;
+                static NSRegularExpression *suffixRegex;
+                static dispatch_once_t once;
+                dispatch_once(&once, ^{
+                    suffixRegex = [NSRegularExpression regularExpressionWithPattern:@"(?i)(?<![\\p{L}\\p{N}])(?:remaster(?:ed)?|live|version|edit|mix|mono|stereo|feat\\.|ft\\.|with|bonus|demo|acoustic|instrumental|from|single|radio|deluxe|anniversary|리마스터|라이브|ver\\.)(?![\\p{L}\\p{N}])" options:0 error:nil];
+                });
+                if ([suffixRegex rangeOfFirstMatchInString:suffix options:0 range:NSMakeRange(0, suffix.length)].location != NSNotFound) cut = dash.location;
             }
         }
         if (cut == NSNotFound) break;

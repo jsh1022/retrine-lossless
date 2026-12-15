@@ -75,9 +75,10 @@ void SGAudioSetOutputReader(SGAudioOutputReader reader) {}
 void SGAddPlayerStateObserver(id<SGPlayerStateObserver> observer) {}
 // The playing track's URI, whatever is asked: the artwork below is always the playing track's own.
 NSString *SGURIString(id uri) { return gTrack; }
+NSString *const SGPlayerTransitionNotification = @"spotifyglass.playerTransition";
+NSString *const SGPlayerTransitionEndedNotification = @"spotifyglass.playerTransitionEnded";
 CFTimeInterval SGPlayerTransitionEnds(void) { return 0; }
 BOOL SGRPlayerIsTransitioning(void) { return NO; }
-void SGRObservePlayerTransition(id owner, void (^changed)(id owner)) {}
 UIImage *SGRNowPlayingArtwork(NSString **trackURI, NSString **identity) {
     if (trackURI) *trackURI = gArtwork ? gTrack : nil;
     if (identity) *identity = gArtwork ? gArtworkID : nil;

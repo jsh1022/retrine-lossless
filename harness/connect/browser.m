@@ -2,6 +2,8 @@
 #import "Shared/Player/PlayerState.h"
 #import "Core/SGRebind.h"
 #import <dns_sd.h>
+#import <netinet/in.h>
+#import <unistd.h>
 
 static NSUInteger searches, stops;
 BOOL SGRebindImport(const char *name, void *replacement, void **original) { return NO; }
@@ -70,14 +72,16 @@ int main(void) {
         SGConnectBrowser *browser = [SGConnectBrowser new];
         [browser start];
         HARNESS_CHECK(searches == 1);
-        [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
-        HARNESS_CHECK(stops == 1 && SGHarnessLiveTimers() == 0);
         NSObject *first = [NSObject new], *second = [NSObject new];
         pickerVisible(first, YES);
+        [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillResignActiveNotification object:nil];
+        HARNESS_CHECK(stops == 1 && SGHarnessLiveTimers() == 0);
         pickerVisible(second, YES);
+        HARNESS_CHECK(searches == 1);
+        [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
         HARNESS_CHECK(searches == 2);
+        [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
         pickerVisible(first, NO);
-        HARNESS_CHECK(stops == 1);
         pickerVisible(second, NO);
         HARNESS_CHECK(stops == 2);
         __block NSUInteger notices = 0;
@@ -114,8 +118,20 @@ int main(void) {
         manager.local = YES;
         [manager report];
         drainLocation();
-        [browser background];
-        [browser foreground];
+        pickerVisible(first, YES);
+        NSNetService *unresolved = [[NSNetService alloc] initWithDomain:@"local." type:@"_spotify-connect._tcp." name:@"pending"];
+        [browser netServiceBrowser:[browser valueForKey:@"browser"] didFindService:unresolved moreComing:NO];
+        [browser netService:unresolved didNotResolve:@{NSNetServicesErrorCode: @(NSNetServicesUnknownError)}];
+        HARNESS_CHECK(SGHarnessLiveTimers() == 1);
+        struct sockaddr_in address = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+        int fd = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        HARNESS_CHECK(bind(fd, (struct sockaddr *)&address, sizeof address) == 0);
+        [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillResignActiveNotification object:nil];
+        HARNESS_CHECK(SGHarnessLiveTimers() == 0 && !SGConnectRelayQuery(fd, "test", 4));
+        [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+        HARNESS_CHECK(SGConnectRelayQuery(fd, "test", 4));
+        close(fd);
+        pickerVisible(first, NO);
         HARNESS_CHECK(searches == 6);
         // Repeated non-policy browse failures double up to kLastBrowseRetry instead of looping every 3 s.
         NSDictionary *transient = @{NSNetServicesErrorCode: @(NSNetServicesUnknownError)};

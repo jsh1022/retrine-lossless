@@ -17,12 +17,26 @@
 #import "Redesigned/Kit/SGRPress.h"
 #import "Redesigned/Player/Player.h"
 #import "Redesigned/Player/PlayerQueue.h"
+#import "Shared/Player/PlayerState.h"
+#import "Shared/Navigation/Links.h"
 #import "../harness-fail.h"
 
 #pragma mark - what the footer reaches outside the file
 
 static BOOL sg_contrast, sg_lyricsOpen, sg_musicIcons = YES;
 static BOOL sg_litDevice = YES, sg_quoteAvailable = YES;
+static BOOL sg_lyricsAvailable = YES;
+static NSURL *openedURI;
+BOOL SGOpenSpotifyURI(NSURL *uri) { openedURI = uri; return YES; }
+#ifndef SGR_PLAYER_ACCENT_CHECK
+@implementation SPTPlayerTrack
+@end
+@implementation SPTPlayerState
+@end
+static SPTPlayerState *footerState;
+SPTPlayerState *SGPlayerState(void) { return footerState; }
+NSString *SGURIString(id uri) { return [uri isKindOfClass:NSURL.class] ? [uri absoluteString] : uri; }
+#endif
 #ifndef SGR_PLAYER_ACCENT_CHECK
 static int checked, failed;
 #endif
@@ -54,7 +68,7 @@ UIColor *SGRInkPlainColor(UIView *view, CGFloat floorAlpha, CGFloat add) { retur
 void SGRPlayerMotionLyricsChanged(void) {}
 void SGRPlayerVisualiserUpdate(void) {}
 void SGRShownTitleRestyle(void) {}
-BOOL SGRPlayerLyricsAvailable(void) { return YES; }
+BOOL SGRPlayerLyricsAvailable(void) { return sg_lyricsAvailable; }
 BOOL SGRPlayerLyricsOpen(void) { return sg_lyricsOpen; }
 BOOL SGRPlayerIsTransitioning(void) { return YES; }
 BOOL SGRPlayerQueueShown(void) { return NO; }
@@ -75,7 +89,7 @@ BOOL SGLogFirst(NSMutableSet<NSString *> *__strong *logged, NSString *key) { ret
 #endif
 void SGRPressGlyph(UIView *control, UIView *glyph, UIView *platterHost, CGFloat diameter, SGRPressOptions options) {}
 void SGRVanish(UIView *view) {}
-#ifndef SGR_PLAYER_ACCENT_CHECK
+#if !defined(SGR_PLAYER_ACCENT_CHECK) && !defined(SGR_ROUTE_CHECK)
 BOOL SGRObserveImage(UIImageView *view, void (^changed)(UIImageView *view)) { return NO; }
 #endif
 UIView *SGRFindByIdentifier(UIView *root, NSString *identifier, const void *cacheKey) { return nil; }
@@ -91,7 +105,9 @@ void SGRPlayerPaintCover(UIView *stack) {}
 BOOL SGRPlayerAccentLike(UIColor *color) { return [color isEqual:UIColor.greenColor]; }
 UIImage *SGRAccentTintedImage(UIImage *image, UIColor *override) { return image; }
 SGRAccentToken *SGRAccentImageSource(UIImage *image) { return nil; }
+#ifndef SGR_ROUTE_CHECK
 UIColor *SGRPlayerImageInk(UIImage *image) { return nil; }
+#endif
 #endif
 void SGRPlayerShowQueue(UIView *from, BOOL fromBar) {}
 
@@ -392,6 +408,10 @@ static void runChecks(UIWindow *window) {
     UIView *host = [[UIView alloc] initWithFrame:root.bounds];
     [root addSubview:host];
 
+    footerState = [SPTPlayerState new];
+    SPTPlayerTrack *item = [SPTPlayerTrack new];
+    [footerState setValue:item forKey:@"track"];
+    [item setValue:@"spotify:track:song" forKey:@"URI"];
     SGRGlyphButton *lyrics = SGRPlayerLyricsGlyphIn(host);
     HARNESS_CHECK(lyrics.contextMenuInteraction != nil);
     HARNESS_CHECK([lyrics contextMenuInteraction:lyrics.contextMenuInteraction configurationForMenuAtLocation:CGPointZero] != nil);
@@ -399,6 +419,26 @@ static void runChecks(UIWindow *window) {
     HARNESS_CHECK(sg_lyricsOpen);
     [lyrics sendActionsForControlEvents:UIControlEventTouchUpInside];
     HARNESS_CHECK(!sg_lyricsOpen);
+    [item setValue:@"spotify:episode:first" forKey:@"URI"];
+    sg_lyricsAvailable = NO;
+    SGRPlayerLyricsChanged();
+    HARNESS_CHECK(lyrics.enabled && [lyrics.accessibilityLabel isEqual:@"Transcript"] && [lyrics.largeContentTitle isEqual:@"Transcript"]);
+    [lyrics sendActionsForControlEvents:UIControlEventTouchDown];
+    [item setValue:[NSURL URLWithString:@"spotify:episode:second"] forKey:@"URI"];
+    [lyrics sendActionsForControlEvents:UIControlEventTouchUpInside];
+    HARNESS_CHECK([openedURI.absoluteString isEqual:@"spotify:readalong:second"] && !sg_lyricsOpen);
+    openedURI = nil;
+    sg_lyricsOpen = YES;
+    SGRPlayerLyricsChanged();
+    [lyrics sendActionsForControlEvents:UIControlEventTouchUpInside];
+    HARNESS_CHECK(!sg_lyricsOpen && !openedURI);
+    SGRPlayerLyricsChanged();
+    [item setValue:@"spotify:track:song" forKey:@"URI"];
+    sg_lyricsAvailable = YES;
+    SGRPlayerLyricsChanged();
+    HARNESS_CHECK(lyrics.enabled && [lyrics.accessibilityLabel isEqual:@"Lyrics"] && [lyrics.largeContentTitle isEqual:@"Lyrics"]);
+    [lyrics sendActionsForControlEvents:UIControlEventTouchUpInside];
+    HARNESS_CHECK(sg_lyricsOpen && !openedURI);
     lyrics.bounds = CGRectMake(0, 0, 44, 44);
     lyrics.center = CGPointMake(100, 50);
     [root layoutIfNeeded];
@@ -648,6 +688,8 @@ static void runChecks(UIWindow *window) {
     self.window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 402, 874)];
     self.window.rootViewController = [UIViewController new];
     self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    // Pin displayScale to pixelsOf's kScale so headless 1x runners do not downsample the mask.
+    self.window.traitOverrides.displayScale = kScale;
     [self.window makeKeyAndVisible];
     // From a timer, not the main queue: a block of the main queue would hold back the footer's own dispatch_async to it
     // (refreshFooterInk on a new reading) until it returned.

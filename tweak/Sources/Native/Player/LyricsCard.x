@@ -9,7 +9,38 @@
 #import "Native/Appearance/Repaint.h"
 
 static const CGFloat kCardRadius = 16;
+<<<<<<< HEAD
 static char kCardGlassKey;
+=======
+static char kCardGlassKey, kCardRefreshKey;
+static char kCardKey, kPaintKey;
+
+static void releaseCard(UIView *cell) {
+    UIView *card = objc_getAssociatedObject(cell, &kCardKey);
+    if (card) SGViewClearPendingRefresh(card, &kCardRefreshKey);
+    UIView *glass = objc_getAssociatedObject(cell, &kCardGlassKey);
+    if (!glass) return;
+    if (sg_lyricsCardRoot == cell) sg_lyricsCardRoot = nil;
+    [glass removeFromSuperview];
+    [(SGCardPaint *)objc_getAssociatedObject(cell, &kPaintKey) restore];
+    objc_setAssociatedObject(cell, &kPaintKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(cell, &kCardKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(cell, &kCardGlassKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+%hook _TtC12Element_List18CollectionViewCell
+- (void)prepareForReuse {
+    releaseCard((UIView *)self);
+    %orig;
+}
+- (void)layoutSubviews {
+    UIView *cell = (UIView *)self;
+    UIView *card = objc_getAssociatedObject(cell, &kCardKey);
+    if (card && ![card isDescendantOfView:cell]) releaseCard(cell);
+    %orig;
+}
+%end
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
 
 #pragma mark - the card in the player's scroll list
 
@@ -23,15 +54,22 @@ static UIView *cellAround(UIView *view) {
     return nil;
 }
 
-%hook _TtC22Lyrics_CardElementImpl8CardView
-- (void)layoutSubviews {
-    %orig;
+static void applyCardGlass(UIView *card) {
     if (!SGFlag(SGKeyLyricsCard, NO)) return;
-    UIView *cell = cellAround((UIView *)self);
+    UIView *cell = cellAround(card);
     // A card PlayerDeclutter.x collapsed reports no height; leave it alone.
     if (!cell || cell.bounds.size.height < 40) return;
     // Spotify repaints the card with the album color when the track changes, which is no layout
     // pass of its own; Native/Appearance/Repaint.x keeps it clear in between.
+<<<<<<< HEAD
+=======
+    SGCardPaint *paint = objc_getAssociatedObject(cell, &kPaintKey);
+    if (!paint) {
+        paint = [SGCardPaint new];
+        objc_setAssociatedObject(cell, &kPaintKey, paint, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    objc_setAssociatedObject(cell, &kCardKey, card, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     sg_lyricsCardRoot = cell;
     SGStripBackgrounds(cell);
     UIVisualEffectView *glass = SGGlassFor(cell, &kCardGlassKey);
@@ -41,6 +79,25 @@ static UIView *cellAround(UIView *view) {
     glass.frame = cell.bounds;
     glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     SGShapeGlass(glass, kCardRadius, NO);
+}
+
+%hook _TtC22Lyrics_CardElementImpl8CardView
+- (void)didMoveToWindow {
+    %orig;
+    SGViewFlushPendingRefresh((UIView *)self, &kCardRefreshKey);
+}
+- (void)layoutSubviews {
+    %orig;
+    if (!SGFlag(SGKeyLyricsCard, NO)) return;
+    UIView *card = (UIView *)self;
+    if (!SGViewForegroundActive(card)) {
+        SGViewDeferRefresh(card, &kCardRefreshKey, ^(UIView *host) {
+            applyCardGlass(host);
+        });
+        return;
+    }
+    SGViewClearPendingRefresh(card, &kCardRefreshKey);
+    applyCardGlass(card);
 }
 %end
 

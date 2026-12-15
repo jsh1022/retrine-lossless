@@ -24,7 +24,11 @@ static SGModRow *addonPlaybackModeRow(void) {
         @[@"빠른 재생", @"연속 재생 우선", @"애드온 우선 재생"], SGAddonPlaybackContinuous);
     row.choiceNotes = @[
         @"애드온을 기다리지 않고 Spotify 기본 스트림으로 재생합니다.",
+<<<<<<< HEAD
         @"바로 재생하며 다음 최대 3곡을 준비합니다. 준비 범위와 모바일 데이터 사용은 별도 설정을 따릅니다.",
+=======
+        @"재생은 바로 시작하고, 바로 다음 한 곡만 미리 준비합니다. 준비 범위와 모바일 데이터 사용은 별도 설정을 따릅니다.",
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
         @"애드온 음원을 먼저 기다립니다. 없거나 대기 시간을 넘기면 Spotify 기본 스트림으로 재생합니다.",
     ];
     row.chosen = ^(NSInteger index) { SGAddonSettingsChanged(SGKeyAddonPlaybackMode); };
@@ -40,7 +44,11 @@ static UIViewController *addonPreparationPage(void) {
     SGModRow *autoSwitch = SGSwitchRow(@"재생 중 자동 음원 전환", @"정렬이 완료되면 준비된 음원으로 전환", SGKeyAddonAutoSwitch);
     autoSwitch.changed = ^(BOOL on) { SGAddonSettingsChanged(SGKeyAddonAutoSwitch); };
     autoSwitch.visible = ^BOOL { return continuousPlayback(); };
+<<<<<<< HEAD
     SGModRow *prefetch = SGSwitchRow(@"다음 곡 사전 준비", @"다음 최대 3곡을 미리 준비", SGKeyAddonPrefetchEnabled);
+=======
+    SGModRow *prefetch = SGSwitchRow(@"다음 곡 사전 준비", @"바로 다음 한 곡만 미리 준비", SGKeyAddonPrefetchEnabled);
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     prefetch.changed = ^(BOOL on) { SGAddonSettingsChanged(SGKeyAddonPrefetchEnabled); };
     prefetch.visible = autoSwitch.visible;
     SGModRow *wait = SGSliderRow(SGL(@"settings.audio_sources.wait.title", @"Addon wait time"), SGL(@"settings.audio_sources.wait.subtitle", @"Play from Spotify after the wait"), 5, 30, 1,
@@ -50,7 +58,11 @@ static UIViewController *addonPreparationPage(void) {
     wait.visible = ^BOOL { return SGRedesignedUIStored() && SGInt(SGKeyAddonPlaybackMode, SGAddonPlaybackContinuous) == SGAddonPlaybackPrefer; };
     return [[SGModPage alloc] initWithTitle:SGL(@"settings.audio_sources.preparation.title", @"Switching and prefetch") intro:nil sections:@[
         SGNotedSection(SGL(@"settings.audio_sources.continuous.title", @"Continuous playback"), @[autoSwitch, prefetch],
+<<<<<<< HEAD
             SGL(@"settings.audio_sources.continuous.footer", @"On Wi-Fi, prepare the next track in full and up to 2 MiB of each of the following two tracks. Prefetch continues when automatic switching is off.")),
+=======
+            SGL(@"settings.audio_sources.continuous.footer", @"On Wi-Fi, prefetch the next track in full. No later tracks are prefetched. Prefetch continues when automatic switching is off.")),
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
         SGNotedSection(SGL(@"settings.audio_sources.addon_priority.title", @"Addon priority"), @[wait], SGL(@"settings.audio_sources.addon_priority.footer", @"Before switching, compare Spotify audio with the source to align playback position.")),
     ] footer:nil];
 }
@@ -83,8 +95,13 @@ static UIViewController *addonOutputPage(void) {
 static UIViewController *addonNetworkPage(void) {
     SGModRow *tunnel = SGOptionRow(SGL(@"settings.audio_sources.addon_wireguard.title", @"WireGuard for addons"), SGL(@"settings.audio_sources.addon_wireguard.subtitle", @"Applies only to addon lookups and downloads"), SGKeySourceWireGuard);
     tunnel.changed = ^(BOOL on) { SGAddonSettingsChanged(SGKeySourceWireGuard); };
+<<<<<<< HEAD
     SGModRow *amazonTunnel = SGOptionRow(@"Amazon Music만 WireGuard 사용",
         @"기존 WireGuard 프로필 사용 · 앱을 다시 열면 다른 애드온은 직접 연결", SGWGKeyAmazonOnly);
+=======
+    SGModRow *amazonTunnel = SGOptionRow(SGL(@"settings.audio_sources.amazon_wireguard.title", @"Amazon Music only through WireGuard"),
+        SGL(@"settings.audio_sources.amazon_wireguard.subtitle", @"Uses the existing WireGuard profile. Other addons connect directly after restarting the app."), SGWGKeyAmazonOnly);
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     amazonTunnel.changed = ^(BOOL on) {
         if (on) {
             SGSetEnabled(SGKeySourceWireGuard, NO);

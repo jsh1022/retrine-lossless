@@ -8,7 +8,8 @@ that repository's poll, which checks the newest commit against the last one it
 checked (its own schedule is the fallback). Each harness builds
 **and runs** its checks; failure does not cancel the other jobs.
 
-CI has two jobs. `plan` (ubuntu) reads the changed files and asks
+`Plan harnesses` (Ubuntu) tests the runner recovery policy on pushes and PRs,
+even when no Mac shards are selected. On PRs it reads the changed files and asks
 `scripts/harness-plan.py` which harnesses a change needs: a change selects a
 harness when it touches `harness/<dir>/` or any file that harness's build
 scripts and sources reach — every repo path named in a build/check script
@@ -44,21 +45,30 @@ causation. No reports are uploaded or removed.
 
 On PRs, odd attempts use `macos-latest` and even attempts use `macos-26-intel`.
 Host, Catalyst and simulator harnesses build for the runner's architecture;
-iPhone device libraries still target arm64. On same-repo PRs the Ubuntu watchdog
-watches for up to 20 minutes and cancels only if **all planned Mac jobs** have
-been queued for at least 90 seconds. Linux jobs aren't watched. Forks and
-Dependabot PRs wait for GitHub's natural starvation failure.
+iPhone device libraries still target arm64. On attempts 1 and 2, an Ubuntu
+watchdog observes the queue for up to 20 minutes. Cancellation affects the
+whole run, so `Plan harnesses` and `Repository rules` (or `engine` for
+WireGuard) must first succeed. Every planned Mac job must either have succeeded
+or still be queued without a runner or steps. The watchdog gives each queued
+job 90 seconds from creation and waits another 90 seconds after the last Mac
+sibling finishes successfully, so GitHub can assign the freed slot. It re-reads
+the same attempt before cancelling and names only the still-queued IDs in its
+warning. Fork PRs and PRs authored or triggered by Dependabot get no write
+watchdog; they rely on GitHub's own runner-acquisition failure reporting.
 
 `.github/workflows/runner-starvation-retry.yml` retries the **whole PR run**,
-at most once: if `macos-latest` starves, the second and final attempt uses
-`macos-26-intel` without a watchdog. A retry requires either GitHub's
-`was not acquired by Runner` annotation on at least one workload with no
+up to twice: if `macos-latest` starves, attempt 2 uses `macos-26-intel`; if
+Intel also starves, attempt 3 returns to `macos-latest` without a watchdog
+or further automatic retry. A retry requires either GitHub's
+`was not acquired by Runner` annotation on at least one Mac workload with no
 steps (other unsuccessful jobs must also be unacquired or have been cancelled),
-or a successful or cancelled watchdog's warning naming the exact cancelled
+or a same-repo watchdog's warning on the cancelled attempt naming the exact cancelled
 Mac jobs, all without runners or steps and with other workloads successful. It
-does not retry a job failure with steps, a timeout, a superseded run or a SHA no longer at the PR head. The
-last attempt waits in the queue normally. The privileged retry workflow runs
-default-branch inline code only; it doesn't check out PR code or read artifacts.
+does not retry a job failure with steps, a timeout, a skipped workload, a
+superseded run or a SHA no longer at the open PR head. Retries use separate
+concurrency groups so they cannot evict newer first attempts. The privileged
+retry workflow runs default-branch inline code only; it doesn't check out PR
+code or read artifacts or logs.
 
 Locally, the same script explains and runs selections from the repo root:
 

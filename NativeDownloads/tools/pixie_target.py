@@ -147,8 +147,12 @@ def select_profile(info, main_uuid, shared_uuid, *, require_enabled=True, jailbr
 
 if __name__ == "__main__":
     import argparse
+    import importlib.util
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--primary-ipa", action="store_true", required=True)
     parser.parse_args()
     primary, = (profile for profile in PROFILES if profile.primary)
-    print(ROOT.parent / "ipa" / f"Spotify-{primary.version}.ipa")
+    spec = importlib.util.spec_from_file_location("_retrine_local_paths", ROOT.parent / "scripts/local_paths.py")
+    local_paths = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(local_paths)
+    print(local_paths.resolve_ipa_dir(ROOT.parent) / f"Spotify-{primary.version}.ipa")

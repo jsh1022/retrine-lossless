@@ -26,7 +26,11 @@
 #import "Core/SGCore.h"
 #import "Shared/Haptics/Haptics.h"
 #import "Shared/Player/SpeedPitch.h"
+#if HARNESS_OWNERSHIP
+#import "Shared/AudioEffects/AudioEffects.h"
+#endif
 #import "../../harness-fail.h"
+#import "../../harness-wait.h"
 #import "fakehaptics.h"
 
 // Shared/Player/PlayerState.x's, which SpeedPitch.x reads for its clock away from 1x: no player here.
@@ -41,7 +45,6 @@ void SGSpeedPitchSongValuesChanged(NSString *control) {}
 static atomic_uint_fast64_t sg_frame;
 static atomic_bool sg_mute;
 static atomic_bool sg_steadyBass;
-static double sg_generatorRate;
 
 // A kick (a falling sine, 120 to 50 Hz) on each whole second, a snare (noise and 190 Hz) on each half.
 static float beatAt(uint64_t frame, double rate) {
@@ -65,7 +68,7 @@ static OSStatus generate(void *refCon, AudioUnitRenderActionFlags *flags, const 
     uint64_t start = atomic_fetch_add(&sg_frame, frames);
     float *left = data->mBuffers[0].mData, *right = data->mNumberBuffers > 1 ? data->mBuffers[1].mData : NULL;
     for (UInt32 i = 0; i < frames; i++) {
-        left[i] = atomic_load(&sg_mute) ? 0 : beatAt(start + i, sg_generatorRate);
+        left[i] = !refCon || atomic_load(&sg_mute) ? 0 : beatAt(start + i, *(const double *)refCon);
         if (right) right[i] = left[i];
     }
     return noErr;
@@ -81,7 +84,7 @@ static AudioUnit make(OSType type, OSType subType) {
 }
 
 static void check(OSStatus status, const char *what) {
-    if (status) NSLog(@"[harness] %s failed: %d", what, (int)status);
+    if (status) HARNESS_FAIL(@"%s: %d", what, (int)status);
 }
 
 static int sg_failures;
@@ -92,6 +95,7 @@ static int sg_failures;
 
 @implementation HapticsHarnessDelegate {
     AudioUnit _converter, _mixer, _output;
+    double _generatorRate;
 }
 
 - (void)stopChain {
@@ -107,27 +111,31 @@ static int sg_failures;
 
 // Spotify's way: float, one buffer per channel, converter -> mixer -> RemoteIO, slices of 4096.
 - (void)startSpotifyChainAt:(double)rate {
-    sg_generatorRate = rate;
+    [self prepareAt:rate quiet:NO];
+    check(AudioOutputUnitStart(_output), "start");
+    [self logScopes];
+}
+
+- (void)prepareAt:(double)rate quiet:(BOOL)quiet {
+    _generatorRate = rate;
     _converter = make(kAudioUnitType_FormatConverter, kAudioUnitSubType_AUConverter);
     _mixer = make(kAudioUnitType_Mixer, kAudioUnitSubType_MultiChannelMixer);
     _output = make(kAudioUnitType_Output, kAudioUnitSubType_RemoteIO);
-    AURenderCallbackStruct callback = {generate, NULL};
+    AURenderCallbackStruct callback = {generate, quiet ? NULL : &_generatorRate};
     check(AudioUnitSetProperty(_converter, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &callback, sizeof callback), "callback");
-    AudioUnitConnection toMixer = {_converter, 0, 0}, toOutput = {_mixer, 0, 0};
-    check(AudioUnitSetProperty(_mixer, kAudioUnitProperty_MakeConnection, kAudioUnitScope_Input, 0, &toMixer, sizeof toMixer), "connect mixer");
-    check(AudioUnitSetProperty(_output, kAudioUnitProperty_MakeConnection, kAudioUnitScope_Input, 0, &toOutput, sizeof toOutput), "connect output");
     AudioStreamBasicDescription format = {rate, kAudioFormatLinearPCM, kAudioFormatFlagsNativeFloatPacked | kAudioFormatFlagIsNonInterleaved, 4, 1, 4, 2, 32, 0};
     check(AudioUnitSetProperty(_converter, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &format, sizeof format), "converter in");
     check(AudioUnitSetProperty(_converter, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 0, &format, sizeof format), "converter out");
     check(AudioUnitSetProperty(_mixer, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &format, sizeof format), "mixer in");
     check(AudioUnitSetProperty(_mixer, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 0, &format, sizeof format), "mixer out");
     check(AudioUnitSetProperty(_output, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &format, sizeof format), "output in");
+    AudioUnitConnection toMixer = {_converter, 0, 0}, toOutput = {_mixer, 0, 0};
+    check(AudioUnitSetProperty(_mixer, kAudioUnitProperty_MakeConnection, kAudioUnitScope_Input, 0, &toMixer, sizeof toMixer), "connect mixer");
+    check(AudioUnitSetProperty(_output, kAudioUnitProperty_MakeConnection, kAudioUnitScope_Input, 0, &toOutput, sizeof toOutput), "connect output");
     UInt32 slice = 4096;
     AudioUnit units[] = {_converter, _mixer, _output};
     for (int i = 0; i < 3; i++) check(AudioUnitSetProperty(units[i], kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &slice, sizeof slice), "slice");
     for (int i = 0; i < 3; i++) check(AudioUnitInitialize(units[i]), "initialize");
-    check(AudioOutputUnitStart(_output), "start");
-    [self logScopes];
 }
 
 // 16-bit interleaved at another rate, the converter straight into RemoteIO: the notify still gets the output
@@ -135,10 +143,10 @@ static int sg_failures;
 - (void)startInt16ChainAt:(double)rate {
     [self stopChain];
     atomic_store(&sg_frame, 0);
-    sg_generatorRate = rate;
+    _generatorRate = rate;
     _converter = make(kAudioUnitType_FormatConverter, kAudioUnitSubType_AUConverter);
     _output = make(kAudioUnitType_Output, kAudioUnitSubType_RemoteIO);
-    AURenderCallbackStruct callback = {generate, NULL};
+    AURenderCallbackStruct callback = {generate, &_generatorRate};
     check(AudioUnitSetProperty(_converter, kAudioUnitProperty_SetRenderCallback, kAudioUnitScope_Input, 0, &callback, sizeof callback), "callback");
     AudioStreamBasicDescription floats = {rate, kAudioFormatLinearPCM, kAudioFormatFlagsNativeFloatPacked | kAudioFormatFlagIsNonInterleaved, 4, 1, 4, 2, 32, 0};
     AudioStreamBasicDescription shorts = {rate, kAudioFormatLinearPCM, kAudioFormatFlagIsSignedInteger | kAudioFormatFlagIsPacked, 4, 1, 4, 2, 16, 0};
@@ -215,6 +223,141 @@ static int sg_failures;
 }
 #endif
 
+#if HARNESS_OWNERSHIP
+extern BOOL HarnessCheckStoppedOutput, HarnessRejectHapticAdd;
+extern _Atomic(AudioUnit) HarnessHapticsAttachedOutput;
+extern atomic_uint HarnessHapticEntries, HarnessEffectsCalls;
+extern void HarnessMeterWindow(BOOL), HarnessCheckBudget(BOOL), HarnessFailStart(dispatch_block_t),
+    HarnessFailStop(void), HarnessBeforeStopReturns(dispatch_block_t), HarnessObserveDisposal(BOOL);
+extern unsigned HarnessChecks(void);
+extern void *HarnessOutputSlot(AudioUnit);
+
+- (void)checkOwnership {
+    void (^enable)(BOOL) = ^(BOOL on) {
+        SGSetEnabled(SGKeyMusicHaptics, on);
+        [NSNotificationCenter.defaultCenter postNotificationName:SGMusicHapticsSwitchesChangedNotification object:nil];
+    };
+    enable(NO);
+    SGDSPSetSwitch(SGKeyDSP, NO);
+    HarnessCheckStoppedOutput = YES;
+    [self startSpotifyChainAt:44100];
+    HapticsHarnessDelegate *b = [HapticsHarnessDelegate new], *c = [HapticsHarnessDelegate new];
+    [b prepareAt:48000 quiet:NO];
+    for (int selector = 0; selector <= 1; ++selector) {
+        HARNESS_CHECK(SGPlayerMusicOutput() == _output && SGPlayerMusicOutputRunning() && !HarnessHapticsAttachedOutput);
+        HarnessMeterWindow(selector);
+        uint64_t from = sg_frame;
+        [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1.6]];
+        HARNESS_CHECK(sg_frame > from && !HarnessHapticEntries && !HarnessEffectsCalls);
+        HarnessCheckBudget(selector);
+    }
+    puts("PASS neutral real output, stopped contender, with and without selector");
+    HarnessObserveDisposal(NO);
+    enable(YES);
+    HARNESS_CHECK(!HarnessHapticsAttachedOutput);
+    enable(NO);
+    HarnessObserveDisposal(YES);
+    HarnessRejectHapticAdd = YES;
+    enable(YES);
+    HARNESS_CHECK(!HarnessHapticsAttachedOutput);
+    enable(NO);
+    HarnessRejectHapticAdd = NO;
+    enable(YES);
+    HARNESS_CHECK(HarnessHapticsAttachedOutput == _output);
+    HARNESS_AWAIT(FakeHapticsTake().kicks > 0);
+    SGMusicHapticsSetSystemCovers(YES);
+    HARNESS_CHECK(!HarnessHapticsAttachedOutput);
+    SGMusicHapticsSetSystemCovers(NO);
+    HARNESS_CHECK(HarnessHapticsAttachedOutput == _output);
+    HARNESS_CHECK(AudioOutputUnitStart(b->_output) == noErr && HarnessHapticsAttachedOutput == b->_output);
+    HarnessBeforeStopReturns(^{
+        HarnessFailStart(nil);
+        HARNESS_CHECK(AudioOutputUnitStart(b->_output) == kAudioUnitErr_FailedInitialization);
+    });
+    HARNESS_CHECK(AudioOutputUnitStop(b->_output) == noErr);
+    HARNESS_CHECK(SGPlayerMusicOutput() == _output && SGPlayerMusicOutputRunning() && HarnessHapticsAttachedOutput == _output);
+    HarnessMeterWindow(YES);
+    [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1.6]];
+    HarnessCheckBudget(YES);
+    puts("PASS delayed successful stop survives failed restart; A plays without ownership scans or timer ticks");
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        BOOL reuse = attempt == 2;
+        dispatch_semaphore_t held = dispatch_semaphore_create(0), release = dispatch_semaphore_create(0);
+        dispatch_group_t join = dispatch_group_create();
+        HarnessFailStart(^{
+            dispatch_semaphore_signal(held);
+            HARNESS_CHECK(!dispatch_semaphore_wait(release, dispatch_time(DISPATCH_TIME_NOW, 5*NSEC_PER_SEC)));
+        });
+        __block OSStatus result;
+        AudioUnit pending = b->_output;
+        dispatch_group_async(join, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ result = AudioOutputUnitStart(pending); });
+        HARNESS_CHECK(!dispatch_semaphore_wait(held, dispatch_time(DISPATCH_TIME_NOW, 2*NSEC_PER_SEC)));
+        HARNESS_CHECK(HarnessHapticsAttachedOutput == pending);
+        if (reuse) {
+            void *slot = HarnessOutputSlot(pending);
+            AudioStreamBasicDescription client;
+            HARNESS_CHECK(slot && SGPlayerMusicClientFormat(&client) && client.mSampleRate == 48000);
+            HARNESS_CHECK(AudioComponentInstanceDispose(pending) == noErr);
+            b->_output = NULL;
+            HARNESS_CHECK(HarnessHapticsAttachedOutput == _output);
+            [c prepareAt:48000 quiet:YES];
+            HARNESS_CHECK(AudioOutputUnitStart(c->_output) == noErr);
+            HARNESS_CHECK(HarnessOutputSlot(c->_output) == slot);
+        } else if (attempt == 1) {
+            HarnessFailStart(nil);
+            HARNESS_CHECK(AudioOutputUnitStart(pending) == kAudioUnitErr_FailedInitialization);
+            HARNESS_CHECK(HarnessHapticsAttachedOutput == pending);
+        }
+        dispatch_semaphore_signal(release);
+        HARNESS_CHECK(!dispatch_group_wait(join, dispatch_time(DISPATCH_TIME_NOW, 2*NSEC_PER_SEC)));
+        HARNESS_CHECK(result == kAudioUnitErr_FailedInitialization);
+        HARNESS_CHECK(HarnessHapticsAttachedOutput == (reuse ? c->_output : _output) && SGPlayerMusicOutputRunning());
+        if (!reuse) {
+            HarnessMeterWindow(YES);
+            [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1.6]];
+            HarnessCheckBudget(YES);
+        }
+    }
+    HarnessFailStart(nil);
+    HARNESS_CHECK(AudioOutputUnitStart(_output) == kAudioUnitErr_FailedInitialization && HarnessHapticsAttachedOutput == c->_output);
+    HarnessFailStop();
+    HARNESS_CHECK(AudioOutputUnitStop(c->_output) == kAudioUnitErr_CannotDoInCurrentContext && HarnessHapticsAttachedOutput == c->_output);
+    unsigned first = HarnessChecks();
+    HARNESS_AWAIT(HarnessChecks() > first);
+    HARNESS_CHECK(HarnessHapticsAttachedOutput == c->_output);
+    HARNESS_AWAIT(HarnessHapticsAttachedOutput == self->_output);
+    HARNESS_CHECK(AudioOutputUnitStop(c->_output) == noErr);
+    unsigned last = HarnessChecks();
+    [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1.6]];
+    HARNESS_CHECK(HarnessChecks() == last);
+    HARNESS_CHECK(AudioOutputUnitStart(c->_output) == noErr && HarnessHapticsAttachedOutput == c->_output);
+    HarnessBeforeStopReturns(^{ HARNESS_CHECK(AudioOutputUnitStart(c->_output) == noErr); });
+    HARNESS_CHECK(AudioOutputUnitStop(c->_output) == noErr);
+    HARNESS_CHECK(SGPlayerMusicOutputRunning() && HarnessHapticsAttachedOutput == c->_output);
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillResignActiveNotification object:nil];
+    HARNESS_CHECK(!HarnessHapticsAttachedOutput);
+    [c stopChain];
+    [b stopChain];
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+    HARNESS_CHECK(HarnessHapticsAttachedOutput == _output);
+    for (NSNumber *kind in @[@(AVAudioSessionInterruptionTypeBegan), @(AVAudioSessionInterruptionTypeEnded)]) {
+        [NSNotificationCenter.defaultCenter postNotificationName:AVAudioSessionInterruptionNotification object:nil
+            userInfo:@{AVAudioSessionInterruptionTypeKey:kind}];
+        HARNESS_AWAIT(HarnessHapticsAttachedOutput == (kind.intValue == AVAudioSessionInterruptionTypeBegan ? NULL : self->_output));
+    }
+    FakeHapticsTake();
+    HARNESS_AWAIT(FakeHapticsTake().kicks > 0);
+    enable(NO);
+    HARNESS_CHECK(!HarnessHapticsAttachedOutput);
+    SGDSPSetSwitch(SGKeyDSP, YES);
+    HARNESS_AWAIT(HarnessEffectsCalls > 0);
+    SGDSPSetSwitch(SGKeyDSP, NO);
+    [self stopChain];
+    puts("PASS failed and reused starts, silence grace, real-unit Haptics attachment lifetimes and resumed taps");
+    exit(0);
+}
+#endif
+
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
 #ifndef BEFORE
     [self checkMigration];
@@ -224,6 +367,10 @@ static int sg_failures;
     [self.window makeKeyAndVisible];
     [AVAudioSession.sharedInstance setCategory:AVAudioSessionCategoryPlayback error:nil];
     [AVAudioSession.sharedInstance setActive:YES error:nil];
+#if HARNESS_OWNERSHIP
+    [self after:0 do:^{ [self checkOwnership]; }];
+    return YES;
+#endif
 #ifndef BEFORE
     extern void HarnessEmitLevel(float);
     extern unsigned HarnessPlayerWakes(void);
@@ -320,11 +467,12 @@ static int sg_failures;
         extern BOOL HarnessCheckStoppedOutput;
         extern _Atomic(AudioUnit) HarnessHapticsAttachedOutput;
         HarnessCheckStoppedOutput = YES;
+        [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
         atomic_store(&sg_mute, true);
         [self startSpotifyChainAt:44100];
         HARNESS_CHECK(atomic_load(&HarnessHapticsAttachedOutput) == _output && SGPlayerMusicOutputRunning());
         HARNESS_CHECK(AudioOutputUnitStop(_output) == noErr);
-        HARNESS_CHECK(SGPlayerMusicOutput() == _output && !SGPlayerMusicOutputRunning());
+        HARNESS_CHECK(SGPlayerMusicOutput() == _output && !SGPlayerMusicOutputRunning() && !HarnessHapticsAttachedOutput);
         HARNESS_CHECK(AudioOutputUnitStart(_output) == noErr);
         HARNESS_CHECK(atomic_load(&HarnessHapticsAttachedOutput) == _output && SGPlayerMusicOutputRunning());
         [self stopChain];

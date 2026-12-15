@@ -7,6 +7,8 @@ NSArray<NSString *> *SGRAlbumMetadataTracks(NSData *json);
 @interface SGRAlbumTrackIndex : NSObject
 + (instancetype)fromMetadata:(NSData *)json;
 @property (nonatomic, copy, readonly) NSArray<NSString *> *tracks;
+// The largest number any disc gives a track.
+@property (nonatomic, readonly) NSUInteger highestNumber;
 - (NSNumber *)numberForURI:(NSString *)uri title:(NSString *)title;
 @end
 NSDictionary<NSString *, NSNumber *> *SGRAlbumCountsInReply(NSData *data, NSArray<NSString *> *tracks);

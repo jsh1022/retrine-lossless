@@ -62,6 +62,8 @@ extern NSNotificationName const SGRFieldPaletteDidChangeNotification;
 // (SGRFieldShownColor), so what is drawn to meet the page ends in the page's own color.
 // SGRFieldColorDidChangeNotification's "color" is the one asked for.
 @property (nonatomic, readonly) UIColor *fieldColor;
+// The resolved field color before surface repaint rules; nil for a field still showing its neutral placeholder.
+@property (nonatomic, readonly) UIColor *resolvedColor;
 
 // The color from the artwork's main color rather than its bottom edge (SGRPaletteRequest's mainColor): a
 // playlist, album or artist page, whose cover dissolves into the field. The player keeps the edge, where its
@@ -109,3 +111,6 @@ UIColor *SGRFieldShownColor(UIColor *color);
 SGRArtworkField *SGRPageFieldIn(UIView *page, const void *key, NSString *pageName);
 // The nearest ancestor (view included) carrying this page's field.
 SGRArtworkField *SGRPageFieldOn(UIView *view, const void *key);
+
+void SGRFieldStyleTrack(UIView *cell, UILabel *title, UIView *indicator, UIView *bars, UIView *row, UIColor *fieldColor);
+void SGRFieldForgetTrack(UIView *cell);

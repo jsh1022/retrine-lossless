@@ -9,7 +9,8 @@ SDK=$(xcrun --sdk macosx --show-sdk-path)
 CC=(xcrun clang -target "$(uname -m)-apple-ios17.0-macabi" -isysroot "$SDK" -iframework "$SDK/System/iOSSupport/System/Library/Frameworks"
     -fobjc-arc -I"$SRC" -I"$SRC/Shared/AnimatedArtwork" -I"$SRC/Redesigned/Artist")
 "${CC[@]}" -Drenameat=fixtureRenameat -Dwrite=fixtureWrite -Dfsync=fixtureSync -Dunlinkat=fixtureUnlinkat \
-    -Dfstat=fixtureFstat -Dfstatat=fixtureFstatat -DpostNotificationName=fixturePostNotificationName -c "${2:-$STORE}" -o "$OUT/store.o"
+    -Dfstat=fixtureFstat -Dfstatat=fixtureFstatat -DpostNotificationName=fixturePostNotificationName \
+    -DSGArtistLogoForeground=fixtureForeground -c "${2:-$STORE}" -o "$OUT/store.o"
 "${CC[@]}" -Dread=fixtureRead -Dwrite=fixtureWrite -DCGImageSourceCreateThumbnailAtIndex=fixtureThumbnail \
     -DCGImageSourceCreateImageAtIndex=fixtureMasterDecode -DcoordinateReadingItemAtURL=fixtureCoordinateReadingItemAtURL -Dcancel=fixtureCancel \
     -c "$SRC/Shared/AnimatedArtwork/SGArtistLogoMedia.m" -o "$OUT/media.o"
@@ -17,4 +18,5 @@ CC=(xcrun clang -target "$(uname -m)-apple-ios17.0-macabi" -isysroot "$SDK" -ifr
     -c "${3:-$BINDING}" -o "$OUT/binding.o"
 "${CC[@]}" '-DSG_VERSION="fixture"' "$SRC/App/About/AboutSettings.m" "$HERE/storage-fixture.m" "$HERE/check.m" \
     "$OUT/store.o" "$OUT/media.o" "$OUT/binding.o" -Wl,-dead_strip -framework UIKit -framework Foundation -framework CoreGraphics -framework ImageIO -lz \
+    -framework Vision -framework CoreImage -framework CoreVideo \
     -o "$OUT/artist-logo-check"

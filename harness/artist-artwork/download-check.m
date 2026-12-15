@@ -40,7 +40,14 @@ BOOL SGFlag(NSString *key, BOOL fallback) { return lowData; }
     if (self.stopped) return;
     NSUInteger length = [self.request.URL.lastPathComponent isEqual:@"exact"] ? 30000000 : 30000001;
     NSUInteger chunk = MIN((NSUInteger)1000000, length - self.sent);
-    [self.client URLProtocol:self didLoadData:[NSMutableData dataWithLength:chunk]];
+    NSMutableData *data = [NSMutableData dataWithLength:chunk];
+    if (self.sent == 0 && chunk >= 16) {
+        static const uint8_t kHeader[16] = {
+            0x00, 0x00, 0x00, 0x10, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0x00, 0x00, 0x00, 0x00
+        };
+        [data replaceBytesInRange:NSMakeRange(0, sizeof(kHeader)) withBytes:kHeader];
+    }
+    [self.client URLProtocol:self didLoadData:data];
     self.sent += chunk;
     if (self.sent == length) [self.client URLProtocolDidFinishLoading:self];
     else dispatch_async(dispatch_get_main_queue(), ^{ [self sendChunk]; });

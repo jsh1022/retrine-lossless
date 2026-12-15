@@ -35,6 +35,7 @@ BOOL SGRPlayButtonPlaying(UIView *button, BOOL *playing);
 @property (nonatomic, copy) UIColor *contentColor;
 // A circle as wide as it is tall with the glyph alone in its middle; the word is then only its accessibility label.
 @property (nonatomic) BOOL round;
+@property (nonatomic) BOOL wordOnly;
 // With a fillColor, the glyph and any word shown are cut out of the fill instead of painted on it, so whatever is
 // behind the capsule shows through them (the artist's round Play, SGRKeyArtistCutOutPlay): the capsule's layer takes
 // an alpha mask of its own (SGRCutOutMask), drawn again only when the shape, the glyph or the word changes, and

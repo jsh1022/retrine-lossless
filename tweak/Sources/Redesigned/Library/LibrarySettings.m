@@ -114,5 +114,7 @@ SGModSection *SGRLibrarySection(void) {
             SGWithNew(SGOptionRow(SGL(@"settings.library.compact.title", @"Compact library"),
                         SGL(@"settings.library.compact.subtitle", @"Hides the filter chips under the title. A menu beside it sorts, switches between list and grid, and clears a filter, through Spotify's own controls."),
                         SGRKeyLibraryHideChips), @"libraryPage"),
+            SGOptionRow(SGL(@"settings.library.playing_color.title", @"Playing song's color"),
+                        SGL(@"settings.library.playing_color.subtitle", @"Use the current song's cover color behind the Library header"), SGRKeyLibraryPlayingColour),
         ], SGL(@"settings.library.compact.note", @"Folders keep their chips. Whenever the menu cannot reach Spotify's controls, the chips stay."));
 }

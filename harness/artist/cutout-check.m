@@ -22,6 +22,7 @@
 #import "Redesigned/Kit/SGRPagePreview.h"
 #import "Redesigned/Kit/SGRTokens.h"
 #import "Redesigned/Artist/Artist.h"
+#import "Redesigned/Artist/ArtistHiddenReleases.h"
 
 #pragma mark - what the check does not compile
 
@@ -594,6 +595,53 @@ static void checkSettings(UINavigationController *nav) {
     NSLog(@"[harness] PASS the Artists card cuts its Play out of %@: %lu glyph pixels show the field", fill, (unsigned long)glyphPixels);
 }
 
+#pragma mark - hidden releases
+
+// The row's texts as the manager's table shows them.
+static NSArray<NSString *> *releaseRowTexts(UITableView *table, NSInteger row) {
+    UITableViewCell *cell = [table.dataSource tableView:table cellForRowAtIndexPath:[NSIndexPath indexPathForRow:row inSection:0]];
+    UIListContentConfiguration *content = (UIListContentConfiguration *)cell.contentConfiguration;
+    return @[content.text ?: @"", content.secondaryText ?: @""];
+}
+
+// Hidden releases on the Artists page: its row counts them and opens the list, by artist then title; Show on one
+// brings back that release alone.
+static void checkHiddenReleases(UINavigationController *nav) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSString *queen = @"spotify:artist:1dfeR4HaWDbWqFHLkxsg1d", *abba = @"spotify:artist:0LcJLqbBmaGUft1e9Mm8HV";
+    NSString *gold = @"spotify:album:3UMGYlQ0NwD8KsNfqBQx5D", *live = @"spotify:album:6i6folBtxKV28WX3msQ4FE",
+             *magic = @"spotify:album:7AyW5WPMgm6Zkc9GBGu7SR";
+    [defaults setObject:@{queen: @{live: @[@"Live Killers", @"Queen"], magic: @[@"A Kind of Magic", @"Queen"]},
+                          abba: @{gold: @[@"Gold", @"ABBA"]}} forKey:SGRKeyArtistHiddenReleases];
+    SGModPage *page = (SGModPage *)SGRArtistSettingsPage();
+    SGModRow *row = nil;
+    for (SGModSection *section in page.sections) for (SGModRow *candidate in section.rows)
+        if ([candidate.title isEqualToString:@"Hidden releases"]) row = candidate;
+    if (!row.page || ![row.value() isEqualToString:@"3"]) HARNESS_FAIL(@"Hidden releases row: %@, value %@", row, row.value ? row.value() : nil);
+    UITableViewController *list = (UITableViewController *)row.page();
+    nav.viewControllers = @[list];
+    [nav.view layoutIfNeeded];
+    [list beginAppearanceTransition:YES animated:NO];
+    [list endAppearanceTransition];
+    UITableView *table = list.tableView;
+    NSArray *expected = @[@[@"Gold", @"ABBA"], @[@"A Kind of Magic", @"Queen"], @[@"Live Killers", @"Queen"]];
+    NSMutableArray *shown = [NSMutableArray array];
+    for (NSInteger i = 0; i < [table.dataSource tableView:table numberOfRowsInSection:0]; i++) [shown addObject:releaseRowTexts(table, i)];
+    if (![shown isEqual:expected]) HARNESS_FAIL(@"hidden releases listed %@", shown);
+    NSIndexPath *second = [NSIndexPath indexPathForRow:1 inSection:0];
+    HARNESS_CHECK([[(id<UITableViewDelegate>)list tableView:table titleForDeleteConfirmationButtonForRowAtIndexPath:second] isEqual:@"Show"]);
+    [table.dataSource tableView:table commitEditingStyle:UITableViewCellEditingStyleDelete forRowAtIndexPath:second];
+    NSDictionary *left = @{queen: @{live: @[@"Live Killers", @"Queen"]}, abba: @{gold: @[@"Gold", @"ABBA"]}};
+    if (![[defaults dictionaryForKey:SGRKeyArtistHiddenReleases] isEqual:left]) HARNESS_FAIL(@"after Show: %@", [defaults dictionaryForKey:SGRKeyArtistHiddenReleases]);
+    for (NSInteger i = 1; i >= 0; i--)
+        [table.dataSource tableView:table commitEditingStyle:UITableViewCellEditingStyleDelete forRowAtIndexPath:[NSIndexPath indexPathForRow:i inSection:0]];
+    HARNESS_CHECK(![defaults objectForKey:SGRKeyArtistHiddenReleases]);
+    HARNESS_CHECK([table.dataSource tableView:table numberOfRowsInSection:0] == 1 &&
+                  [releaseRowTexts(table, 0) isEqual:(@[@"No hidden releases", @""])] &&
+                  ![table.dataSource tableView:table canEditRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:0]]);
+    NSLog(@"[harness] PASS hidden releases listed by artist, each shown again alone");
+}
+
 #pragma mark - the app
 
 @interface CutOutScene : UIResponder <UIWindowSceneDelegate>
@@ -614,6 +662,7 @@ static void checkSettings(UINavigationController *nav) {
         if (!baseline) {
             if ([sgh_mode isEqualToString:@"on"]) checkCapsule();
             checkSettings(nav);
+            if ([sgh_mode isEqualToString:@"off"]) checkHiddenReleases(nav);
         }
         NSLog(@"[harness] PASS cut-out Play, %@", sgh_mode);
         fflush(NULL);

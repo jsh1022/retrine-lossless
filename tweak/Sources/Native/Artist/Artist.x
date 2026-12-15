@@ -113,8 +113,18 @@ static void closeUpTitle(UIView *header) {
 // edges and 5 at them.
 static const CGFloat kBlurSigmaPerWidth = 1.0 / 18, kBlurLeastSigmaPixels = 6, kBlurSamplesPerSigma = 16;
 
-static UIImage *blurred(UIImage *image) {
-    CGImageRef source = image.CGImage;
+static dispatch_queue_t artistBlurQueue(void) {
+    static dispatch_queue_t queue;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        dispatch_queue_attr_t attr = dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0);
+        queue = dispatch_queue_create("com.retrine.artist.blur", attr);
+    });
+    return queue;
+}
+
+static UIImage *blurredCGImage(CGImageRef source) {
+    if (!source) return nil;
     size_t width = CGImageGetWidth(source), height = CGImageGetHeight(source);
     if (!width || !height) return nil;
     CGFloat sigma = MAX(width * kBlurSigmaPerWidth, kBlurLeastSigmaPixels), scale = MIN(1, kBlurSamplesPerSigma / sigma);
@@ -145,9 +155,18 @@ static CAGradientLayer *fadeMask(CALayer *host, NSArray<NSNumber *> *locations) 
         mask.colors = @[(id)UIColor.blackColor.CGColor, (id)UIColor.blackColor.CGColor, (id)UIColor.clearColor.CGColor];
         host.mask = mask;
     }
-    mask.locations = locations;
-    mask.frame = host.bounds;
+    if (![mask.locations isEqualToArray:locations]) mask.locations = locations;
+    CGRect bounds = host.bounds;
+    if (!CGRectEqualToRect(mask.frame, bounds)) mask.frame = bounds;
     return mask;
+}
+
+static UIImageView *artworkSourceIn(UIView *artwork) {
+    __block UIImageView *source = nil;
+    SGForEachView(artwork, ^(UIView *v) {
+        if (!source && [v isKindOfClass:UIImageView.class] && ((UIImageView *)v).image) source = (UIImageView *)v;
+    });
+    return source;
 }
 
 static void applyPhotoFade(UIView *header) {
@@ -155,12 +174,9 @@ static void applyPhotoFade(UIView *header) {
     UIView *artwork = SGFindIdentifier(header, @"Components.Header.UI.ArtworkImage", &kArtworkKey);
     UIView *clip = childOfHeader(artwork, header);
     if (!artwork || !clip || clip == artwork) return;
-    __block UIImageView *source = nil;
-    SGForEachView(artwork, ^(UIView *v) {
-        if (!source && [v isKindOfClass:UIImageView.class] && ((UIImageView *)v).image) source = (UIImageView *)v;
-    });
+    UIImage *sourceImage = artworkSourceIn(artwork).image;
 
-    static char backdropKey, sourceKey;
+    static char backdropKey, appliedSourceKey, pendingSourceKey, requestGenKey;
     UIImageView *backdrop = objc_getAssociatedObject(header, &backdropKey);
     if (!backdrop) {
         backdrop = [[UIImageView alloc] init];
@@ -174,11 +190,46 @@ static void applyPhotoFade(UIView *header) {
         objc_setAssociatedObject(header, &backdropKey, backdrop, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     if (header.subviews.firstObject != backdrop) [header insertSubview:backdrop atIndex:0];
-    if (source.image && objc_getAssociatedObject(header, &sourceKey) != source.image) {
-        UIImage *soft = blurred(source.image);
-        if (soft) {
-            objc_setAssociatedObject(header, &sourceKey, source.image, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-            backdrop.image = soft;
+    if (sourceImage) {
+        UIImage *applied = objc_getAssociatedObject(header, &appliedSourceKey);
+        UIImage *pending = objc_getAssociatedObject(header, &pendingSourceKey);
+        if (applied == sourceImage) {
+            if (pending) {
+                NSUInteger nextGen = [objc_getAssociatedObject(header, &requestGenKey) unsignedIntegerValue] + 1;
+                objc_setAssociatedObject(header, &requestGenKey, @(nextGen), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                objc_setAssociatedObject(header, &pendingSourceKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+        } else if (pending != sourceImage) {
+            CGImageRef cgSource = sourceImage.CGImage;
+            if (cgSource) {
+                NSUInteger generation = [objc_getAssociatedObject(header, &requestGenKey) unsignedIntegerValue] + 1;
+                objc_setAssociatedObject(header, &requestGenKey, @(generation), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                objc_setAssociatedObject(header, &pendingSourceKey, sourceImage, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                CGImageRetain(cgSource);
+                __weak UIView *weakHeader = header;
+                __weak UIView *weakArtwork = artwork;
+                __weak UIImageView *weakBackdrop = backdrop;
+                dispatch_async(artistBlurQueue(), ^{
+                    UIImage *soft = blurredCGImage(cgSource);
+                    CGImageRelease(cgSource);
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        UIView *strongHeader = weakHeader;
+                        if (!strongHeader) return;
+                        if ([objc_getAssociatedObject(strongHeader, &requestGenKey) unsignedIntegerValue] != generation) return;
+                        objc_setAssociatedObject(strongHeader, &pendingSourceKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                        if (!soft || !SGFlag(SGKeyArtistPhotoFade, NO)) return;
+                        UIView *strongArtwork = weakArtwork;
+                        UIImageView *strongBackdrop = weakBackdrop;
+                        if (!strongArtwork || !strongBackdrop || objc_getAssociatedObject(strongHeader, &backdropKey) != strongBackdrop) return;
+                        UIView *currentArtwork = SGFindIdentifier(strongHeader, @"Components.Header.UI.ArtworkImage", &kArtworkKey);
+                        UIView *currentClip = childOfHeader(currentArtwork, strongHeader);
+                        if (currentArtwork != strongArtwork || !currentClip || currentClip == currentArtwork) return;
+                        if (artworkSourceIn(currentArtwork).image != sourceImage) return;
+                        objc_setAssociatedObject(strongHeader, &appliedSourceKey, sourceImage, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                        strongBackdrop.image = soft;
+                    });
+                });
+            }
         }
     }
 
@@ -186,9 +237,12 @@ static void applyPhotoFade(UIView *header) {
     [CATransaction setDisableActions:YES];
     CGRect photo = [artwork convertRect:artwork.bounds toView:header];
     CGFloat side = MAX(CGRectGetWidth(photo), CGRectGetHeight(header.bounds));
-    backdrop.frame = CGRectMake(CGRectGetMidX(photo) - side / 2, 0, side, CGRectGetHeight(header.bounds));
-    backdrop.subviews.firstObject.frame = backdrop.bounds;
-    backdrop.alpha = MIN(1, MAX(0, artwork.alpha));
+    CGRect backdropFrame = CGRectMake(CGRectGetMidX(photo) - side / 2, 0, side, CGRectGetHeight(header.bounds));
+    if (!CGRectEqualToRect(backdrop.frame, backdropFrame)) backdrop.frame = backdropFrame;
+    UIView *shade = backdrop.subviews.firstObject;
+    if (!CGRectEqualToRect(shade.frame, backdrop.bounds)) shade.frame = backdrop.bounds;
+    CGFloat alpha = MIN(1, MAX(0, artwork.alpha));
+    if (backdrop.alpha != alpha) backdrop.alpha = alpha;
     fadeMask(backdrop.layer, @[@0, @0.7, @1]);
     fadeMask(clip.layer, @[@0, @0.55, @1]);
     [CATransaction commit];

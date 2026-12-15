@@ -14,6 +14,24 @@ PACKAGE_VERSION := $(subst -,~,$(SG_VERSION))
 
 include $(THEOS)/makefiles/common.mk
 
+# The dSYM Theos makes after linking is never shipped; skip debug info and dsymutil on release builds unless KEEP_DSYM=1.
+KEEP_DSYM ?= 0
+ifeq ($(FINALPACKAGE),1)
+ifneq ($(KEEP_DSYM),1)
+ifeq ($(findstring DEBUG,$(THEOS_SCHEMA)),)
+DEBUGFLAG :=
+SWIFT_DEBUGFLAG :=
+TARGET_DSYMUTIL :=
+endif
+endif
+endif
+
+# Theos defaults Swift WMO to -num-threads 1; use available CPU threads instead.
+ifeq ($(SHOULD_STRIP),$(_THEOS_TRUE))
+SG_JOBS := $(or $(shell sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null),4)
+SWIFT_OPTFLAG := -O -whole-module-optimization -num-threads $(SG_JOBS)
+endif
+
 # The What's new sheet's text, this version's section of CHANGELOG.md, as a gitignored header that
 # App/Onboarding/WhatsNew.m reads. A copy of tweak/ without the scripts beside it builds without it.
 ifneq ($(wildcard ../scripts/whats-new.sh),)
@@ -36,7 +54,8 @@ SG_DRIVER ?= 0
 spotifyglass_CFLAGS += -DSG_DRIVER=$(SG_DRIVER)
 spotifyglass_FRAMEWORKS := UIKit CoreBluetooth QuartzCore UniformTypeIdentifiers PhotosUI MediaPlayer CoreImage AudioToolbox AVFoundation AVKit CoreMedia CoreVideo CoreHaptics Accelerate CoreMotion CoreML CoreText OSLog Metal ReplayKit Network Security WebKit
 # zlib unpacks KuGou's KRC lyrics (Shared/LyricsSources/KuGou.m).
-spotifyglass_LIBRARIES := z
+spotifyglass_LIBRARIES := z sqlite3
+spotifyglass_FRAMEWORKS += Vision
 # Runtime swizzling instead of Substrate so the dylib has no extra dependency inside the IPA.
 spotifyglass_LOGOS_DEFAULT_GENERATOR := internal
 
@@ -50,7 +69,10 @@ SG_HOSTED_MEDIA := ../vendor/hosted-media
 SG_HOSTED_LIB := $(SG_HOSTED_MEDIA)/build/ios/install/lib
 spotifyglass_OBJ_FILES += $(SG_HOSTED_LIB)/libavformat.a $(SG_HOSTED_LIB)/libavcodec.a $(SG_HOSTED_LIB)/libavutil.a
 Sources/Shared/AudioSources/SGHostedMedia.m_CFLAGS := -isystem $(SG_HOSTED_MEDIA)/build/ios/install/include
+<<<<<<< HEAD
 # Archive prerequisites need explicit producers on fresh CI checkouts.
+=======
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
 $(SG_HOSTED_LIB)/libavformat.a $(SG_HOSTED_LIB)/libavcodec.a $(SG_HOSTED_LIB)/libavutil.a &:
 	@bash $(SG_HOSTED_MEDIA)/build.sh
 Sources/Shared/AudioEffects/SGDSPCrossfeed.m_CFLAGS := -isystem $(SG_AUDIO)/libbs2b
@@ -59,9 +81,10 @@ Sources/Shared/AudioEffects/SGDSPLiveprog.m_CFLAGS := -isystem $(SG_AUDIO)/wdl/e
 ifeq ($(WIREGUARD),1)
 spotifyglass_CFLAGS += -DSG_WIREGUARD=1
 spotifyglass_FRAMEWORKS += Network Security CoreFoundation
-spotifyglass.all.tweak.variables: sg-wireguard
-.PHONY: sg-wireguard
-sg-wireguard:
+SG_WIREGUARD_DYLIB := ../WireGuard/build/libsgwg.dylib
+SG_WIREGUARD_DEPS := Sources/Shared/WireGuard/SGWGBridge.h $(shell find ../WireGuard -path ../WireGuard/build -prune -o -type f \( -name '*.go' -o -name '*.c' -o -name '*.h' -o -name 'go.mod' -o -name 'go.sum' -o -name 'build-ios.sh' \) -print | sort)
+spotifyglass.all.tweak.variables: $(SG_WIREGUARD_DYLIB)
+$(SG_WIREGUARD_DYLIB): $(SG_WIREGUARD_DEPS)
 	@bash ../WireGuard/build-ios.sh
 
 after-stage::
@@ -72,14 +95,14 @@ endif
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 
-# Theos caches objects by flags but does not always relink when switching back to
-# already-built objects. Both the driver and WireGuard must match the requested mode.
-# Cached objects are reused; the output path remains the one quick.sh consumes.
+# Theos caches objects by flags and does not relink when switching back to
+# already-built objects or when a source file is removed. Tracking the build
+# mode and sorted source list forces a relink from current objects without clean.
 ifeq ($(THEOS_CURRENT_INSTANCE),spotifyglass)
 .PHONY: sg-link-mode
 $(THEOS_OBJ_DIR)/.link-mode: sg-link-mode
 	@mkdir -p "$(THEOS_OBJ_DIR)"
-	@printf '%s\n' "$(WIREGUARD):$(SG_DRIVER)" | cmp -s - "$@" || printf '%s\n' "$(WIREGUARD):$(SG_DRIVER)" > "$@"
+	@printf '%s\n' "$(WIREGUARD):$(SG_DRIVER)" $(sort $(spotifyglass_FILES)) | cmp -s - "$@" || printf '%s\n' "$(WIREGUARD):$(SG_DRIVER)" $(sort $(spotifyglass_FILES)) > "$@"
 $(THEOS_OBJ_DIR)/spotifyglass.dylib $(THEOS_OBJ_DIR)/spotifyglass.dylib.$(_THEOS_OUT_FILE_TAG).unsigned: private .EXTRA_PREREQS := $(THEOS_OBJ_DIR)/.link-mode
 endif
 
@@ -89,7 +112,7 @@ spotifyglass.all.tweak.variables: sg-audio
 sg-audio:
 	@$(MAKE) --no-print-directory -C $(SG_AUDIO) PLATFORM=ios
 
-# The layers of Sources/ stay apart (scripts/check-layers.sh): an import across them fails the build.
 # A copy of tweak/ made without the scripts beside it builds unchecked.
 before-all::
 	@if [ -x ../scripts/check-layers.sh ]; then ../scripts/check-layers.sh Sources; fi
+	@if [ -d ../scripts ]; then ../scripts/check-repo-rules.py --tweak-only; fi

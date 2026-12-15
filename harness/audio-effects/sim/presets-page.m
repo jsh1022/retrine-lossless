@@ -71,7 +71,43 @@
     return YES;
 }
 
+static void checkOutputPicker(void) {
+    NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
+    NSString *uid = @"picker", *name = @"Bass boost";
+    SGDSPSaveUserPresetValues(name, @{SGKeyDSPTube: @YES});
+    SGAutoEqOutputChanged(uid, @"Headphones");
+    id<UITableViewDataSource> page = (id<UITableViewDataSource>)SGDSPHeadphonesPage();
+    UITableView *table = [[UITableView alloc] initWithFrame:CGRectZero style:UITableViewStyleInsetGrouped];
+    for (id selection in @[name, @{@"factory": @"bass_boost"}, @{@"factory": name}, @"Missing user"]) {
+        [store setObject:@{uid: @{@"name": @"Headphones", @"preset": selection}} forKey:SGKeyDSPOutputs];
+        UITableViewCell *cell = [page tableView:table cellForRowAtIndexPath:[NSIndexPath indexPathForRow:1 inSection:0]];
+        UIButton *picker = (UIButton *)cell.accessoryView;
+        BOOL user = [selection isEqual:name], factory = [selection isEqual:@{@"factory": @"bass_boost"}];
+        HARNESS_CHECK([picker.configuration.title isEqual:user || factory ? name : @"None"]);
+        NSUInteger checked = 0, colliding = 0;
+        for (UIMenuElement *item in picker.menu.children) {
+            if ([item isKindOfClass:UIAction.class]) {
+                HARNESS_CHECK([item.title isEqual:@"None"] && (((UIAction *)item).state == UIMenuElementStateOn) == (!user && !factory));
+                checked += ((UIAction *)item).state == UIMenuElementStateOn;
+                continue;
+            }
+            UIMenu *section = (UIMenu *)item;
+            HARNESS_CHECK(section.options & UIMenuOptionsDisplayInline);
+            for (UIAction *action in section.children) {
+                checked += action.state == UIMenuElementStateOn;
+                if (![action.title isEqual:name]) continue;
+                colliding++;
+                HARNESS_CHECK([section.title isEqual:@"Factory"] || [section.title isEqual:@"Your presets"]);
+                HARNESS_CHECK((action.state == UIMenuElementStateOn) == ([section.title isEqual:@"Factory"] ? factory : user));
+            }
+        }
+        HARNESS_CHECK(checked == 1 && colliding == 2);
+    }
+    NSLog(@"[harness] ok   G2/G4: only the selected section checks Bass boost; unresolved presets show None");
+}
+
 - (void)run {
+    checkOutputPicker();
     [self round:nil done:^(BOOL pageFreed, BOOL alertFreed) {
         HARNESS_CHECK(alertFreed);
         HARNESS_CHECK(pageFreed);

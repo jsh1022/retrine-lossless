@@ -225,12 +225,16 @@ UIViewController *SGRHomeSettingsPage(void) {
     colour.waitsOn = SGRKeyHomeTopPicks;
     SGModRow *heading = SGOptionRow(SGL(@"settings.home.top_picks_heading.title", @"Show Top picks heading"), SGL(@"settings.home.top_picks_heading.subtitle", @"The shelf's own heading over its cards"), SGRKeyHomeTopPicksHeading);
     heading.waitsOn = SGRKeyHomeTopPicks;
+    SGModRow *playing = SGOptionRow(SGL(@"settings.home.playing_color.title", @"Playing song's color"),
+                                    SGL(@"settings.home.playing_color.subtitle", @"Use the current song's cover color behind the Home title"), SGRKeyHomePlayingColour);
+    playing.waitsOn = SGRKeyHomeLook;
 
     NSMutableArray<SGModRow *> *rows = [NSMutableArray array];
     for (NSString *identity in shelves) [rows addObject:SGShownRow(identity, nil, SGRHomeShelfHideKey(identity))];
     if (!rows.count) [rows addObject:SGStatRow(SGL(@"settings.home.shelves.none", @"None seen yet"), ^NSString *{ return @""; })];
 
     NSArray<SGModRow *> *onHome = @[
+        playing,
         SGShownRow(SGL(@"settings.home.shortcuts.title", @"Shortcuts"), nil, SGRKeyHomeHideShortcuts),
         SGShownRow(SGL(@"settings.home.dj.title", @"DJ"), nil, SGRKeyHomeHideDJ),
         SGShownRow(SGL(@"settings.home.podcasts.title", @"Podcasts and audiobooks"), SGL(@"settings.home.podcasts.subtitle", @"The Podcasts and Audiobooks chips in Home's filter menu"), SGRKeyHomeHidePodcasts),

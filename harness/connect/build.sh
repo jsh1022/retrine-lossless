@@ -8,4 +8,7 @@ mkdir -p "$OUT"
 xcrun clang -fobjc-arc -O2 -Wall -Werror -I ../../tweak/Sources -framework Foundation \
     main.m ../../tweak/Sources/Shared/Connect/SGMDNS.m ../../tweak/Sources/Shared/Connect/SGConnectRelay.m -o "$OUT/connect"
 echo "built $OUT/connect"
+xcrun clang -fobjc-arc -O2 -Wall -Werror -I ../../tweak/Sources -framework Foundation \
+    admission.m ../../tweak/Sources/Shared/Connect/SGMDNS.m -o "$OUT/admission"
+"$OUT/admission"
 OUT="$OUT/browser" sh ./build-browser.sh

@@ -188,12 +188,48 @@ static BOOL transientFailure(NSError *error, NSInteger status) {
         [task cancel];
     }
 }
+static BOOL isISOBMFFTopLevelBox(const uint8_t type[4]) {
+    static const char *const kBoxes[] = {"ftyp", "styp", "moov", "mdat", "free", "skip", "wide", "sidx", "moof"};
+    for (size_t i = 0; i < sizeof(kBoxes) / sizeof(kBoxes[0]); i++)
+        if (memcmp(type, kBoxes[i], 4) == 0) return YES;
+    return NO;
+}
+
+static BOOL hasValidISOBMFFHeader(NSURL *file, uint64_t totalBytes) {
+    if (!file || totalBytes < 8) return NO;
+    NSFileHandle *reader = [NSFileHandle fileHandleForReadingFromURL:file error:nil];
+    if (!reader) return NO;
+    NSData *prefix = [reader readDataUpToLength:16 error:nil];
+    [reader closeAndReturnError:nil];
+    if (prefix.length < 8) return NO;
+    const uint8_t *b = prefix.bytes;
+    if (!isISOBMFFTopLevelBox(b + 4)) return NO;
+    uint32_t size = ((uint32_t)b[0] << 24) | ((uint32_t)b[1] << 16) | ((uint32_t)b[2] << 8) | (uint32_t)b[3];
+    uint64_t boxSize = size;
+    if (size == 0) {
+        boxSize = totalBytes;
+    } else if (size == 1) {
+        if (prefix.length < 16) return NO;
+        boxSize = 0;
+        for (int i = 8; i < 16; i++) boxSize = (boxSize << 8) | (uint64_t)b[i];
+        if (boxSize < 16 || boxSize > totalBytes) return NO;
+    } else if (size < 8 || boxSize > totalBytes) {
+        return NO;
+    }
+    if ((memcmp(b + 4, "ftyp", 4) == 0 || memcmp(b + 4, "styp", 4) == 0) && boxSize < 12) return NO;
+    return YES;
+}
+
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
     NSError *closeError = nil;
     BOOL closed = self.output && [self.output closeAndReturnError:&closeError];
     self.output = nil;
+    BOOL validMedia = !self.rejected && !error && closed && self.status == 200 && self.received > 0 &&
+                      hasValidISOBMFFHeader(self.temporary, self.received);
+    BOOL invalidHeader = !self.rejected && !error && closed && self.status == 200 && self.received > 0 && !validMedia;
+    if (invalidHeader) self.rejected = YES;
     __block BOOL kept = NO;
-    if (!self.rejected && !error && closed && self.status == 200 && self.received > 0) dispatch_sync(SGMotionStoreQueue(), ^{
+    if (validMedia) dispatch_sync(SGMotionStoreQueue(), ^{
         if (self.cancelled) return;
         if (![NSFileManager.defaultManager createDirectoryAtURL:folder() withIntermediateDirectories:YES attributes:nil error:nil]) return;
         kept = [NSFileManager.defaultManager moveItemAtURL:self.temporary toURL:self.local error:nil];
@@ -208,7 +244,8 @@ static BOOL transientFailure(NSError *error, NSInteger status) {
     BOOL again = !kept && !self.rejected && !cancelled && !self.cancelled && self.retries > 0 &&
         transientFailure(error, self.status);
     SGLog(@"motion: %@ %@ (%llu bytes, HTTP %ld)%@", self.remote.lastPathComponent, kept ? @"kept" : @"failed",
-          (unsigned long long)self.received, (long)self.status, self.rejected ? @", size or write rejected" : @"");
+          (unsigned long long)self.received, (long)self.status,
+          invalidHeader ? @", invalid media header" : self.rejected ? @", size or write rejected" : @"");
     [session finishTasksAndInvalidate];
     dispatch_async(dispatch_get_main_queue(), ^{
         if (sg_downloads[self.remote] != self) return;

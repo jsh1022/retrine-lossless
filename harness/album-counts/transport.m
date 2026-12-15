@@ -1,5 +1,6 @@
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
+#import <stdatomic.h>
 #import "Shared/SpotifyMetadata/SGSpotifyMetadata.h"
 
 static void check(BOOL ok, NSString *reason) {
@@ -8,11 +9,17 @@ static void check(BOOL ok, NSString *reason) {
 typedef NS_ENUM(NSUInteger, FixtureMode) { Good, WrongHost, CrossRedirect, SameRedirect, TooLongHeader, TooLongStream, AtLimit, RateLimited };
 static FixtureMode mode;
 static NSUInteger headersRead;
+static _Atomic NSUInteger httpRequests;
 static BOOL allowConstrained = YES;
+<<<<<<< HEAD
 static NSString *rateLimitHeader;
+=======
+static NSMutableArray<void (^)(NSDictionary *)> *heldHeaderCallbacks;
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
 void SGSpclientHeaders(void (^use)(NSDictionary *headers)) {
     headersRead++;
-    use(@{@"Authorization": @"fixture-only"});
+    if (heldHeaderCallbacks) [heldHeaderCallbacks addObject:[use copy]];
+    else use(@{@"Authorization": @"fixture-only"});
 }
 
 @interface MetadataProtocol : NSURLProtocol @end
@@ -20,6 +27,7 @@ void SGSpclientHeaders(void (^use)(NSDictionary *headers)) {
 + (BOOL)canInitWithRequest:(NSURLRequest *)request { return YES; }
 + (NSURLRequest *)canonicalRequestForRequest:(NSURLRequest *)request { return request; }
 - (void)startLoading {
+    atomic_fetch_add(&httpRequests, 1);
     NSURL *url = self.request.URL;
     check(self.request.allowsConstrainedNetworkAccess == allowConstrained, @"respects caller's Low Data Mode policy");
     check([url.scheme isEqual:@"https"] && [url.host isEqual:@"spclient.wg.spotify.com"], @"request must have the fixed Spotify origin");
@@ -206,7 +214,68 @@ int main(void) {
         while (!cancelled && deadline.timeIntervalSinceNow > 0)
             [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.001]];
         check(cancelled, @"metadata cancellation reaches the active transfer");
+<<<<<<< HEAD
         puts("metadata transport: endpoint, response origin, redirects, streaming bounds and Retry-After passed");
+=======
+
+        // Header-only 3s deadline & removable waiters behind one shared SGSpclientHeaders subscription:
+        // expired and cancelled waiters must not start HTTP transfers or fire twice when late headers arrive.
+        heldHeaderCallbacks = [NSMutableArray array];
+        NSUInteger headersBefore = headersRead, httpBefore = atomic_load(&httpRequests);
+        __block NSUInteger expiredCalls = 0, cancelledBeforeHeadersCalls = 0;
+        CFTimeInterval waitStart = CFAbsoluteTimeGetCurrent();
+        SGSpotifyMetadataRequestAllowConstrained(get, nil, NO, ^(NSData *data, NSInteger status, NSError *error) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                check(data == nil && status == 0 && [error.domain isEqual:@"Retrine.SpotifyMetadata"] && error.code == 5,
+                      @"header timeout must deliver transient error code 5, never an empty 200");
+                expiredCalls++;
+            });
+        });
+        dispatch_block_t cancelEarly = SGSpotifyMetadataRequestAllowConstrained(get, nil, NO, ^(NSData *data, NSInteger status, NSError *error) {
+            dispatch_async(dispatch_get_main_queue(), ^{ cancelledBeforeHeadersCalls++; });
+        });
+        check(headersRead == headersBefore + 1 && heldHeaderCallbacks.count == 1,
+              @"concurrent metadata waiters share one SGSpclientHeaders subscription");
+        cancelEarly();
+        deadline = [NSDate dateWithTimeIntervalSinceNow:15];
+        while (expiredCalls == 0 && deadline.timeIntervalSinceNow > 0)
+            [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        CFTimeInterval elapsed = CFAbsoluteTimeGetCurrent() - waitStart;
+        check(expiredCalls == 1 && elapsed >= 2.5 && elapsed < 10.0, @"header-only waiter expires near 3s deadline");
+        check(atomic_load(&httpRequests) == httpBefore && cancelledBeforeHeadersCalls == 0,
+              @"no HTTP request before headers; cancelled waiter never fires");
+
+        // Register one live waiter and one cancelled waiter before delivering late headers.
+        __block NSUInteger liveCalls = 0;
+        dispatch_block_t cancelSecond = SGSpotifyMetadataRequestAllowConstrained(get, nil, NO, ^(NSData *data, NSInteger status, NSError *error) {
+            dispatch_async(dispatch_get_main_queue(), ^{ cancelledBeforeHeadersCalls++; });
+        });
+        allowConstrained = NO;
+        SGSpotifyMetadataRequestAllowConstrained(get, nil, NO, ^(NSData *data, NSInteger status, NSError *error) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                check(!error && status == 200 && [data isEqual:[@"{}" dataUsingEncoding:NSUTF8StringEncoding]],
+                      @"live waiter succeeds once headers arrive");
+                liveCalls++;
+            });
+        });
+        cancelSecond();
+        NSArray<void (^)(NSDictionary *)> *callbacks = [heldHeaderCallbacks copy];
+        heldHeaderCallbacks = nil;
+        check(callbacks.count == 1, @"still only one shared provider callback");
+        for (void (^cb)(NSDictionary *) in callbacks) cb(@{@"Authorization": @"fixture-only"});
+        deadline = [NSDate dateWithTimeIntervalSinceNow:10];
+        while (liveCalls == 0 && deadline.timeIntervalSinceNow > 0)
+            [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+        __block BOOL drained = NO;
+        dispatch_async(dispatch_get_main_queue(), ^{ drained = YES; });
+        while (!drained && deadline.timeIntervalSinceNow > 0)
+            [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.005]];
+        check(drained && liveCalls == 1 && expiredCalls == 1 && cancelledBeforeHeadersCalls == 0 &&
+              atomic_load(&httpRequests) == httpBefore + 1,
+              @"late headers start only the live waiter; expired and cancelled waiters never run or double-fire");
+
+        puts("metadata transport: endpoint, response origin, redirects, streaming bounds and 3s header deadline passed");
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     }
     return 0;
 }

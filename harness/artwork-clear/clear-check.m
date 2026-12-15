@@ -136,7 +136,12 @@ static NSMutableArray<FakeSession *> *sessions;
     NSDictionary *headers = @{@"Content-Length": @(bytes).stringValue};
     NSHTTPURLResponse *response = [[NSHTTPURLResponse alloc] initWithURL:self.url statusCode:200 HTTPVersion:@"HTTP/1.1" headerFields:headers];
     [self.delegate URLSession:(id)self dataTask:(id)self.task didReceiveResponse:response completionHandler:^(NSURLSessionResponseDisposition d) {}];
-    [self.delegate URLSession:(id)self dataTask:(id)self.task didReceiveData:[NSMutableData dataWithLength:bytes]];
+    static const uint8_t kHeader[16] = {
+        0x00, 0x00, 0x00, 0x10, 'f', 't', 'y', 'p', 'i', 's', 'o', 'm', 0x00, 0x00, 0x00, 0x00
+    };
+    NSMutableData *data = [NSMutableData dataWithLength:bytes];
+    if (bytes >= sizeof(kHeader)) [data replaceBytesInRange:NSMakeRange(0, sizeof(kHeader)) withBytes:kHeader];
+    [self.delegate URLSession:(id)self dataTask:(id)self.task didReceiveData:data];
 }
 // The transport calls its delegate off main; the store's reply comes back to main before this returns.
 - (void)finish {

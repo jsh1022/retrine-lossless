@@ -47,10 +47,15 @@ static BOOL readLive(NSString *episode, SGSponsorBlockReading *sample) {
 @implementation SGSponsorBlockObserver
 - (void)playerStateDidChange:(SPTPlayerState *)state {}
 - (void)playerStateDidReport:(SPTPlayerState *)state {
+    NSString *uri = SGURIString(state.track.URI);
+    if (!SGSponsorBlockEpisodeID(uri)) {
+        [sg_session observeURI:nil position:0 duration:0 playing:NO enabled:NO];
+        return;
+    }
     SGSponsorBlockReading sample = reading(state);
     sg_session.playbackRate = sample.rate;
     sg_session.reportTimestamp = sample.timestamp;
-    [sg_session observeURI:SGURIString(state.track.URI) position:sample.position duration:state.duration
+    [sg_session observeURI:uri position:sample.position duration:state.duration
         playing:sample.playing
         enabled:canSeek()];
 }

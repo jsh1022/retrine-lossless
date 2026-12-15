@@ -79,6 +79,7 @@ if [ "$TWEAK" = 1 ]; then
   "$ROOT/scripts/insert-dylib.py" "$APP/Spotify" @rpath/spotifyglass.dylib
   # The Info.plist keys pipeline.sh merges in (UIDesignRequiresCompatibility off among them), the same way.
   python3 -B "$ROOT/scripts/merge-overlay.py" --apply "$ROOT/plist/liquid-glass.plist" "$APP/Info.plist"
+  "$ROOT/scripts/add-icons.sh" "$APP"
   rsync -a --delete "$ROOT/tweak/layout/Library/Application Support/Retrine.bundle/" "$APP/Retrine.bundle/"
   if [ "${WIREGUARD:-0}" = 1 ]; then
     cp "$ROOT/WireGuard/THIRD_PARTY_LICENSES.txt" "$APP/Retrine.bundle/WireGuard-THIRD_PARTY_LICENSES.txt"

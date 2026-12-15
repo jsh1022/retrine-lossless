@@ -51,6 +51,10 @@ BOOL SGFlag(NSString *key, BOOL fallback) {
     if ([key isEqual:SGKeyArtistBlock]) return artistBlockOn;
     if ([key isEqual:SGKeyArtistBlockFeatured]) return featured;
     if ([key isEqual:SGKeyLiveActivity]) return harnessActivityOn;
+    if ([key isEqual:SGKeyLiveActivityArtwork]) {
+        id value = [NSUserDefaults.standardUserDefaults objectForKey:key];
+        return value ? [value boolValue] : fallback;
+    }
     if ([key isEqual:SGKeyLockScreenKeepWidgetCover] || [key isEqual:SGKeyLockScreenTranslation]
         || [key isEqual:SGKeyLiveActivityTranslation] || [key isEqual:SGKeyLiveActivityExplicitBadge])
         return [NSUserDefaults.standardUserDefaults boolForKey:key];
@@ -70,12 +74,31 @@ BOOL SGEnabled(NSString *key) { return SGFlag(key, YES); }
 - (id)artistURI { return _metadata[@"artist_uri"]; }
 - (id)UID { return _uid; }
 - (NSDictionary *)metadata { return _metadata ?: @{}; }
-- (NSString *)artistName { return @"Artist"; }
+- (NSString *)artistName { return _metadata[@"artist_name"] ?: @"Artist"; }
 @end
 
 BOOL harnessPlaying;
+BOOL harnessBuffering;
+BOOL harnessRepeatContext, harnessRepeatTrack;
+NSArray *harnessFutureTracks;
 double harnessRate = 1;
 double harnessDuration;
+SPTPlayerTrack *harnessTrack(NSString *uri, NSString *title) {
+    SPTPlayerTrack *track = [SPTPlayerTrack new];
+    track->_uri = uri;
+    track->_title = title;
+    track->_uid = uri;
+    return track;
+}
+@implementation SPTPlayerOptions
+- (BOOL)shufflingContext { return NO; }
+- (BOOL)repeatingContext { return harnessRepeatContext; }
+- (BOOL)repeatingTrack { return harnessRepeatTrack; }
+@end
+#include "player-option-overrides.inc"
+NSMutableArray<NSDictionary *> *harnessCombinedRepeatCalls;
+NSMutableArray<NSString *> *harnessLegacyRepeatCalls;
+static SPTPlayerOptions *harnessOptions;
 @implementation SPTPlayerState {
 @public
     SPTPlayerTrack *_track;
@@ -85,10 +108,11 @@ double harnessDuration;
 - (SPTPlayerTrack *)track { return _track; }
 - (BOOL)isPaused { return !harnessPlaying; }
 - (BOOL)isPlaying { return harnessPlaying; }
-- (SPTPlayerOptions *)options { return nil; }
+- (BOOL)isBuffering { return harnessBuffering; }
+- (SPTPlayerOptions *)options { return harnessOptions ?: (harnessOptions = [SPTPlayerOptions new]); }
 - (double)position { return SGKaraokePositionMs() / 1000.; }
 - (double)positionAsOfTimestamp { return self.position; }
-- (NSArray *)future { return nil; }
+- (NSArray *)future { return harnessFutureTracks; }
 - (double)playbackSpeed { return harnessRate; }
 - (double)duration { return harnessDuration; }
 @end
@@ -113,6 +137,25 @@ static void recordCommand(id receiver, NSString *route, CommandPlayer *player) {
 @interface SPTEsperantoPlayer : CommandPlayer @end
 @implementation SPTEsperantoPlayer
 - (void)skipToNextTrack { recordCommand(self, @"legacy", self); }
+- (id)setOptions:(SPTPlayerOptionOverrides *)changes loggingParams:(id)logging {
+    if (!harnessCombinedRepeatCalls) harnessCombinedRepeatCalls = [NSMutableArray array];
+    [harnessCombinedRepeatCalls addObject:@{
+        @"repeatingContext": changes.repeatingContext ?: NSNull.null,
+        @"repeatingTrack": changes.repeatingTrack ?: NSNull.null,
+        @"logging": logging ?: NSNull.null,
+    }];
+    return @"combined-repeat-task";
+}
+- (id)setRepeatingContext:(BOOL)on {
+    if (!harnessLegacyRepeatCalls) harnessLegacyRepeatCalls = [NSMutableArray array];
+    [harnessLegacyRepeatCalls addObject:[NSString stringWithFormat:@"context:%d", on]];
+    return @"legacy-context-task";
+}
+- (id)setRepeatingTrack:(BOOL)on {
+    if (!harnessLegacyRepeatCalls) harnessLegacyRepeatCalls = [NSMutableArray array];
+    [harnessLegacyRepeatCalls addObject:[NSString stringWithFormat:@"track:%d", on]];
+    return @"legacy-track-task";
+}
 @end
 static SPTEsperantoPlayer *sg_player;
 static NSUInteger discoveryReads;
@@ -146,7 +189,10 @@ id SGKaraokePlayer(void) {
     }
     return sg_player;
 }
-NSString *SGKaraokePlayingTrack(void) { return sg_player.state.track.URI; }
+NSString *SGKaraokePlayingTrack(void) {
+    NSString *uri = sg_player.state.track.URI;
+    return [uri hasPrefix:@"spotify:episode:"] ? nil : uri;
+}
 NSArray<SGKaraokeLine *> *SGKaraokeLinesForTrack(NSString *trackID) { return sg_lines; }
 void (^harnessLyricsRequested)(NSString *);
 void SGSpclientHeaders(void (^use)(NSDictionary *headers)) { use(@{}); }
@@ -163,7 +209,8 @@ NSInteger SGKaraokeDelayMs(void) { return harnessTrackOffset + [NSUserDefaults.s
 // Only the translation check selects the translated artist row.
 static BOOL sg_showTranslation;
 NSInteger SGInt(NSString *key, NSInteger fallback) {
-    if ([key isEqual:SGKeyLiveActivityView] || [key isEqual:SGKeyLockScreenLyricsStyle] || [key isEqual:SGKeyLockScreenLyricsSize]) {
+    if ([key isEqual:SGKeyLiveActivityView] || [key isEqual:SGKeyLiveActivityColors]
+        || [key isEqual:SGKeyLockScreenLyricsStyle] || [key isEqual:SGKeyLockScreenLyricsSize]) {
         id value = [NSUserDefaults.standardUserDefaults objectForKey:key];
         return value ? [value integerValue] : fallback;
     }
@@ -517,20 +564,29 @@ static void progressBar(void) {
     harnessManualRow = YES;
     CFAbsoluteTime setAt = harnessExtrasNow = 1000;
     center.nowPlayingInfo = spotifyInfo(@"Song", 0, rate);
+    drainMain();
+    __block NSUInteger infoNotices = 0;
+    id noticeToken = [NSNotificationCenter.defaultCenter addObserverForName:SGNowPlayingInfoDidChangeNotification object:nil queue:nil
+        usingBlock:^(NSNotification *note) { infoNotices++; }];
     check([sg_system[MPMediaItemPropertyArtist] isEqual:@"Hello"], @"the line sung shows in place of the artist");
     check(harnessRowDelay > 0 && harnessRowDelay < 1.6 * NSEC_PER_SEC, @"row armed for the line break");
     harnessExtrasNow += 1.6;
     check(HarnessFireRow(), @"armed row timer delivers the break");
+    drainMain();
     double expected = rate * (harnessExtrasNow - setAt);
     check([sg_system[MPMediaItemPropertyArtist] isEqual:@"Artist"], @"the artist comes back in the break");
+    check(infoNotices == 0, @"artist-row tick advances at MediaPlayer with zero native-change notices");
     // The line is let go 4 s past its end at 0.1 s, so the info that lets it go is from 4.1 s on.
     check(systemElapsed() > 4.1 && systemElapsed() <= expected,
           [NSString stringWithFormat:@"the break's info is at %.2f s, not Spotify's 0", systemElapsed()]);
     harnessExtrasNow += 0.25;
     SGNowPlayingSetExtras(@"haptics", @{MPNowPlayingInfoPropertyInternationalStandardRecordingCode: @"ISRC"}, @"Song");
+    drainMain();
+    check(infoNotices == 0, @"extras resend still emits zero native-change notices");
     expected = rate * (harnessExtrasNow - setAt);
     check(fabs(systemElapsed() - expected) < 1.5,
           [NSString stringWithFormat:@"an extra's resend is at %.2f s (expected about %.2f)", systemElapsed(), expected]);
+    [NSNotificationCenter.defaultCenter removeObserver:noticeToken];
     SGNowPlayingSetExtras(@"haptics", nil, nil);
     center.nowPlayingInfo = spotifyInfo(@"Song", 0, 0);
     harnessManualRow = NO;
@@ -627,13 +683,21 @@ static void pausedTrackDuringTick(void) {
     NSArray *saved = sg_lines;
     sg_lines = @[lineOf(@"A before", 0, 1000)];
     center.nowPlayingInfo = spotifyInfo(@"Song", 0, 1);
+    drainMain();
+    __block NSUInteger interleavedNotices = 0;
+    id noticeToken = [NSNotificationCenter.defaultCenter addObserverForName:SGNowPlayingInfoDidChangeNotification object:nil queue:nil
+        usingBlock:^(NSNotification *note) { interleavedNotices++; }];
+    MPMediaItemArtwork *nativeArt = [[MPMediaItemArtwork alloc] initWithBoundsSize:CGSizeMake(32, 32)
+        requestHandler:^UIImage *(CGSize size) { return nil; }];
     sg_lines = @[lineOf(@"A after", 0, 1000)];
     __block BOOL gated = NO;
     sg_afterTickSnapshot = ^{
         gated = YES;
         dispatch_semaphore_t published = dispatch_semaphore_create(0);
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            center.nowPlayingInfo = spotifyInfo(@"Paused B", 7, 0);
+            NSMutableDictionary *pausedB = [spotifyInfo(@"Paused B", 7, 0) mutableCopy];
+            pausedB[MPMediaItemPropertyArtwork] = nativeArt;
+            center.nowPlayingInfo = pausedB;
             dispatch_semaphore_signal(published);
         });
         check(dispatch_semaphore_wait(published, dispatch_time(DISPATCH_TIME_NOW, HarnessWaitSeconds * (int64_t)NSEC_PER_SEC)) == 0,
@@ -642,9 +706,13 @@ static void pausedTrackDuringTick(void) {
     [NSNotificationCenter.defaultCenter postNotificationName:SGKaraokeLinesKeptNotification object:nil];
     check(gated, @"the production lyric tick reaches the snapshot gate");
     HARNESS_AWAIT([sg_system[MPMediaItemPropertyTitle] isEqual:@"Paused B"]);
+    drainMain();
     check([sg_system[MPMediaItemPropertyTitle] isEqual:@"Paused B"] && systemElapsed() == 7
-          && [sg_system[MPNowPlayingInfoPropertyPlaybackRate] doubleValue] == 0,
-          @"draining main restores paused B after A's stale resend");
+          && [sg_system[MPNowPlayingInfoPropertyPlaybackRate] doubleValue] == 0
+          && sg_system[MPMediaItemPropertyArtwork] == nativeArt
+          && interleavedNotices == 1,
+          @"interleaved genuine setter emits one coalesced notice without rewinding elapsed time or losing native art");
+    [NSNotificationCenter.defaultCenter removeObserver:noticeToken];
     NSUInteger reads = sg_lyricReads;
     drainMain();
     check(!HarnessRowArmed() && sg_lyricReads == reads, @"paused B leaves no timer polling the lyric player");
@@ -702,6 +770,92 @@ static void sameTitle(void) {
     SGNowPlayingSetExtras(@"haptics", nil, nil);
 }
 
+static void explicitBadgeChecks(void) {
+    MPNowPlayingInfoCenter *center = MPNowPlayingInfoCenter.defaultCenter;
+    SPTPlayerState *savedState = sg_player.state;
+    NSMutableDictionary *explicit1 = [spotifyInfo(@"Explicit 1", 10, 0) mutableCopy];
+    explicit1[MPMediaItemPropertyIsExplicit] = @YES;
+    sg_player.state = harnessState(@"spotify:track:explicit-1", @"Explicit 1");
+    sg_player.state.track->_metadata = @{@"is_explicit": @"true"};
+    harnessReportState(sg_player, sg_player.state);
+
+    // Non-Hidden leaves Spotify's explicit flag untouched; no-op call does nothing (R8).
+    SGNowPlayingSetHideExplicit(NO);
+    center.nowPlayingInfo = explicit1;
+    NSUInteger sets = sg_sets;
+    SGNowPlayingSetHideExplicit(NO);
+    check(sg_sets == sets && [sg_system[MPMediaItemPropertyIsExplicit] boolValue],
+          @"non-Hidden explicit setting keeps MPMediaItemPropertyIsExplicit and no-op toggle does nothing");
+
+    // Live toggle to Hidden removes the explicit flag immediately while keeping active extras.
+    SGNowPlayingSetExtras(@"haptics", @{@"extra": @"kept"}, @"Explicit 1");
+    sets = sg_sets;
+    SGNowPlayingSetHideExplicit(YES);
+    check(sg_sets == sets + 1 && !sg_system[MPMediaItemPropertyIsExplicit]
+          && [sg_system[@"extra"] isEqual:@"kept"],
+          @"toggling Hidden on immediately strips MPMediaItemPropertyIsExplicit and preserves extras");
+    sets = sg_sets;
+    SGNowPlayingSetHideExplicit(YES);
+    check(sg_sets == sets, @"R8: no-op Hidden=YES toggle performs zero resends");
+
+    // Copied same-track setter while Hidden stays without MPMediaItemPropertyIsExplicit;
+    // toggling Hidden off derives @YES from matching SGPlayerState metadata.
+    NSMutableDictionary *copiedExplicit1 = [center.nowPlayingInfo mutableCopy];
+    copiedExplicit1[MPNowPlayingInfoPropertyElapsedPlaybackTime] = @15;
+    center.nowPlayingInfo = copiedExplicit1;
+    check(!sg_system[MPMediaItemPropertyIsExplicit] && [sg_system[@"extra"] isEqual:@"kept"],
+          @"copied same-track setter while Hidden is on stays without MPMediaItemPropertyIsExplicit");
+    sets = sg_sets;
+    SGNowPlayingSetHideExplicit(NO);
+    check(sg_sets == sets + 1 && [sg_system[MPMediaItemPropertyIsExplicit] boolValue],
+          @"toggling Hidden off after a copied same-track setter restores MPMediaItemPropertyIsExplicit from player state");
+    SGNowPlayingSetHideExplicit(YES);
+
+    // Track-change clear with Hidden on does not resend outgoing track; new explicit track omits E on publish.
+    sets = sg_sets;
+    SGNowPlayingClearExtrasForTrack(@"haptics", @"Explicit 2");
+    check(sg_sets == sets && [sg_system[@"extra"] isEqual:@"kept"],
+          @"track-change clear with Hidden on does not resend outgoing track");
+    sg_player.state = harnessState(@"spotify:track:explicit-2", @"Explicit 2");
+    sg_player.state.track->_metadata = @{@"is_19_plus": @"true"};
+    harnessReportState(sg_player, sg_player.state);
+    NSMutableDictionary *explicit2 = [spotifyInfo(@"Explicit 2", 0, 0) mutableCopy];
+    explicit2[MPMediaItemPropertyIsExplicit] = @YES;
+    center.nowPlayingInfo = explicit2;
+    check([sg_system[MPMediaItemPropertyTitle] isEqual:@"Explicit 2"]
+          && !sg_system[MPMediaItemPropertyIsExplicit] && !sg_system[@"extra"],
+          @"Hidden omits MPMediaItemPropertyIsExplicit on newly published explicit tracks");
+
+    // Live toggle back to non-Hidden restores @YES for is_19_plus == "true" on the matching current track.
+    sets = sg_sets;
+    SGNowPlayingSetHideExplicit(NO);
+    check(sg_sets == sets + 1 && [sg_system[MPMediaItemPropertyIsExplicit] boolValue],
+          @"toggling Hidden off immediately restores MPMediaItemPropertyIsExplicit for is_19_plus");
+
+    // Clean track never gets MPMediaItemPropertyIsExplicit across toggles, and mismatched player state does not inject E.
+    sg_player.state = harnessState(@"spotify:track:clean", @"Clean");
+    sg_player.state.track->_metadata = @{};
+    harnessReportState(sg_player, sg_player.state);
+    center.nowPlayingInfo = spotifyInfo(@"Clean", 0, 0);
+    sets = sg_sets;
+    SGNowPlayingSetHideExplicit(YES);
+    SGNowPlayingSetHideExplicit(NO);
+    check(sg_sets == sets && !sg_system[MPMediaItemPropertyIsExplicit],
+          @"clean track neither resends nor inherits explicit flag across toggles");
+
+    sg_player.state = harnessState(@"spotify:track:explicit-mismatch", @"Other Explicit");
+    sg_player.state.track->_metadata = @{@"is_explicit": @"true"};
+    harnessReportState(sg_player, sg_player.state);
+    sets = sg_sets;
+    SGNowPlayingSetHideExplicit(YES);
+    SGNowPlayingSetHideExplicit(NO);
+    check(sg_sets == sets && !sg_system[MPMediaItemPropertyIsExplicit],
+          @"explicit player state with a different title never adds E to live clean track");
+
+    sg_player.state = savedState;
+    harnessReportState(sg_player, savedState);
+}
+
 int main(void) {
     @autoreleasepool {
         SPTPlayerTrack *track = [SPTPlayerTrack new];
@@ -723,6 +877,7 @@ int main(void) {
         if (lyrics) deletedTranslation();
         sameTitle();
         artworkChecks();
+        explicitBadgeChecks();
         activityChecks();
         publicationChecks();
         platformChecks();

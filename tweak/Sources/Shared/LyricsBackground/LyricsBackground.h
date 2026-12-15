@@ -30,4 +30,6 @@ SGLyricsBackgroundStyle SGLyricsBackgroundDefault(NSString *prefix);
 SGLyricsBackgroundStyle SGLyricsBackgroundRead(NSString *prefix);
 // Includes every normalized field and a rendering revision; suitable for disk and preview cache keys.
 NSString *SGLyricsBackgroundIdentity(SGLyricsBackgroundStyle style);
+// Content digest of decoded cover pixels in canonical sRGB RGBA tiles, without PNG encoding; nil if cover is NULL.
+NSString *SGLyricsBackgroundCoverDigest(CGImageRef cover);
 CGImageRef SGLyricsBackgroundCreate(CGImageRef cover, CGSize size, SGLyricsBackgroundStyle style) CF_RETURNS_RETAINED;

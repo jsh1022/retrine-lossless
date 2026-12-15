@@ -25,7 +25,10 @@ SGLyricsAsk SGUnisonAsk = ^(SGLyricsQuery *query, void (^done)(SGLyricsResult *r
     if (query.album.length) search[@"album"] = query.album;
     SGLyricsGetJSONReplyIn(query.requestContext, SGLyricsURL(kAPI, search), nil, ^(id root, NSHTTPURLResponse *response) {
         id data = [root isKindOfClass:NSDictionary.class] ? root[@"data"] : nil;
-        if (response.statusCode == 404 || (response.statusCode == 200 && data == NSNull.null))
+        BOOL structured404 = response.statusCode == 404 && [root isKindOfClass:NSDictionary.class] &&
+            [root[@"success"] isEqual:@NO] && [root[@"code"] isEqual:@"NOT_FOUND"];
+        if (response.statusCode == 404 && !structured404) [query.requestContext noteFailure:YES];
+        if (structured404 || (response.statusCode == 200 && data == NSNull.null))
             query.requestContext.emptyNameSearch = SGUnisonAsk;
         if (![data isKindOfClass:NSDictionary.class]) {
             if (response.statusCode == 200 && data != NSNull.null) [query.requestContext noteFailure:YES];
@@ -35,6 +38,7 @@ SGLyricsAsk SGUnisonAsk = ^(SGLyricsQuery *query, void (^done)(SGLyricsResult *r
         }
         // Unison also keeps LRC and plain text, which carry nothing the other sources do not.
         if (![data[@"format"] isEqual:@"ttml"]) {
+            query.requestContext.definiteMiss = YES;
             SGLog(@"unison: not TTML");
             done(nil);
             return;
@@ -43,6 +47,7 @@ SGLyricsAsk SGUnisonAsk = ^(SGLyricsQuery *query, void (^done)(SGLyricsResult *r
         double duration;
         NSInteger length = SGLyricsNumber(data[@"duration"], &duration) ? (NSInteger)duration : 0;
         if (query.seconds > 0 && length > 0 && labs(length - query.seconds) > kLengthSlack) {
+            query.requestContext.definiteMiss = YES;
             SGLog(@"unison: duration mismatch");
             done(nil);
             return;

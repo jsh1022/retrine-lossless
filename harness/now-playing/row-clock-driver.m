@@ -17,6 +17,12 @@ static dispatch_time_t rowTime(dispatch_time_t start, int64_t delta) {
     return harnessManualRow ? DISPATCH_TIME_FOREVER : dispatch_time(start, delta);
 }
 #define dispatch_time rowTime
+NSUInteger harnessRowArms;
+static void rowSetTimer(dispatch_source_t source, dispatch_time_t start, uint64_t interval, uint64_t leeway) {
+    harnessRowArms++;
+    dispatch_source_set_timer(source, start, interval, leeway);
+}
+#define dispatch_source_set_timer rowSetTimer
 extern NSUInteger harnessRowFires;
 static void rowHandler(dispatch_source_t source, dispatch_block_t block) {
     armed = source;

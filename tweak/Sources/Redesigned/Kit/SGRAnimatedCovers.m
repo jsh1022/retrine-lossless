@@ -92,7 +92,11 @@ static void observeScrollEnd(void) {
     __weak AVQueuePlayer *_retiring;
     __weak UIView *_barCard;
     NSHashTable<CALayer *> *_barLayers;
+<<<<<<< HEAD
     BOOL _enabled, _inactive, _scheduled;
+=======
+    BOOL _enabled, _inactive, _scheduled, _barScheduled, _scrollsDirty;
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     NSArray *_sources;
     NSUInteger _generation;
     SGRExtraSlot *_slot;
@@ -161,6 +165,7 @@ static void observeScrollEnd(void) {
             [_slots removeAllObjects];
             [_imageRows removeAllObjects];
             [_hosts removeAllObjects];
+            _scrollsDirty = YES;
             [self bindScrolls];
             [self bindBarLayers];
         }
@@ -291,10 +296,15 @@ static void observeScrollEnd(void) {
     state.visible = visible;
     [self claim:unit active:visible];
 }
+- (void)hierarchyChanged {
+    _scrollsDirty = YES;
+    [self changed];
+}
 - (void)forget:(UIView *)owner {
     if (!owner || ![_slots objectForKey:owner]) return;
     SGRObserveVisibilityForKey([_slots objectForKey:owner].parent, &kHierarchy, nil);
     [_slots removeObjectForKey:owner];
+    _scrollsDirty = YES;
     [self changed];
 }
 - (void)bind:(UIView *)owner parent:(UIView *)parent frame:(CGRect)frame radius:(CGFloat)radius
@@ -302,12 +312,15 @@ static void observeScrollEnd(void) {
     if (!_enabled || !owner) return;
     if (!parent || !occurrence || !SGSpotifyValidURI(album, @"album") || CGRectIsEmpty(frame)) { [self forget:owner]; return; }
     SGRExtraSlot *slot = [_slots objectForKey:owner];
-    if (!slot || slot.parent != parent || ![slot.album isEqual:album] || ![slot.occurrence isEqual:occurrence]) {
+    BOOL parentChanged = !slot || slot.parent != parent;
+    if (parentChanged || ![slot.album isEqual:album] || ![slot.occurrence isEqual:occurrence]) {
         if (slot.parent != parent && slot.parent) SGRObserveVisibilityForKey(slot.parent, &kHierarchy, nil);
         slot = [SGRExtraSlot new];
         slot.owner = owner; slot.parent = parent; slot.bar = bar; slot.album = album; slot.occurrence = occurrence;
         [_slots setObject:slot forKey:owner];
-        SGRObserveVisibilityForKey(parent, &kHierarchy, ^{ [self changed]; });
+        __weak typeof(self) weakSelf = self;
+        SGRObserveVisibilityForKey(parent, &kHierarchy, ^{ [weakSelf hierarchyChanged]; });
+        if (parentChanged) _scrollsDirty = YES;
     }
     slot.frame = frame; slot.radius = radius; slot.valid = valid;
     if (slot == _slot && _layer) [self place];
@@ -328,6 +341,7 @@ static void observeScrollEnd(void) {
     dispatch_async(dispatch_get_main_queue(), ^{ self->_scheduled = NO; [self elect]; });
 }
 - (void)bindScrolls {
+    _scrollsDirty = NO;
     NSHashTable *wanted = [NSHashTable weakObjectsHashTable];
     for (SGRExtraSlot *slot in _slots.objectEnumerator)
         for (UIView *v = slot.parent.window ? slot.parent : nil; v; v = v.superview)
@@ -346,7 +360,7 @@ static void observeScrollEnd(void) {
     _scrolls = wanted;
 }
 - (void)elect {
-    [self bindScrolls];
+    if (_scrollsDirty) [self bindScrolls];
     if (![self allowed]) { if (_slot || _candidate) [self revoke]; return; }
     if (_retiring) return;
     if (_slot && ![self current:_slot revision:_revision]) [self dispose];

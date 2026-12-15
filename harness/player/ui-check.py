@@ -13,7 +13,12 @@ import tempfile
 HERE = Path(__file__).resolve().parent
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--udid", help="use this booted simulator instead of creating one")
+<<<<<<< HEAD
 parser.add_argument("scenarios", nargs="+", choices=["settings", "automix", "artwork", "artwork-unowned", "still", "cd", "share", "share-system", "timerow", "rail-tail", "sponsorblock", "seek", "volumebar", "preview", "preview-tap", "preview-pending", "autoviz", "shuffle", "heat", "landscape-owner", "cold-still", "cold-colors", "background-sheet", "sheet-photo", "sheet-photo-sound"])
+=======
+parser.add_argument("--device", help="simulator device type suffix when creating a simulator (default: iPhone-17-Pro, or iPad-Pro-13-inch-M5 for iPad scenarios)")
+parser.add_argument("scenarios", nargs="+", choices=["lyrics-wake", "lyrics-wake-title", "lyrics-wake-plain", "settings", "automix", "artwork", "artwork-unowned", "still", "cd", "share", "share-system", "timerow", "rail-tail", "sponsorblock", "seek", "volumebar", "preview", "preview-tap", "preview-pending", "lyrics-open", "lyrics-open-offline", "lyrics-wide-offline", "cover-empty-strip", "cover-strip-preview", "autoviz", "shuffle", "heat", "landscape-owner", "landscape-motion", "motion", "renderer", "cold-still", "cold-colors", "background-sheet", "sheet-photo", "sheet-photo-sound"])
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
 args = parser.parse_args()
 
 def terminate(signum, frame):
@@ -36,8 +41,16 @@ with tempfile.TemporaryDirectory(prefix="player-ui-") as work:
         runtimes = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "runtimes", "-j"]))
         runtime = next(r["identifier"] for r in reversed(runtimes["runtimes"])
                        if r["isAvailable"] and r["identifier"].startswith("com.apple.CoreSimulator.SimRuntime.iOS-"))
+        if args.device:
+            device_type = f"com.apple.CoreSimulator.SimDeviceType.{args.device}"
+        elif args.scenarios == ["lyrics-wide-offline"]:
+            devicetypes = json.loads(subprocess.check_output(["xcrun", "simctl", "list", "devicetypes", "-j"]))
+            device_type = next(d["identifier"] for d in devicetypes["devicetypes"]
+                               if d["identifier"].startswith("com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch"))
+        else:
+            device_type = "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro"
         udid = subprocess.check_output(["xcrun", "simctl", "create", f"PlayerUI-{os.getpid()}",
-                                       "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro", runtime], text=True).strip()
+                                       device_type, runtime], text=True).strip()
     try:
         if not args.udid:
             subprocess.run(["xcrun", "simctl", "boot", udid], check=True)

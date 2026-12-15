@@ -61,6 +61,19 @@ REQUEST(ESPSetRepeatingTrackRequest, repeatingTrack)
 @end
 @implementation SPTPlayerOptionOverrides
 @end
+@interface SPTPlayerOptions : NSObject
+@property BOOL repeatingContext, repeatingTrack;
+@end
+@implementation SPTPlayerOptions
+@end
+@protocol SPTPlayer <NSObject>
+- (id)setRepeatingContext:(BOOL)on;
+- (id)setRepeatingTrack:(BOOL)on;
+@optional
+- (id)setOptions:(SPTPlayerOptionOverrides *)options;
+- (id)setOptions:(SPTPlayerOptionOverrides *)options loggingParams:(id)loggingParams;
+@end
+#include "player-state-repeat.inc"
 static ESPCommandOptions *originalOptions;
 @interface ESPSetOptionsRequest : NSObject
 @property ESPCommandOptions *options;
@@ -76,7 +89,7 @@ static ESPCommandOptions *originalOptions;
 
 static BOOL shouldThrow, reconstructState;
 static void (^nested)(void);
-@interface SPTEsperantoPlayer : NSObject
+@interface SPTEsperantoPlayer : NSObject <SPTPlayer>
 @property (nonatomic) SPTPlayerState *state;
 - (id)setShufflingContext:(BOOL)on;
 - (id)setRepeatingContext:(BOOL)on;
@@ -199,13 +212,46 @@ int main(void) { @autoreleasepool {
     // The UI's combined request: off -> context -> track -> off, no incidental speed/mode bypass.
     setReasons(r, [NSSet setWithObject:@"autoplay"]);
     SPTPlayerOptionOverrides *changes = [SPTPlayerOptionOverrides new];
-    for (NSArray *bits in @[@[@YES, @NO], @[@NO, @YES], @[@NO, @NO]]) {
+    for (NSArray *bits in @[@[@YES, @NO], @[@YES, @YES], @[@NO, @NO]]) {
         changes.repeatingContext = bits[0]; changes.repeatingTrack = bits[1];
         ESPSetOptionsRequest *request = [player setOptions:changes loggingParams:nil];
         CHECK(request.options.overrideRestrictions == active);
         CHECK(request.options.onlyForLocalDevice);
         CHECK(request.changes == changes);
     }
+    // Production SGPlayerAdvanceRepeat cycles off -> context -> track -> off through setOptions:loggingParams:.
+    SPTPlayerOptions *repeatState = [SPTPlayerOptions new];
+    for (NSArray *expected in @[@[@YES, @NO], @[@YES, @YES], @[@NO, @NO]]) {
+        id result = SGPlayerAdvanceRepeat(player, repeatState);
+        CHECK([result isKindOfClass:ESPSetOptionsRequest.class]);
+        ESPSetOptionsRequest *request = result;
+        CHECK(request.options.overrideRestrictions == active);
+        CHECK(request.options.onlyForLocalDevice);
+        CHECK([request.repeatingContext isEqual:expected[0]]);
+        CHECK([request.repeatingTrack isEqual:expected[1]]);
+        repeatState.repeatingContext = [expected[0] boolValue];
+        repeatState.repeatingTrack = [expected[1] boolValue];
+    }
+    // On a normal unrestricted context, SGPlayerAdvanceRepeat still uses setOptions:loggingParams: without override.
+    setReasons(r, [NSSet set]);
+    player.state.playbackId = @"normal-playback"; player.state.contextURI = @"spotify:album:normal";
+    for (NSArray *expected in @[@[@YES, @NO], @[@YES, @YES], @[@NO, @NO]]) {
+        id result = SGPlayerAdvanceRepeat(player, repeatState);
+        CHECK([result isKindOfClass:ESPSetOptionsRequest.class]);
+        ESPSetOptionsRequest *request = result;
+        CHECK(request.options == originalOptions);
+        CHECK(!request.options.overrideRestrictions);
+        CHECK([request.repeatingContext isEqual:expected[0]]);
+        CHECK([request.repeatingTrack isEqual:expected[1]]);
+        repeatState.repeatingContext = [expected[0] boolValue];
+        repeatState.repeatingTrack = [expected[1] boolValue];
+    }
+    // Mixed non-radio restriction blocks override for SGPlayerAdvanceRepeat.
+    player.state.playbackId = @"playback-123"; player.state.contextURI = @"context-A";
+    setReasons(r, [NSSet setWithObject:@"autoplay"]);
+    r.disallowTogglingRepeatTrackReasons = [NSSet setWithObjects:@"autoplay", @"ad_disallow", nil];
+    CHECK(((ESPSetOptionsRequest *)SGPlayerAdvanceRepeat(player, repeatState)).options == originalOptions);
+    setReasons(r, [NSSet setWithObject:@"autoplay"]);
     player.state.restrictions = r;
     (void)player.state; // Observe positive radio evidence before an optimistic empty update.
     reconstructState = YES;

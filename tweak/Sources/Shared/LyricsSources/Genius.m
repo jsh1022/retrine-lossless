@@ -91,36 +91,56 @@ NSArray<NSString *> *SGGeniusEmbedRows(NSString *js) {
 }
 
 SGLyricsAsk SGGeniusAsk = ^(SGLyricsQuery *query, void (^done)(SGLyricsResult *result)) {
+    if (!NSThread.isMainThread) { dispatch_async(dispatch_get_main_queue(), ^{ SGGeniusAsk(query, done); }); return; }
     if (!query.title.length || !query.artist.length) {
         done(nil);
         return;
     }
-    SGLyricsGetJSONIn(query.requestContext, SGLyricsURL(SGGeniusSearchURL, SGGeniusSearchQuery(query.title, query.artist)), nil, ^(id root) {
-        id response = SGLyricsField(root, @"response"), sections = SGLyricsField(response, @"sections");
-        if (root && ![sections isKindOfClass:NSArray.class]) [query.requestContext noteFailure:YES];
-        BOOL empty = [sections isKindOfClass:NSArray.class];
-        for (id section in empty ? sections : @[]) {
-            id hits = SGLyricsField(section, @"hits");
-            if (![hits isKindOfClass:NSArray.class] || [hits count]) empty = NO;
-        }
-        if (empty) query.requestContext.emptyNameSearch = SGGeniusAsk;
-        NSNumber *song = SGGeniusSongIn(response, query.title, query.artist);
-        if (!song) {
-            SGLog(@"genius: no matching song");
-            done(nil);
-            return;
-        }
-        NSURL *embed = [NSURL URLWithString:[NSString stringWithFormat:@"https://genius.com/songs/%@/embed.js", song]];
-        SGLyricsGetTextIn(query.requestContext, embed, ^(NSString *js) {
-            NSArray<NSString *> *rows = SGGeniusEmbedRows(js);
-            if (!rows) {
-                if (js) [query.requestContext noteFailure:YES];
-                SGLog(@"genius: no lines in the embed");
+    NSString *title = [query.title copy], *artist = [query.artist copy];
+    SGLyricsGetJSONIn(query.requestContext, SGLyricsURL(SGGeniusSearchURL, SGGeniusSearchQuery(title, artist)), nil, ^(id root) {
+        SGLyricsTransform(^id {
+            id response = SGLyricsField(root, @"response"), sections = SGLyricsField(response, @"sections");
+            BOOL malformed = root && ![sections isKindOfClass:NSArray.class];
+            BOOL empty = [sections isKindOfClass:NSArray.class];
+            for (id section in empty ? sections : @[]) {
+                id hits = SGLyricsField(section, @"hits");
+                if (![hits isKindOfClass:NSArray.class] || [hits count]) empty = NO;
+            }
+            NSNumber *song = SGGeniusSongIn(response, title, artist);
+            NSMutableDictionary *parsed = [NSMutableDictionary dictionaryWithCapacity:3];
+            if (malformed) parsed[@"malformed"] = @YES;
+            if (empty) parsed[@"empty"] = @YES;
+            if (song) parsed[@"song"] = song;
+            return [parsed copy];
+        }, ^(NSDictionary *parsed) {
+            if ([parsed[@"malformed"] boolValue]) [query.requestContext noteFailure:YES];
+            if ([parsed[@"empty"] boolValue]) query.requestContext.emptyNameSearch = SGGeniusAsk;
+            NSNumber *song = parsed[@"song"];
+            if (!song) {
+                SGLog(@"genius: no matching song");
                 done(nil);
                 return;
             }
-            SGLog(@"genius: %lu untimed lines", (unsigned long)rows.count);
-            done(SGLyricsPlainResult(rows));
+            NSURL *embed = [NSURL URLWithString:[NSString stringWithFormat:@"https://genius.com/songs/%@/embed.js", song]];
+            SGLyricsGetTextIn(query.requestContext, embed, ^(NSString *js) {
+                SGLyricsTransform(^id {
+                    if (!js) return nil;
+                    NSArray<NSString *> *rows = SGGeniusEmbedRows(js);
+                    if (!rows) return @{@"malformed": @YES};
+                    SGLyricsResult *result = SGLyricsPlainResult(rows);
+                    return result ? @{@"result": result, @"count": @(rows.count)} : @{@"malformed": @YES};
+                }, ^(NSDictionary *parsedEmbed) {
+                    SGLyricsResult *result = parsedEmbed[@"result"];
+                    if (!result) {
+                        if ([parsedEmbed[@"malformed"] boolValue]) [query.requestContext noteFailure:YES];
+                        SGLog(@"genius: no lines in the embed");
+                        done(nil);
+                        return;
+                    }
+                    SGLog(@"genius: %lu untimed lines", [parsedEmbed[@"count"] unsignedLongValue]);
+                    done(result);
+                });
+            });
         });
     });
 };

@@ -157,4 +157,5 @@ SGModRow *SGSearchIdentified(SGModRow *row, NSString *identifier);
 // switch flipped, a menu's item picked, any other row tapped. From then on `identifier` reads YES in the
 // dictionary under SGKeySeenNew and the mark is gone for good. A slider row shows no mark.
 SGModRow *SGWithNew(SGModRow *row, NSString *identifier);
+void SGMarkVisitedPageSeen(UIViewController *page);
 #define SGKeySeenNew @"spotifyglass.settings.seenNew"

@@ -37,6 +37,7 @@
 // Every hook installs only while Redesigned UI is on (SGRedesignedUI); the native look's do not then.
 // Threading: main thread only.
 #import <UIKit/UIKit.h>
+#import <objc/runtime.h>
 
 @class SGRArtworkField;
 
@@ -46,6 +47,10 @@
 #define SGRKeyPlayerMotion @"spotifyglass.redesign.player.movingBackground"
 #define SGRKeyPlayerStaticCover @"spotifyglass.redesign.player.staticCoverFallback"
 #define SGRKeyPlayerFillArtwork @"spotifyglass.redesign.player.fillArtworkToBottom"
+<<<<<<< HEAD
+=======
+#define SGRKeyPlayerSpotifyTitleFont @"spotifyglass.redesign.player.spotifyTitleFont"
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
 typedef NS_ENUM(NSInteger, SGRPlayerBackgroundKind) {
     SGRPlayerBackgroundStill,      // the artwork blurred and held still
     SGRPlayerBackgroundColours,    // the artwork's colors drifting (SGRFlow.h)
@@ -99,6 +104,8 @@ void SGRPlayerPickPhoto(UIViewController *from, void (^done)(BOOL stored));
 SGRArtworkField *SGRPlayerField(void);
 // Sync the live field with the current clip lookup and hold its motion when paused or covered.
 void SGRPlayerHoldField(void);
+// Reconcile the live field's artwork with the playing track when lyrics or wide layout opens.
+void SGRPlayerRefreshFieldArtwork(void);
 
 #pragma mark - the player's margins and rhythm
 
@@ -112,6 +119,18 @@ static const CGFloat SGRPlayerSideMargin = 32;
 // constraints (each one's own constant kept), so it never compounds, the content inside lays out for the new width, and
 // a view Spotify already insets as far is left alone.
 void SGRPlayerHoldMargin(UIView *view, CGFloat contentX);
+typedef NS_ENUM(NSUInteger, SGRRhythmLeaf) { SGRRhythmArtist, SGRRhythmSlider, SGRRhythmPlay };
+@protocol SGRRhythmReporter
+- (void)sgr_noteRhythmLeaf:(UIView *)leaf role:(SGRRhythmLeaf)role inStack:(UIStackView *)stack;
+@end
+static inline void SGRPlayerNoteRhythmLeaf(UIView *unit, SGRRhythmLeaf role, UIView *leaf) {
+    for (UIView *view = unit; view; view = view.superview) {
+        id<SGRRhythmReporter> pending = objc_getAssociatedObject(view, @selector(sgr_noteRhythmLeaf:role:inStack:));
+        if (!pending) continue;
+        [pending sgr_noteRhythmLeaf:leaf role:role inStack:(UIStackView *)view];
+        return;
+    }
+}
 // The Music app's gap from the volume row's middle to the footer row's middle: the footer's rhythm makes the room for it
 // (PlayerFooter.x) and the volume row stands this far over the footer where the room allows (PlayerVolume.m).
 static const CGFloat SGRPlayerVolumeToRow = 50;
@@ -122,6 +141,8 @@ static const CGFloat SGRPlayerVolumeToRow = 50;
 void SGRPlayerCoverStyleChanged(void);
 void SGRPlayerRefreshCoverSpin(void);
 BOOL SGRPlayerReplacedCoverList(UIView *list);
+// Whether `view`'s alpha is currently zeroed by the lyrics overlay (cover list or floating unit).
+BOOL SGRPlayerOverlayFaded(UIView *view);
 
 // The sideways list of covers behind the player, nil until one has laid out.
 UIView *SGRPlayerCoverList(void);
@@ -172,6 +193,23 @@ void SGRShownTitleRestyle(void);
 // The lyrics slide the title's arranged view `slide` points toward the row's trailing controls, 0 when they do not
 // (PlayerLyrics.x): the title, and its explicit mark, then end that much and a gap sooner.
 void SGRShownTitleSlide(CGFloat slide);
+
+// Auxiliary title-row action slot (PlayerTitle.x): one slot immediately leading Add/More (mirrored in RTL),
+// consumed exclusively by either the relocated AI DJ button (DJPlayer.x) or the icon-only video/audio switch
+// (PlayerLyricLine.x).
+#define SGRPlayerTitleMenuDidUpdateNotification @"SGRPlayerTitleMenuDidUpdateNotification"
+#define SGRTitleVideoSwitchIdentifier @"retrine.player.titleVideoSwitch"
+// PlayerTitle.x: register/update the live video/audio switch control from FloatingElementsUnit.
+// Returns YES only when the title-row icon button is mounted in the auxiliary slot.
+BOOL SGRPlayerTitleSetVideoSwitch(UIControl *control, BOOL videoActive, BOOL (^onTap)(void));
+// PlayerTitle.x: observe title-row layout/visibility/page-open changes so FloatingElementsUnit can reconcile.
+void SGRPlayerTitleSetFloatingObserver(void (^observer)(void));
+// PlayerTitle.x: bind the AI DJ footer holder for title-row relocation. `place` is called whenever the auxiliary slot
+// comes, goes or moves, possibly from inside a layout pass: it may only position the footer's glyphs and the DJ holder.
+void SGRPlayerTitleBindDJ(UIView *footerHost, UIView *djHolder, void (^place)(void));
+// PlayerTitle.x: the reserved DJ auxiliary slot converted into `host`'s coordinates (call after SGRPlayerLowerRow).
+// Returns NO and sets *rectOut = CGRectNull when DJ is not currently relocated.
+BOOL SGRPlayerTitleDJSlotRectIn(UIView *host, CGRect *rectOut);
 
 #pragma mark - iPad (PlayerLyrics.x, Redesigned/NowPlayingBar/NowPlayingBar.x)
 
@@ -374,6 +412,7 @@ BOOL SGRPlayerStillOn(void);
 // The Player page switched the full-screen cover on or off: the open player follows at once. Switching it on
 // switches the Visualizer without a clip off.
 void SGRPlayerStillChanged(void);
+void SGRPlayerStaticCoverUpdate(void);
 // Animated's Visualizer for a track with no clip (PlayerMotion.x, PlayerVisualiser.m): off until switched on. Switching
 // it on switches the full-screen cover off (the last one switched on wins); the open player follows at once.
 #define SGRKeyPlayerAnimatedVisualiser @"spotifyglass.redesign.player.animatedVisualizer"
@@ -562,6 +601,13 @@ UIMenu *SGRPlayerLyricsHoldMenu(UIView *glyph);
 // button and Spotify's X go (alpha, and out of VoiceOver's reach) and the ⋯ takes the add button's slot, or the row's
 // trailing one where there is none.
 void SGRPlayerMenuInTitleRow(UIView *title);
+<<<<<<< HEAD
 
 // Reconcile the independent static-cover fallback with Retrine's single still renderer.
 void SGRPlayerStaticCoverUpdate(void);
+=======
+// Whether the redesigned title-row ⋯ button is currently live and mounted in `window` (PlayerMenu.m).
+BOOL SGRPlayerMenuAvailableIn(UIWindow *window);
+// Register live-control query and selection-time fire callbacks for the hidden podcast Chapters control (PlayerMenu.m).
+void SGRPlayerMenuSetChaptersProvider(UIControl *(^live)(void), BOOL (^fire)(void));
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3

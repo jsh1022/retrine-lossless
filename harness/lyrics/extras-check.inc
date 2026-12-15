@@ -172,17 +172,13 @@ static void extrasChecks(UIWindow *window) {
         if (!ready) continue;
         UILabel *label = extrasLabel(page, @"kimi");
         UIView *word = label.superview, *row = word.superview;
-        // The sung copy is swept by its mask: with estimated line timing it is the whole word from the start and stays
-        // so; untimed, the word is lit for good and shows its sung copy whole, with no mask at all.
+        // The sung copy is swept by its mask, which a word filled to the end drops: with estimated line timing or
+        // untimed, the word shows its sung copy whole from the start and stays so, with no mask at all.
         UIView *lit = [word valueForKey:@"lit"];
         ((void (*)(id, SEL, double))objc_msgSend)(row, NSSelectorFromString(@"showTime:"), 100);
         CALayer *startMask = lit.layer.mask;
-        CGRect startFrame = startMask.frame;
         ((void (*)(id, SEL, double))objc_msgSend)(row, NSSelectorFromString(@"showTime:"), 1000);
-        BOOL whole = estimated.timing == SGKaraokeTimingNone
-            ? !startMask && !lit.layer.mask && !lit.hidden && lit.alpha == 1 && lit.layer.opacity == 1
-            : startMask && lit.layer.mask == startMask && CGRectEqualToRect(startFrame, startMask.frame) &&
-              CGRectGetMinX(startFrame) <= 0 && CGRectGetMaxX(startFrame) >= lit.bounds.size.width;
+        BOOL whole = !startMask && !lit.layer.mask && !lit.hidden && lit.alpha == 1 && lit.layer.opacity == 1;
         check(lit && whole, [NSString stringWithFormat:@"simulated timing off: %@ pronunciation lights whole, never sweeps",
                                                        estimated.timing == SGKaraokeTimingNone ? @"untimed" : @"estimated"]);
     }

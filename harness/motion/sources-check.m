@@ -149,7 +149,7 @@ int main(void) {
         CHECK([NSURLProtocol registerClass:CanvasProtocol.class]);
         NSURLSessionConfiguration *configuration = NSURLSessionConfiguration.ephemeralSessionConfiguration;
         configuration.protocolClasses = @[CanvasProtocol.class];
-        configuration.timeoutIntervalForRequest = 1;
+        configuration.timeoutIntervalForRequest = 60;
         Method ephemeral = class_getClassMethod(NSURLSessionConfiguration.class, @selector(ephemeralSessionConfiguration));
         method_setImplementation(ephemeral, imp_implementationWithBlock(^id(id cls) { return [configuration copy]; }));
         fixtureSession = [NSURLSession sessionWithConfiguration:configuration];
@@ -160,12 +160,15 @@ int main(void) {
         [NSUserDefaults.standardUserDefaults setVolatileDomain:@{SGKeyMotionSources: @[@"canvas", @"applemusic"]} forName:NSArgumentDomain];
         allowAlbum = YES;
         __block NSUInteger fallbackDelivered = 0;
+        NSTimeInterval started = NSProcessInfo.processInfo.systemUptime;
         SGMotionRequestClip(@"spotify:track:no-headers", nil, nil, nil, 720, ^(NSURL *file, NSString *source) {
             CHECK([source isEqual:@"applemusic"]);
             CHECK([file.absoluteString isEqual:@"https://fixture.invalid/album.mp4"]);
             fallbackDelivered++;
         });
         waitFor(^BOOL { return fallbackDelivered == 1; });
+        NSTimeInterval elapsed = NSProcessInfo.processInfo.systemUptime - started;
+        CHECK(elapsed < 10.0); // bounded by the 2s header cap, not the 60s session request timeout
         allowAlbum = NO;
         [NSUserDefaults.standardUserDefaults setVolatileDomain:@{SGKeyMotionSources: @[@"canvas"]} forName:NSArgumentDomain];
         NSHashTable *cancelled = NSHashTable.weakObjectsHashTable;

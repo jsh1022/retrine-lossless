@@ -10,6 +10,7 @@
 #import "Redesigned/Kit/SGRField.h"
 #import "../album/hero-veil-check.h"
 #import "../album/beside-check.h"
+#import "../album/playing-ink-check.h"
 
 // A button's glass is first in its subviews; its glyph is first when it has never made one.
 static UIView *glassOf(UIView *button) {
@@ -26,6 +27,14 @@ static void pinnedOn(UIView *page, SGRMirrorButton **download, SGRMirrorButton *
         if ([v.accessibilityIdentifier isEqualToString:@"Retrine.Album.Download"]) *download = (id)v;
         else *more = (id)v;
     }
+}
+
+static void checkCornerPair(UIView *page) {
+    SGRMirrorButton *download, *more;
+    pinnedOn(page, &download, &more);
+    HARNESS_CHECK(more && download && !more.hidden && !download.hidden);
+    HARNESS_CHECK(CGRectGetMaxX(more.frame) == page.bounds.size.width - 16 && more.frame.origin.y == page.window.safeAreaInsets.top);
+    HARNESS_CHECK(CGRectGetMaxX(download.frame) == CGRectGetMinX(more.frame) && download.frame.origin.y == more.frame.origin.y);
 }
 
 // The page's first frames, while the field holds it under its veil (SGRFieldHoldLimit) and a beat past: on every
@@ -195,6 +204,9 @@ static void verifyMixActions(UIView *root, BOOL independent) {
 }
 
 #pragma mark - Spotify's classes, by name
+
+@interface _TtC27CollectionArtist_ArtistImpl30CollectionArtistViewController : UIViewController @end
+@implementation _TtC27CollectionArtist_ArtistImpl30CollectionArtistViewController @end
 
 @interface _TtC35ListUXPlatform_FreeTierPlaylistImpl17FTPViewController : UIViewController
 - (void)sgr_creatorFired;
@@ -531,7 +543,7 @@ static NSString *creatorPictureState(UIView *root) {
 // only the title and the count (the count in a stack of its own, 314pt of label and a 56pt spacer), no add or
 // more in the row, the play button 80x48 with its 48pt disc at x=16, and LiquidGlass.gradientContainer, the
 // scrim Spotify fades in as the page scrolls. `liked` on the launch line builds it; at 3 s it is scrolled.
-static void buildLikedSongs(UIViewController *page, CGFloat W) {
+static void buildLikedSongs(UIViewController *page, UIScrollView *list, CGFloat W) {
     UIViewController *headerVC = [SPTFreeTierPlaylistEncoreHeaderViewController new];
     [page addChildViewController:headerVC];
     UIView *header = headerVC.view;
@@ -558,6 +570,20 @@ static void buildLikedSongs(UIViewController *page, CGFloat W) {
     // Loading, the block sits above the icon's slot (so the slot is the lowest child) and moves down after.
     UIView *block = box(layout, UIView.class, CGRectMake(0, 20, 386, 108.67), nil);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        BOOL checkClip = [NSProcessInfo.processInfo.arguments containsObject:@"check-clip"];
+        if (checkClip) {
+            if (!list.superview) {
+                [layout layoutIfNeeded];
+                UIView *info = veilFind(layout, @"SGRHeaderInfo");
+                HARNESS_CHECK(info.window && !info.layer.mask);
+                [page.view insertSubview:list belowSubview:header];
+                [layout setNeedsLayout];
+            }
+            list.contentOffset = CGPointMake(0, -list.adjustedContentInset.top);
+            [layout layoutIfNeeded];
+            if ([page isKindOfClass:_TtC35ListUXPlatform_FreeTierPlaylistImpl17FTPViewController.class])
+                HARNESS_CHECK(veilFind(layout, @"SGRHeaderInfo").layer.mask);
+        }
         block.frame = CGRectMake(0, 129.33, 386, 108.67);
         [layout setNeedsLayout];
         [layout layoutIfNeeded];
@@ -569,6 +595,34 @@ static void buildLikedSongs(UIViewController *page, CGFloat W) {
             [stack addObjectsFromArray:v.subviews];
         }
         NSLog(@"[harness] liked: after loading, %lu redesign blocks on the page", (unsigned long)infos);
+        if (checkClip) {
+            UIView *info = veilFind(layout, @"SGRHeaderInfo");
+            HARNESS_CHECK(info.window && !veilFind(header, @"SGRPlaylistHero"));
+            [info layoutIfNeeded];
+            HARNESS_CHECK(!info.layer.mask);
+            CGRect rest = header.frame;
+            void (^place)(CGFloat) = ^(CGFloat d) {
+                header.frame = CGRectOffset(rest, 0, -d);
+                list.contentOffset = CGPointMake(0, d - list.adjustedContentInset.top);
+            };
+            CGFloat mid = veilMidDistance(layout, place);
+            HARNESS_CHECK(mid > 0 && !info.layer.mask);
+            place(mid);
+            veilCheckBarClip(info);
+            place(0);
+            HARNESS_CHECK(!info.layer.mask);
+            if ([page isKindOfClass:_TtC35ListUXPlatform_FreeTierPlaylistImpl17FTPViewController.class]) {
+                UIWindow *window = page.view.window;
+                UIViewController *artist = [_TtC27CollectionArtist_ArtistImpl30CollectionArtistViewController new];
+                window.rootViewController = artist;
+                UITableView *table = [[UITableView alloc] initWithFrame:window.bounds];
+                table.accessibilityIdentifier = @"CollectionArtistView.tableView";
+                buildLikedSongs(artist, table, W);
+                return;
+            }
+            NSLog(@"[harness] PASS coverless playlist clips under the bar and clears at rest on FTP and CollectionArtist");
+            exit(0);
+        }
     });
     UIView *blockInner = box(box(block, UIView.class, block.bounds, nil), UIView.class, CGRectMake(0, 0, 386, 100.67), nil);
     UIView *columnStack = box(blockInner, _TtC19LegacyUI_ECMCoreKit19AutoLayoutStackView.class, CGRectMake(16, 0, 370, 100.67), nil);
@@ -692,7 +746,9 @@ static void buildLikedSongs(UIViewController *page, CGFloat W) {
             [barsCells addObject:cell];
             if (!i) { barsArt = art; barsHost = picture; }
         }
-        label(row, CGRectMake(76, 12, W - 130, 20), tracks[i][0], 16, UIColor.whiteColor, @"Track.Row.Content.Title");
+        UILabel *title = label(row, CGRectMake(76, 12, W - 130, 20), tracks[i][0], 16, UIColor.whiteColor, @"Track.Row.Content.Title");
+        if (!i && [NSProcessInfo.processInfo.arguments containsObject:@"verify-ink"])
+            verifyPageInk((id)cell, row, title);
         label(row, CGRectMake(76, 32, W - 130, 18), tracks[i][1], 14, [UIColor colorWithWhite:1 alpha:0.7], @"Track.Row.Content.Subtitle");
     }
 
@@ -826,7 +882,7 @@ static void buildLikedSongs(UIViewController *page, CGFloat W) {
     }
 
     if ([NSProcessInfo.processInfo.arguments containsObject:@"liked"]) {
-        buildLikedSongs(page, W);
+        buildLikedSongs(page, list, W);
         [self.window makeKeyAndVisible];
         return YES;
     }
@@ -868,6 +924,7 @@ static void buildLikedSongs(UIViewController *page, CGFloat W) {
     // Spotify's own big title. It is the layout's first child and as wide as the page, which is what the
     // block used to be taken for.
     BOOL mix = [NSProcessInfo.processInfo.arguments containsObject:@"mix"];
+    BOOL edges = [NSProcessInfo.processInfo.arguments containsObject:@"veil-edges"];
     UIView *cover = nil, *fullbleed = nil;
     if (mix) {
         fullbleed = box(layout, _TtC28EncoreConsumerMobile_BaseKit26HeaderFullbleedCentralView.class,
@@ -876,7 +933,7 @@ static void buildLikedSongs(UIViewController *page, CGFloat W) {
         UIView *slot = box(fullbleed, UIView.class, CGRectMake(-10, 0, W + 20, W + 20), nil);
         UIView *slotImage = box(slot, UIView.class, slot.bounds, @"Encore.ImageView");
         UIImageView *slotPicture = [[UIImageView alloc] initWithFrame:slotImage.bounds];
-        slotPicture.image = artwork();
+        slotPicture.image = edges ? veilRedStill() : artwork();
         slotPicture.contentMode = UIViewContentModeScaleAspectFill;
         [slotImage addSubview:slotPicture];
         UIView *fade = box(fullbleed, _TtC19LegacyUI_ECMCoreKit13GradientView.class, CGRectMake(0, 225, W, 86), nil);
@@ -888,7 +945,7 @@ static void buildLikedSongs(UIViewController *page, CGFloat W) {
         cover = box(layout, UIView.class, CGRectMake(round((W - 182) / 2), 68, 182, 182), @"Components.Header.UI.ArtworkImage");
         UIView *coverImage = box(cover, UIView.class, cover.bounds, @"Encore.ImageView");
         UIImageView *coverPicture = [[UIImageView alloc] initWithFrame:coverImage.bounds];
-        coverPicture.image = artwork();
+        coverPicture.image = edges ? veilRedStill() : artwork();
         coverPicture.contentMode = UIViewContentModeScaleAspectFill;
         [coverImage addSubview:coverPicture];
     }
@@ -1082,6 +1139,13 @@ static void buildLikedSongs(UIViewController *page, CGFloat W) {
                 track.frame = CGRectMake(0, height, width, 64);
                 BOOL entry = !header.superview;
                 if (entry) [page.view addSubview:header];
+                list.contentOffset = CGPointMake(0, -list.adjustedContentInset.top);
+                if (entry) {
+                    wash.frame = CGRectMake(0, 0, width, 0);
+                    [layout setNeedsLayout];
+                    [layout layoutIfNeeded];
+                    wash.frame = background.bounds;
+                }
                 [layout setNeedsLayout];
                 [layout layoutIfNeeded];
                 SGRHeaderInfo *info = (id)besideFind(header, @"SGRHeaderInfo");
@@ -1100,13 +1164,76 @@ static void buildLikedSongs(UIViewController *page, CGFloat W) {
                     HARNESS_CHECK(CGRectGetMaxY(visible) <= [track convertPoint:CGPointZero toView:header].y);
                 }
                 if (entry) {
+                    UIView *play = besideFind(info, @"SGRPlayCapsule");
+                    HARNESS_CHECK(play && !play.hidden);
+                    CGFloat restPlayY = [play convertPoint:CGPointZero toView:layout].y;
+                    CGRect restHeader = header.frame;
+                    CGRect restLayout = layout.frame, restBackground = background.frame, restBlock = block.frame;
+                    for (NSNumber *offset in @[@-60, @0, @120, @240]) {
+                        CGFloat d = offset.doubleValue;
+                        header.frame = CGRectOffset(restHeader, 0, -d);
+                        CGRect content = restLayout, container = restBackground;
+                        if (d == 240) {
+                            content.size.height -= d;
+                            container.size.height -= d;
+                            block.frame = CGRectOffset(restBlock, 0, -d);
+                        }
+                        layout.frame = content;
+                        background.frame = container;
+                        wash.frame = CGRectMake(0, 0, width, height - MIN(0, d));
+                        list.contentOffset = CGPointMake(0, d - list.adjustedContentInset.top);
+                        [layout setNeedsLayout];
+                        [layout layoutIfNeeded];
+                        [info layoutIfNeeded];
+                        HARNESS_CHECK(info.sgr_coverBeside);
+                        HARNESS_CHECK(fabs([play convertPoint:CGPointZero toView:layout].y - restPlayY) < 0.5);
+                    }
+                    CGRect restPage = page.view.bounds;
+                    void (^resize)(CGFloat, CGFloat) = ^(CGFloat w, CGFloat d) {
+                        list.contentOffset = CGPointMake(0, d - list.adjustedContentInset.top);
+                        page.view.bounds = CGRectMake(0, 0, w, restPage.size.height);
+                        header.frame = CGRectMake(0, -d, w, height);
+                        for (UIView *v in @[headerLayout, clipping, safeArea, contentContainer, contentView])
+                            v.frame = header.bounds;
+                        layout.frame = CGRectMake(0, 0, w, height - d);
+                        block.frame = CGRectOffset(restBlock, 0, -d);
+                        // The container stays at the top of the page; the plane leaves with the header.
+                        background.frame = CGRectMake(0, d, w, height - 32 - d);
+                        wash.frame = CGRectMake(0, -d, w, height);
+                        [layout setNeedsLayout];
+                        [layout layoutIfNeeded];
+                        [info layoutIfNeeded];
+                    };
+                    for (NSNumber *offset in @[@240, @250]) {
+                        resize(920, offset.doubleValue);
+                        HARNESS_CHECK(info.sgr_coverBeside);
+                        HARNESS_CHECK(fabs([play convertPoint:CGPointZero toView:layout].y - restPlayY) < 0.5);
+                    }
+                    resize(920, 0);
+                    HARNESS_CHECK(info.sgr_coverBeside);
+                    HARNESS_CHECK(CGRectContainsRect(background.bounds, [hero convertRect:hero.bounds toView:background]));
+                    CGFloat resizedPlayY = [play convertPoint:CGPointZero toView:layout].y;
+                    resize(920, 240);
+                    HARNESS_CHECK(info.sgr_coverBeside);
+                    HARNESS_CHECK(fabs([play convertPoint:CGPointZero toView:layout].y - resizedPlayY) < 0.5);
+                    resize(390, 240);
+                    HARNESS_CHECK(!info.sgr_coverBeside);
+                    checkCornerPair(page.view);
+                    resize(width, 0);
+                    page.view.bounds = restPage;
+                    HARNESS_CHECK(info.sgr_coverBeside);
                     UIImageView *picture = [hero valueForKey:@"picture"];
+                    CALayer *scrim = [hero valueForKey:@"scrim"];
+                    [hero layoutIfNeeded];
+                    HARNESS_CHECK(!hero.layer.mask && scrim.hidden);
                     HARNESS_CHECK(cover.layer.hidden && !picture.hidden);
                     SGSetEnabled(SGRKeyCoverBeside, NO);
                     [layout setNeedsLayout];
                     [layout layoutIfNeeded];
+                    checkCornerPair(page.view);
+                    [hero layoutIfNeeded];
                     HARNESS_CHECK(!info.sgr_coverBeside && !cover.layer.hidden && !cover.layer.mask);
-                    HARNESS_CHECK(picture.hidden);
+                    HARNESS_CHECK(picture.hidden && hero.layer.mask && scrim.hidden);
                     SGSetEnabled(SGRKeyCoverBeside, YES);
                 }
             }
@@ -1163,7 +1290,7 @@ static void buildLikedSongs(UIViewController *page, CGFloat W) {
         [layout setNeedsLayout];
         [layout layoutIfNeeded];
         UIView *hero = wash.subviews.firstObject;
-        UIImageView *picture = (UIImageView *)hero.subviews.firstObject;
+        UIImageView *picture = [hero valueForKey:@"picture"];
         NSLog(@"[harness] state %@: hero %@ in the plane, %@ in the window, picture %@", state,
               NSStringFromCGRect(hero.frame), NSStringFromCGRect([wash convertRect:hero.frame toView:nil]),
               [picture isKindOfClass:UIImageView.class] && picture.image ? @"drawn" : @"EMPTY");
@@ -1201,10 +1328,34 @@ static void buildLikedSongs(UIViewController *page, CGFloat W) {
     // goes up with it, as at the start of a scroll on the phone; at rest the list is at its adjusted top inset.
     // `veil-card`: the veil is drawn on the picture in Spotify's own square, which only Spotify moves.
     NSString *veil = veilMode();
-    if (veil) {
+    if (veil || edges) {
+        if (edges) {
+            header.frame = CGRectOffset(header.frame, 0, 220);
+            wash.backgroundColor = UIColor.blueColor;
+        }
         CGRect rest = header.frame;
         BOOL card = [veil isEqualToString:@"veil-card"];
         UIView *root = page.view;
+        void (^place)(CGFloat) = ^(CGFloat d) {
+            header.frame = CGRectOffset(rest, 0, -MAX(0, d));
+            list.contentOffset = CGPointMake(0, d - list.adjustedContentInset.top);
+        };
+        if (edges) {
+            HarnessWhen(@"playlist page visible", ^BOOL {
+                return sg_holdChecked && veilFind(root, @"SGRPlaylistHero").window && !veilFind(root, @"SGRFieldVeil") &&
+                       UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
+            }, ^{
+                UIView *hero = veilFind(root, @"SGRPlaylistHero");
+                for (NSNumber *d in @[@0, @90, @320]) {
+                    place(d.doubleValue);
+                    [hero layoutIfNeeded];
+                    veilCheckEdge(hero, d.integerValue, NO);
+                }
+                NSLog(@"[harness] PASS playlist veil edges: %@ at 0/90/320", mix ? @"Mix" : @"full cover");
+                exit(0);
+            });
+            return YES;
+        }
         veilRun(root, @"playlist", veil, NO, !card, 2.5, card ? ^UIView *(UIView *hero) {
             NSMutableArray<UIView *> *queue = [NSMutableArray arrayWithObject:root];
             while (queue.count) {
@@ -1214,10 +1365,7 @@ static void buildLikedSongs(UIViewController *page, CGFloat W) {
                 [queue addObjectsFromArray:v.subviews];
             }
             return nil;
-        } : nil, ^(CGFloat d) {
-            header.frame = CGRectOffset(rest, 0, -MAX(0, d));
-            list.contentOffset = CGPointMake(0, d - list.adjustedContentInset.top);
-        });
+        } : ^UIView *(UIView *hero) { return veilPictureSurface(hero); }, place);
         return YES;
     }
     for (NSUInteger i = 0; i < 3; i++) {

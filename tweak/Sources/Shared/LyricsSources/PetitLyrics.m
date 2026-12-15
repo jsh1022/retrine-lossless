@@ -122,16 +122,20 @@ static void request(SGLyricsRequestContext *context, NSDictionary *parameters, i
     SGLyricsSourceRequestIn(context, [NSURL URLWithString:@"https://p1.petitlyrics.com/api/GetPetitLyricsData.php"],
         @{@"Content-Type": @"application/x-www-form-urlencoded"}, body, ^(NSData *data, NSInteger status) {
         SGLyricsTransform(^id {
-            if (status != 200) return nil;
+            if (status != 200) { [context noteFailure:YES]; return nil; }
             NSArray *items = songs(data);
             if (!items) { [context noteFailure:YES]; return nil; }
             return transform(items);
-        }, done);
+        }, ^(id value) { if (!context.cancelled) done(value); });
     });
 }
 
 static void fetch(SGLyricsRequestContext *context, NSArray *candidates, NSUInteger index, void (^done)(SGLyricsResult *)) {
-    if (index >= MIN(candidates.count, 3u)) { done(nil); return; }
+    if (index >= MIN(candidates.count, 3u)) {
+        if (!context.failed && !context.emptyNameSearch) context.definiteMiss = YES;
+        done(nil);
+        return;
+    }
     NSDictionary *song = candidates[index];
     NSString *identifier = field(song, @"lyricsId");
     // Type 2 is a binary MHDROBJT sheet, not LRC. Like Eevee, request its

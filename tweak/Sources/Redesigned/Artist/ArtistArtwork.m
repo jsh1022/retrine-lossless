@@ -22,18 +22,22 @@ NSArray<NSString *> *SGRArtistReleaseTitles(UIView *root) {
             SGRFindByIdentifier(row, @"Components.UI.HiddenUndoButton", NULL)) return;
         NSString *subtitle = SGRFirstLabelText(SGRFindByIdentifier(row, @"RetrievalRowElementUI.Subtitle.Label", NULL));
         if (!subtitle || ![year firstMatchInString:subtitle options:0 range:NSMakeRange(0, subtitle.length)]) return;
-        UIView *titleView = SGRFindByIdentifier(row, @"EncoreConsumerMobile.View.Granular.Title", NULL);
-        if (!titleView) {
-            __block UIView *found = nil;
-            SGForEachView(row, ^(UIView *view) {
-                if (!found && [NSStringFromClass(view.class) containsString:@"TitleView"]) found = view;
-            });
-            titleView = found;
-        }
-        NSString *title = SGRFirstLabelText(titleView);
+        NSString *title = SGRArtistRowTitle(row);
         if (title.length) [titles addObject:title];
     });
     return titles.allObjects;
+}
+
+NSString *SGRArtistRowTitle(UIView *row) {
+    UIView *titleView = SGRFindByIdentifier(row, @"EncoreConsumerMobile.View.Granular.Title", NULL);
+    if (!titleView) {
+        __block UIView *found = nil;
+        SGForEachView(row, ^(UIView *view) {
+            if (!found && [NSStringFromClass(view.class) containsString:@"TitleView"]) found = view;
+        });
+        titleView = found;
+    }
+    return SGRFirstLabelText(titleView);
 }
 
 @implementation SGRArtistArtworkRequest {

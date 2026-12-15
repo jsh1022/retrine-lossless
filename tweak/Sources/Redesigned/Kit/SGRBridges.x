@@ -216,7 +216,7 @@ static BOOL publishLocalCover(void) {
 }
 
 // Brings the playing track's picture up to date with the player's state, and fetches a picture newly
-// wanted. Called on every state report and before any view read is believed, whichever comes first.
+// wanted. Called on active state reports and before any view read is believed, whichever comes first.
 static void followPlayer(BOOL force) {
     SPTPlayerTrack *track = SGPlayerState().track;
     NSString *uri = SGURIString(track.URI);
@@ -263,6 +263,17 @@ void SGRSetNowPlayingArtwork(UIImage *image, NSString *trackURI, SGRArtworkQuali
     publish(image, wanted.source, MIN(quality, SGRArtworkQualityHigh));
 }
 
+void SGRSetNowPlayingVerifiedArtwork(UIImage *image, NSString *trackURI, NSURL *sourceURL, SGRArtworkQuality quality) {
+    if (!image || !trackURI || !sourceURL || !artworkIsActive()) return;
+    followPlayer(NO);
+    if (!wanted || wanted.revision || ![trackURI isEqual:wanted.track]) return;
+    if ([wanted.source hasPrefix:@"local:"] || [wanted.source hasPrefix:@"track:"]) return;
+    NSString *digest = SGAlbumCoverImageKey(sourceURL);
+    if (!((digest && [wanted.metadataKeys containsObject:digest]) ||
+          [sourceURL.absoluteString isEqualToString:wanted.source])) return;
+    publish(image, wanted.source, MIN(quality, SGRArtworkQualityHigh));
+}
+
 UIImage *SGRNowPlayingArtwork(NSString **trackURI, NSString **identity) {
     if (trackURI) *trackURI = displayed.track;
     if (identity) *identity = displayed.identity;
@@ -275,10 +286,10 @@ UIImage *SGRNowPlayingArtwork(NSString **trackURI, NSString **identity) {
 
 @implementation SGRArtworkFollower
 - (void)playerStateDidReport:(SPTPlayerState *)state {
-    followPlayer(NO);
+    if (artworkIsActive()) followPlayer(NO);
 }
 - (void)playerStateDidChange:(SPTPlayerState *)state {
-    followPlayer(NO);
+    if (artworkIsActive()) followPlayer(NO);
 }
 @end
 
@@ -374,10 +385,12 @@ void SGRObservePlayerTransition(id owner, void (^changed)(id owner)) {
         if (NSThread.isMainThread) followPlayer(NO);
         else dispatch_async(dispatch_get_main_queue(), ^{ followPlayer(NO); });
     }];
-    [center addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
-        sg_resignedActive = YES;
-        cancelFetch();
-    }];
+    for (NSNotificationName name in @[UIApplicationWillResignActiveNotification, UIApplicationDidEnterBackgroundNotification]) {
+        [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
+            sg_resignedActive = YES;
+            cancelFetch();
+        }];
+    }
     [center addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
         sg_resignedActive = NO;
         followPlayer(YES);

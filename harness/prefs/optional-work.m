@@ -11,11 +11,13 @@
 static BOOL lowPowerOff(id self, SEL selector) { return NO; }
 static NSProcessInfoThermalState cool(id self, SEL selector) { return NSProcessInfoThermalStateNominal; }
 
+static nw_path_monitor_update_handler_t sg_pathHandler;
+static nw_path_status_t sg_pathStatus = nw_path_status_satisfied;
 void nw_path_monitor_start(nw_path_monitor_t monitor) {}
 void nw_path_monitor_set_update_handler(nw_path_monitor_t monitor, nw_path_monitor_update_handler_t handler) {
-    handler((nw_path_t)[NSObject new]);
+    sg_pathHandler = [handler copy];
 }
-nw_path_status_t nw_path_get_status(nw_path_t path) { return nw_path_status_satisfied; }
+nw_path_status_t nw_path_get_status(nw_path_t path) { return sg_pathStatus; }
 bool nw_path_is_constrained(nw_path_t path) { return false; }
 bool nw_path_is_expensive(nw_path_t path) { return false; }
 
@@ -35,6 +37,32 @@ int main(void) {
         NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
         [store removeObjectForKey:SGKeyLoadAhead];
         [store removeObjectForKey:SGKeyStock];
+        __block NSUInteger pathNotes = 0;
+        id observer = [NSNotificationCenter.defaultCenter addObserverForName:SGOptionalWorkPathChanged object:nil queue:nil usingBlock:^(NSNotification *note) {
+            pathNotes++;
+        }];
+        // Before the first monitor callback, path is unknown (not known unsatisfied), while advance work waits.
+        HARNESS_CHECK(!SGOptionalWorkPathKnownUnsatisfied());
+        HARNESS_CHECK(!SGOptionalWorkMayRun(YES));
+        HARNESS_CHECK(sg_pathHandler != nil);
+        // First update reports unsatisfied: known unsatisfied becomes YES and posts path-changed.
+        sg_pathStatus = nw_path_status_unsatisfied;
+        sg_pathHandler((nw_path_t)[NSObject new]);
+        HARNESS_CHECK(SGOptionalWorkPathKnownUnsatisfied());
+        HARNESS_CHECK(!SGOptionalWorkMayRun(YES));
+        HARNESS_CHECK(pathNotes == 1);
+        // Activatable on-demand path (satisfiable) is NOT down: playback may activate it while optional load-ahead still waits.
+        sg_pathStatus = nw_path_status_satisfiable;
+        sg_pathHandler((nw_path_t)[NSObject new]);
+        HARNESS_CHECK(!SGOptionalWorkPathKnownUnsatisfied());
+        HARNESS_CHECK(!SGOptionalWorkMayRun(YES));
+        HARNESS_CHECK(pathNotes == 2);
+        // Recovery to satisfied clears known unsatisfied and posts path-changed again.
+        sg_pathStatus = nw_path_status_satisfied;
+        sg_pathHandler((nw_path_t)[NSObject new]);
+        HARNESS_CHECK(!SGOptionalWorkPathKnownUnsatisfied());
+        HARNESS_CHECK(pathNotes == 3);
+        [NSNotificationCenter.defaultCenter removeObserver:observer];
         // Catch an exception so a reader that sends boolValue to a container fails the check instead of crashing.
         @try {
             HARNESS_CHECK(SGOptionalWorkMayRun(YES));   // unset: on

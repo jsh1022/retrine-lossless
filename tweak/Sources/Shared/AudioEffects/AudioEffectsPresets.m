@@ -40,65 +40,76 @@ static NSDictionary<NSString *, id> *currentValues(void) {
 
 #pragma mark - built in
 
-// Each built-in preset's name and what it does, in the order builtInValues reads them. Shown only, so they
-// are read in the person's language; a pick goes by its index.
-static NSArray<NSArray<NSString *> *> *builtIn(void) {
-    return @[
-        @[SGL(@"settings.audioeffects.preset.bass_boost", @"Bass boost"), SGL(@"settings.audioeffects.preset.bass_boost.subtitle", @"Bass boost at 8 dB")],
-        @[SGL(@"settings.audioeffects.preset.vocal_clarity", @"Vocal clarity"), SGL(@"settings.audioeffects.preset.vocal_clarity.subtitle", @"Equalizer on voices, a light compander")],
-        @[SGL(@"settings.audioeffects.preset.late_night", @"Late night"), SGL(@"settings.audioeffects.preset.late_night.subtitle", @"Quiet and loud evened out, less bass")],
-        @[SGL(@"settings.audioeffects.preset.concert_hall", @"Concert hall"), SGL(@"settings.audioeffects.preset.concert_hall.subtitle", @"A large hall's reverb, a wider stage")],
-        @[SGL(@"settings.audioeffects.preset.warm_analog", @"Warm analog"), SGL(@"settings.audioeffects.preset.warm_analog.subtitle", @"Tube warmth, a warm equalizer")],
-        @[SGL(@"settings.audioeffects.preset.headphone_comfort", @"Headphone comfort"), SGL(@"settings.audioeffects.preset.headphone_comfort.subtitle", @"Crossfeed, a softer top")],
-        @[SGL(@"settings.audioeffects.preset.wide_stereo", @"Wide stereo"), SGL(@"settings.audioeffects.preset.wide_stereo.subtitle", @"Stereo widening")],
-    ];
+@implementation SGDSPFactoryPreset {
+    NSDictionary *_values;
+}
+- (instancetype)initWithID:(NSString *)identifier title:(NSString *)title detail:(NSString *)detail values:(NSDictionary *)values {
+    if ((self = [super init])) {
+        _identifier = identifier;
+        _title = title;
+        _detail = detail;
+        _values = values;
+    }
+    return self;
+}
+- (NSDictionary *)valuesKeepingGraphicEQFrom:(NSDictionary *)source {
+    NSMutableDictionary *values = [_values mutableCopy];
+    for (NSString *key in source) {
+        if ([SGDSPEffectOf(key) isEqualToString:SGKeyDSPGraphicEq]) values[key] = source[key];
+    }
+    return values;
+}
+@end
+
+static SGDSPFactoryPreset *factory(NSString *identifier, NSString *title, NSString *detail, NSDictionary *values) {
+    return [[SGDSPFactoryPreset alloc] initWithID:identifier title:title detail:detail values:values];
 }
 
 // The equalizer presets by their place in SGDSPEqualizerPresetNames, whose names are translated.
 enum { kEqualizerVocal = 4, kEqualizerWarm = 5 };
 
-static NSDictionary<NSString *, id> *builtInValues(NSInteger index) {
-    switch (index) {
-        case 0: return @{SGKeyDSPBass: @YES, SGKeyDSPBassGain: @8};
-        case 1: return @{SGKeyDSPEqualizer: @YES, SGKeyDSPEqualizerGains: SGDSPEqualizerPreset(kEqualizerVocal),
-                         SGKeyDSPCompander: @YES, SGKeyDSPCompanderGains: @[@0, @0.2, @0.3, @0.3, @0.3, @0.2, @0]};
+NSArray<SGDSPFactoryPreset *> *SGDSPFactoryPresets(void) {
+    static NSArray *catalog;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        catalog = @[
+        factory(@"bass_boost", SGL(@"settings.audioeffects.preset.bass_boost", @"Bass boost"), SGL(@"settings.audioeffects.preset.bass_boost.subtitle", @"Bass boost at 8 dB"),
+                @{SGKeyDSPBass: @YES, SGKeyDSPBassGain: @8}),
+        factory(@"vocal_clarity", SGL(@"settings.audioeffects.preset.vocal_clarity", @"Vocal clarity"), SGL(@"settings.audioeffects.preset.vocal_clarity.subtitle", @"Equalizer on voices, a light compander"),
+                @{SGKeyDSPEqualizer: @YES, SGKeyDSPEqualizerGains: SGDSPEqualizerPreset(kEqualizerVocal),
+                  SGKeyDSPCompander: @YES, SGKeyDSPCompanderGains: @[@0, @0.2, @0.3, @0.3, @0.3, @0.2, @0]}),
         // The compander over 0 lifts the quiet parts and holds the loud ones; the gain brings the level back.
-        case 2: return @{SGKeyDSPCompander: @YES, SGKeyDSPCompanderGains: @[@0.6, @0.7, @0.8, @0.8, @0.8, @0.7, @0.6],
+        factory(@"late_night", SGL(@"settings.audioeffects.preset.late_night", @"Late night"), SGL(@"settings.audioeffects.preset.late_night.subtitle", @"Quiet and loud evened out, less bass"),
+                    @{SGKeyDSPCompander: @YES, SGKeyDSPCompanderGains: @[@0.6, @0.7, @0.8, @0.8, @0.8, @0.7, @0.6],
                          SGKeyDSPCompanderTime: @0.3, SGKeyDSPEqualizer: @YES,
                          SGKeyDSPEqualizerGains: @[@-6, @-5, @-4, @-2, @-1, @0, @0, @0, @0, @0, @0, @0, @-1, @-2, @-2],
-                         SGKeyDSPPostGain: @3, SGKeyDSPLimiterThreshold: @-3};
-        case 3: return @{SGKeyDSPReverb: @YES, SGKeyDSPReverbPreset: @7, SGKeyDSPReverbAmount: @40,
-                         SGKeyDSPStereoWide: @YES, SGKeyDSPStereoWideLevel: @65};
-        case 4: return @{SGKeyDSPTube: @YES, SGKeyDSPTubeDrive: @6, SGKeyDSPEqualizer: @YES, SGKeyDSPEqualizerGains: SGDSPEqualizerPreset(kEqualizerWarm)};
-        case 5: return @{SGKeyDSPCrossfeed: @YES, SGKeyDSPCrossfeedMode: @2, SGKeyDSPEqualizer: @YES,
-                         SGKeyDSPEqualizerGains: @[@0, @0, @0, @0, @0, @0, @0, @0, @0, @0, @-1, @-2, @-2, @-3, @-3]};
-        case 6: return @{SGKeyDSPStereoWide: @YES, SGKeyDSPStereoWideLevel: @75};
+                         SGKeyDSPPostGain: @3, SGKeyDSPLimiterThreshold: @-3}),
+        factory(@"concert_hall", SGL(@"settings.audioeffects.preset.concert_hall", @"Concert hall"), SGL(@"settings.audioeffects.preset.concert_hall.subtitle", @"A large hall's reverb, a wider stage"),
+                @{SGKeyDSPReverb: @YES, SGKeyDSPReverbPreset: @7, SGKeyDSPReverbAmount: @40,
+                  SGKeyDSPStereoWide: @YES, SGKeyDSPStereoWideLevel: @65}),
+        factory(@"warm_analog", SGL(@"settings.audioeffects.preset.warm_analog", @"Warm analog"), SGL(@"settings.audioeffects.preset.warm_analog.subtitle", @"Tube warmth, a warm equalizer"),
+                @{SGKeyDSPTube: @YES, SGKeyDSPTubeDrive: @6, SGKeyDSPEqualizer: @YES, SGKeyDSPEqualizerGains: SGDSPEqualizerPreset(kEqualizerWarm)}),
+        factory(@"headphone_comfort", SGL(@"settings.audioeffects.preset.headphone_comfort", @"Headphone comfort"), SGL(@"settings.audioeffects.preset.headphone_comfort.subtitle", @"Crossfeed, a softer top"),
+                @{SGKeyDSPCrossfeed: @YES, SGKeyDSPCrossfeedMode: @2, SGKeyDSPEqualizer: @YES,
+                  SGKeyDSPEqualizerGains: @[@0, @0, @0, @0, @0, @0, @0, @0, @0, @0, @-1, @-2, @-2, @-3, @-3]}),
+        factory(@"wide_stereo", SGL(@"settings.audioeffects.preset.wide_stereo", @"Wide stereo"), SGL(@"settings.audioeffects.preset.wide_stereo.subtitle", @"Stereo widening"),
+                @{SGKeyDSPStereoWide: @YES, SGKeyDSPStereoWideLevel: @75}),
+        ];
+    });
+    return catalog;
+}
+
+SGDSPFactoryPreset *SGDSPFactoryPresetWithID(NSString *identifier) {
+    for (SGDSPFactoryPreset *preset in SGDSPFactoryPresets()) {
+        if ([preset.identifier isEqual:identifier]) return preset;
     }
     return nil;
 }
 
-NSArray<NSString *> *SGDSPBuiltInPresetNames(void) {
-    NSMutableArray<NSString *> *names = [NSMutableArray array];
-    for (NSArray<NSString *> *preset in builtIn()) [names addObject:preset[0]];
-    return names;
-}
-
-NSString *SGDSPBuiltInPresetDetail(NSInteger index) {
-    NSArray<NSArray<NSString *> *> *all = builtIn();
-    return index >= 0 && index < (NSInteger)all.count ? all[(NSUInteger)index][1] : nil;
-}
-
 void SGDSPLoadBuiltInPreset(NSInteger index) {
-    NSDictionary<NSString *, id> *values = builtInValues(index);
-    if (!values) return;
-    NSMutableDictionary<NSString *, id> *kept = [NSMutableDictionary dictionary];
-    NSDictionary<NSString *, id> *now = currentValues();
-    for (NSString *key in now) {
-        if ([SGDSPEffectOf(key) isEqualToString:SGKeyDSPGraphicEq]) kept[key] = now[key];
-    }
-    SGDSPResetAll();
-    for (NSString *key in kept) setValue(key, kept[key]);
-    for (NSString *key in values) setValue(key, values[key]);
+    NSArray<SGDSPFactoryPreset *> *catalog = SGDSPFactoryPresets();
+    if (index < 0 || (NSUInteger)index >= catalog.count) return;
+    SGDSPApplyValues([catalog[(NSUInteger)index] valuesKeepingGraphicEQFrom:currentValues()]);
     turnOn();
 }
 
@@ -159,10 +170,10 @@ BOOL SGDSPLoadUserPreset(NSString *name) {
 }
 
 void SGDSPDeleteUserPreset(NSString *name) {
+    SGAutoEqDetachUserPreset(name);
     NSMutableDictionary *presets = [userPresets() mutableCopy];
     [presets removeObjectForKey:name];
     [store() setObject:presets forKey:SGKeyDSPUserPresets];
-    SGAutoEqPresetDeleted(name);
 }
 
 #pragma mark - preset files

@@ -378,6 +378,15 @@ SGModRow *SGSpicyLyricsKeyRow(void) { return nil; }
 void SGLrcLibSearch(NSString *title, NSString *artist, NSInteger seconds, void (^done)(NSArray<NSDictionary *> *records)) {
     if (done) done(nil);
 }
+SGLyricsRequestContext *SGAlsongSearch(NSString *title, NSString *artist, NSInteger seconds, void (^done)(NSArray<NSDictionary *> *records)) {
+    if (done) done(nil);
+    return nil;
+}
+NSString *SGAlsongSearchTitle(NSString *title) { return title; }
+void SGLyricsPickAlsong(NSString *trackID, NSString *identifier, BOOL (^current)(void), void (^done)(BOOL pinned)) {
+    if (done) done(NO);
+}
+BOOL SGLyricsPinIsAlsong(NSString *trackID) { return NO; }
 
 // Imported LRC files (LocalLyrics.m): none in the harness.
 #import "Shared/LocalFiles/LocalLyrics.h"
@@ -421,6 +430,10 @@ void SGRShownTitleRestyle(void) {
     if (restyle) restyle();
 }
 void SGRShownTitleSlide(CGFloat slide) {}
+BOOL SGRPlayerTitleSetVideoSwitch(UIControl *control, BOOL videoActive, BOOL (^onTap)(void)) { return NO; }
+void SGRPlayerTitleSetFloatingObserver(void (^observer)(void)) {}
+void SGRPlayerTitleBindDJ(UIView *footerHost, UIView *djHolder, void (^place)(void)) {}
+BOOL SGRPlayerTitleDJSlotRectIn(UIView *host, CGRect *rectOut) { if (rectOut) *rectOut = CGRectNull; return NO; }
 
 // Speed and pitch: a number the harness keeps, with no audio behind it.
 static double sg_speed = 1, sg_speedBeforeHold;
@@ -566,11 +579,14 @@ __weak UIView *SGRHarnessWatchedMore;
 void SGRPlayerMenuWatch(UIView *button) { SGRHarnessWatchedMore = button; }
 UIMenu *SGRPlayerLyricsHoldMenu(UIView *glyph) { return nil; }
 void SGRPlayerMenuInTitleRow(UIView *title) {}
+BOOL SGRPlayerMenuAvailableIn(UIWindow *window) { return NO; }
+void SGRPlayerMenuSetChaptersProvider(UIControl *(^live)(void), BOOL (^fire)(void)) {}
 
 // PlayerState.x's playback location: this device plays. The audio quality badge (Shared/Player/AudioQuality.x) is built
 // here, and reads Spotify's report of the file it plays from the state's playbackQuality, which the harness sets.
 NSNotificationName const SGPlayerPlaybackLocationDidChangeNotification = @"harness.playbackLocation";
 BOOL SGPlayerPlaybackIsLocal(void) { return YES; }
+BOOL SGPlayerPlaybackIsRemote(void) { return NO; }
 static char kQualityKey;
 @implementation SPTPlayerState (HarnessQuality)
 - (id)playbackQuality { return objc_getAssociatedObject(self, &kQualityKey); }

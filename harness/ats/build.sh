@@ -16,8 +16,9 @@
 set -e
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
+. "$ROOT/scripts/local-root.sh"
 BUILD="$HERE/build"
-IPA=${IPA:-$(ls "$ROOT"/ipa/*.ipa 2>/dev/null | head -1)}
+IPA=${IPA:-$(retrine_find_ipa "$ROOT" || true)}
 [ -n "$IPA" ] || { echo "no decrypted IPA: put one in ipa/ or pass IPA=path.ipa" >&2; exit 1; }
 
 APP_DIR=$(unzip -Z1 "$IPA" | grep -oE '^Payload/[^/]+\.app/' | sort -u | head -1)

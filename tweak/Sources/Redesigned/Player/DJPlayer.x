@@ -22,8 +22,10 @@
 #import "Player.h"
 
 static const CGFloat kSkipGlyphSize = 32, kFooterGlyphSize = 20;
-// Where the four footer glyphs sit, as parts of the footer's width: Lyrics, Connect, Queue, the DJ button.
+// Four footer slots when DJ stays in the footer (speaking / page open / no title slot), and three normal
+// player slots (PlayerFooter.x) when the DJ button relocates to PlayerTitle.x's auxiliary slot.
 static const CGFloat kSlots[4] = {0.2, 0.4, 0.6, 0.8};
+static const CGFloat kRelocatedSlots[3] = {0.216, 0.5, 0.784};
 // The DJ button's blue disc is 48pt, a good deal more than the glyphs beside it; drawn this much of that.
 static const CGFloat kDJButtonScale = 0.88;
 static char kPrevKey, kNextKey, kPlayKey, kGlyphKey;
@@ -135,21 +137,95 @@ static void drawDJButton(UIView *host, UIView *djHolder) {
 
 #pragma mark the row
 
+// What the footer's pass found, for placing the row again when PlayerTitle.x's auxiliary slot changes.
+@interface SGRDJFooterParts : NSObject
+@property (nonatomic, weak) UIView *djHolder, *connectHolder, *connectGlyph, *shareHolder;
+@property (nonatomic, weak) SGRGlyphButton *lyrics, *queue;
+@end
+@implementation SGRDJFooterParts
+@end
+static char kPartsKey;
+
+// The row's places: the ordinary player's three while the DJ button stands in PlayerTitle.x's auxiliary slot, else the
+// four. Positions and the DJ button's drawing only, never the footer's rhythm, so PlayerTitle.x may ask for it from
+// inside a layout pass without moving what it measured.
+static void placeSlots(UIView *host) {
+    SGRDJFooterParts *parts = objc_getAssociatedObject(host, &kPartsKey);
+    if (!parts) return;
+    CGFloat width = host.bounds.size.width, middleY = CGRectGetMidY(host.bounds);
+    BOOL rtl = host.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+    UIView *djHolder = parts.djHolder;
+    CGRect slotInHost = CGRectNull;
+    BOOL relocated = djHolder && SGRPlayerTitleDJSlotRectIn(host, &slotInHost);
+    CGFloat (^slot)(NSUInteger) = ^CGFloat(NSUInteger i) {
+        CGFloat share = relocated ? kRelocatedSlots[i] : kSlots[i];
+        return round(width * (rtl ? 1 - share : share));
+    };
+
+    CGPoint lyricsAt = CGPointMake(slot(0), middleY), queueAt = CGPointMake(slot(2), middleY);
+    if (parts.lyrics && !CGPointEqualToPoint(parts.lyrics.center, lyricsAt)) parts.lyrics.center = lyricsAt;
+    UIView *connectHolder = parts.connectHolder, *glyph = parts.connectGlyph;
+    if (connectHolder && glyph) {
+        CGFloat from = untransformedX(connectHolder, glyph, CGPointMake(CGRectGetMidX(glyph.bounds), CGRectGetMidY(glyph.bounds)));
+        placeHolder(connectHolder, from, slot(1), 1);
+    }
+    if (parts.queue && !CGPointEqualToPoint(parts.queue.center, queueAt)) parts.queue.center = queueAt;
+
+    // Connect's view reaches a long way to the right of its glyph, and the share holder sits under the button,
+    // so the DJ's goes above both, or they would take its touches.
+    if (!djHolder) return;
+    if (relocated) {
+        CGPoint target = CGPointMake(CGRectGetMidX(slotInHost), CGRectGetMidY(slotInHost));
+        CGFloat scale = SGEnabled(SGRKeyPlayerMusicIcons) ? 1.0 : kDJButtonScale;
+        CGAffineTransform transform = CGAffineTransformMake(scale, 0, 0, scale,
+                                                            round(target.x - djHolder.center.x),
+                                                            round(target.y - djHolder.center.y));
+        if (!CGAffineTransformEqualToTransform(djHolder.transform, transform)) djHolder.transform = transform;
+    } else {
+        placeHolder(djHolder, djHolder.center.x, slot(3), kDJButtonScale);
+    }
+    NSArray<UIView *> *order = host.subviews;
+    NSUInteger djAt = [order indexOfObject:djHolder];
+    for (UIView *below in @[connectHolder ?: djHolder, parts.shareHolder ?: djHolder]) {
+        if (djAt < [order indexOfObject:below]) {
+            [host bringSubviewToFront:djHolder];
+            break;
+        }
+    }
+    drawDJButton(host, djHolder);
+}
+
 static void styleFooter(UIViewController *unit) {
     UIView *host = unit.viewIfLoaded;
     if (!host || host.bounds.size.width < 100) return;
     // Laid out again when Music app icons is flipped on the Player page (SGRKeyPlayerMusicIcons): Connect follows it
     // through SGRPlayerConnectGlyphIn, Lyrics and Queue through SGRPlayerFooterGlyph, the DJ button through drawDJButton.
     SGRPlayerWatchLook(host);
-    CGFloat width = host.bounds.size.width, middleY = CGRectGetMidY(host.bounds);
-    BOOL rtl = host.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
-    CGFloat (^slot)(NSUInteger) = ^CGFloat(NSUInteger i) { return round(width * (rtl ? 1 - kSlots[i] : kSlots[i])); };
+    SGRDJFooterParts *parts = objc_getAssociatedObject(host, &kPartsKey);
+    if (!parts) {
+        parts = [SGRDJFooterParts new];
+        objc_setAssociatedObject(host, &kPartsKey, parts, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+
+    UIView *dj = SGRFindByIdentifier(host, @"Components.UI.NeffleButtonNowPlayingContainerView", &kDJKey);
+    UIView *djHolder = holderIn(host, dj);
+    parts.djHolder = djHolder;
+    __weak UIView *weakHost = host;
+    if (djHolder) {
+        SGRPlayerTitleBindDJ(host, djHolder, ^{
+            UIView *strongHost = weakHost;
+            if (strongHost) placeSlots(strongHost);
+        });
+    } else {
+        SGRPlayerTitleBindDJ(nil, nil, nil);
+    }
 
     // No share button; its holder goes too, since a view that takes touches swallows them with nothing on it. Spotify
     // gives both their alpha back after the footer lays out, which the disc over them hid and the waveform does not, so
-    // both are masked away too (SGRBlankView), and the DJ button goes above the holder (below).
+    // both are masked away too (SGRBlankView), and the DJ button goes above the holder (placeSlots).
     UIView *share = SGRFindByIdentifier(host, @"ShareButtonNowPlayingView", &kShareKey);
     UIView *shareHolder = holderIn(host, share);
+    parts.shareHolder = shareHolder;
     SGRVanish(share);
     SGRBlankView(share);
     SGRVanish(shareHolder);
@@ -157,50 +233,33 @@ static void styleFooter(UIViewController *unit) {
 
     SGRGlyphButton *lyrics = SGRPlayerLyricsGlyphIn(host);
     lyrics.bounds = CGRectMake(0, 0, 44, 44);
-    lyrics.center = CGPointMake(slot(0), middleY);
+    parts.lyrics = lyrics;
     SGRPlayerLyricsChanged();
 
-    // Connect: the glyph alone, its device name gone, at the second place; left where Spotify put it until the glyph has a size.
+    // Connect: the glyph alone, its device name gone; left where Spotify put it until the glyph has a size.
     UIView *connect = SGRFindByIdentifier(host, @"Components.ConnectButtonOutputSwitcher", &kConnectKey);
     UIView *connectHolder = holderIn(host, connect);
     UIView *glyph = SGRPlayerConnectGlyphIn(host, connect);
-    if (connectHolder && glyph) {
-        CGFloat from = untransformedX(connectHolder, glyph, CGPointMake(CGRectGetMidX(glyph.bounds), CGRectGetMidY(glyph.bounds)));
-        placeHolder(connectHolder, from, slot(1), 1);
-        // Its view reaches far to the right of the glyph, over Queue and the DJ button: touches only over the glyph.
-        SGRPlayerCoverConnect(connectHolder, glyph);
-    }
+    parts.connectHolder = connectHolder;
+    parts.connectGlyph = glyph;
+    // Its view reaches far to the right of the glyph, over Queue and the DJ button: touches only over the glyph.
+    if (connectHolder && glyph) SGRPlayerCoverConnect(connectHolder, glyph);
 
     SGRGlyphButton *queue = glyphButtonIn(host, &kQueueKey, @"list.bullet", @"Queue", SGRPrimary(), ^{
         SGOpenSpotifyURI([NSURL URLWithString:@"spotify:now-playing:queue"]);
     });
     queue.bounds = CGRectMake(0, 0, 44, 44);
-    queue.center = CGPointMake(slot(2), middleY);
+    parts.queue = queue;
     SGRPlayerFooterGlyph(queue, @"queue");
 
-    // The DJ button at the last place. Connect's view reaches a long way to the right of its glyph, and the share
-    // holder sits under the button, so the DJ's goes above both, or they would take its touches.
-    UIView *dj = SGRFindByIdentifier(host, @"Components.UI.NeffleButtonNowPlayingContainerView", &kDJKey);
-    UIView *djHolder = holderIn(host, dj);
-    if (djHolder) {
-        placeHolder(djHolder, djHolder.center.x, slot(3), kDJButtonScale);
-        NSArray<UIView *> *order = host.subviews;
-        NSUInteger djAt = [order indexOfObject:djHolder];
-        for (UIView *below in @[connectHolder ?: djHolder, shareHolder ?: djHolder]) {
-            if (djAt < [order indexOfObject:below]) {
-                [host bringSubviewToFront:djHolder];
-                break;
-            }
-        }
-        drawDJButton(host, djHolder);
-    }
-
+    // Lowered first, so the DJ slot is measured against where the row is drawn.
     SGRPlayerLowerRow(host);
+    placeSlots(host);
 
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        SGLog(@"AI DJ player: footer %.0f wide, lyrics %.0f, connect %@ to %.0f, queue %.0f, DJ %@ to %.0f, share %@", width, slot(0),
-              glyph ? @"glyph" : @"button", slot(1), slot(2), djHolder ? @"found" : @"not found", slot(3), share ? @"gone" : @"not found");
+        SGLog(@"AI DJ player: footer %.0f wide, lyrics %.0f, connect %@, queue %.0f, DJ %@, share %@", host.bounds.size.width,
+              lyrics.center.x, glyph ? @"glyph" : @"button", queue.center.x, djHolder ? @"found" : @"not found", share ? @"gone" : @"not found");
     });
 }
 

@@ -3,6 +3,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import <stdatomic.h>
 #import "Shared/Lossless/SGPCMReplacement.h"
+#import "Shared/Lossless/SGLossless.h"
 
 // SpeedPitch.x reads the player for its clock away from 1x; the harness has no player.
 void *SGPlayerState(void) { return NULL; }
@@ -12,14 +13,18 @@ void SGSpeedPitchSongValuesChanged(NSString *control) {}
 
 static int failures;
 static SGPreparedPCM *asset;
-static atomic_uint_fast64_t decoded, selected, stageFrames, badSamples, lastSourceEnd;
+static atomic_uint_fast64_t decoded, selected, stageFrames, badSamples, lastSourceEnd, invalidations;
 static atomic_bool mute;
 static float expectedFirst;
 static BOOL replacedBlock;
 static AudioUnit output, mixer, converter;
-static uint64_t stallEpoch, stallSelected;
+static AudioUnit output2, mixer2, converter2;
+static atomic_uint l01SilentWakes, l01SoundWakes, l01HandoffWakes;
+static atomic_uint_fast64_t l01WokeLife;
+static uint64_t stallEpoch, stallSelected, silenceInvalidations;
 static atomic_bool sawMutedReplacement, heardAfterMute;
 static uint64_t djToken;
+static void onSourceInvalidated(void) { atomic_fetch_add(&invalidations, 1); }
 static void monitorDJ(AudioUnitRenderActionFlags *flags, UInt32 frames, AudioBufferList *data) {
     if (!replacedBlock) return;
     BOOL silent = YES;
@@ -240,50 +245,174 @@ static void realTests(void) {
         });
     });
     later(3.3,^{
-        uint64_t epoch=SGPlayerSourceEpoch();
+        expect(atomic_load(&invalidations)==0,"no observer work before invalidation observer registration");
+        SGPlayerSetSourceInvalidatedObserver(onSourceInvalidated);
+        uint64_t epoch=SGPlayerSourceEpoch(), before=atomic_load(&invalidations);
         expect(SGPCMReplacementInstall(asset,output,epoch,0,0),"re-arm current occurrence");
         SGPlayerInvalidateSource(); // the playback owner must do this on seek/skip, even on the same URI
         expect(!SGPCMReplacementInstall(asset,output,epoch,0,0),"seek/repeat generation rejects late preparation");
+        later(0.1,^{expect(atomic_load(&invalidations)==before+1,"bare invalidation delivers coalesced observer signal");});
     });
     later(3.8,^{
         SGPCMReplacementCancel();
+        uint64_t before=atomic_load(&invalidations);
         check(AudioOutputUnitStop(output),"pause original output");
         uint64_t d=atomic_load(&decoded);
-        later(0.2,^{expect(atomic_load(&decoded)==d,"pause stops native decoder advancement");});
+        later(0.2,^{
+            expect(atomic_load(&decoded)==d,"pause stops native decoder advancement");
+            expect(atomic_load(&invalidations)>before,"output stop delivers invalidation signal");
+        });
     });
     later(4.2,^{
         check(AudioOutputUnitStart(output),"resume original output");
         expect(SGPCMReplacementInstall(asset,output,SGPlayerSourceEpoch(),0,0),"re-arm after output restart");
-        stallEpoch=SGPlayerSourceEpoch();
-        atomic_store(&mute,true);
-    });
-    later(4.6,^{
-        uint64_t at=atomic_load(&selected);
-        expect(SGPlayerSourceEpoch()!=stallEpoch,"native stall invalidates the recording/frame anchor");
-        later(0.2,^{
-            expect(atomic_load(&selected)==at,"native silent/stalled spans cannot be replaced");
-            stallSelected=atomic_load(&selected);
-            atomic_store(&mute,false);
-            // Recovery follows the actual unmute, not an absolute timer that
-            // can overtake this callback when the simulator's main queue stalls.
-            later(0.2,^{
-                expect(atomic_load(&selected)==stallSelected,"native recovery cannot reuse the pre-stall anchor");
-                uint64_t epoch=SGPlayerSourceEpoch();
-                AudioStreamBasicDescription format={44100,kAudioFormatLinearPCM,kAudioFormatFlagsNativeFloatPacked|kAudioFormatFlagIsNonInterleaved,4,1,4,2,32,0};
-                check(AudioUnitSetProperty(output,kAudioUnitProperty_StreamFormat,kAudioUnitScope_Input,0,&format,sizeof format),"format notification");
-                expect(SGPlayerSourceEpoch()!=epoch,"format notification invalidates prepared source");
-                later(0.5,^{
-                    uint64_t epoch=SGPlayerSourceEpoch();
-                    check(AudioComponentInstanceDispose(mixer),"dispose mixer during running output"); mixer=NULL;
-                    expect(SGPlayerSourceEpoch()!=epoch,"mixer disposal invalidates source");
-                    later(0.5,^{
-                        SGPCMReplacementCancel(); SGPlayerSetStage(NULL); SGPlayerSetSourceSelector(NULL);
-                        AudioOutputUnitStop(output); AudioComponentInstanceDispose(output); AudioComponentInstanceDispose(converter);
-                        printf("RESULT failures=%d nativeFrames=%llu replacementFrames=%llu stageFrames=%llu\n",failures,
-                            (unsigned long long)atomic_load(&decoded),(unsigned long long)atomic_load(&selected),
-                            (unsigned long long)atomic_load(&stageFrames)); fflush(stdout);
-                        if (failures) HARNESS_FAIL(@"RESULT failures=%d", failures);
-                        exit(0);
+        later(0.3,^{
+            stallEpoch=SGPlayerSourceEpoch();
+            silenceInvalidations=atomic_load(&invalidations);
+            atomic_store(&mute,true);
+            later(0.3,^{
+                uint64_t at=atomic_load(&selected), afterSilence=atomic_load(&invalidations);
+                expect(SGPlayerSourceEpoch()!=stallEpoch,"native stall invalidates the recording/frame anchor");
+                expect(SGPlayerSourceSilent(),"sustained silence marks source silent");
+                expect(afterSilence==silenceInvalidations+1,"sustained silence delivers one invalidation, not per-slice storm");
+                // Bare invalidation during sustained silence must advance epoch without clearing silent state
+                // or triggering silence re-entry on subsequent silent pulls.
+                uint64_t beforeBareSilentEpoch=SGPlayerSourceEpoch();
+                SGPlayerInvalidateSource();
+                expect(SGPlayerSourceEpoch()==beforeBareSilentEpoch+1,"bare invalidation during silence advances epoch immediately");
+                expect(SGPlayerSourceSilent(),"bare invalidation during silence keeps source silent");
+                later(0.2,^{
+                    uint64_t afterBareSilent=atomic_load(&invalidations);
+                    expect(atomic_load(&selected)==at,"native silent/stalled spans cannot be replaced");
+                    expect(SGPlayerSourceSilent() && afterBareSilent==afterSilence+1,"continued silence after bare invalidation causes zero extra wakeups");
+                    stallSelected=atomic_load(&selected);
+                    uint64_t silentEpoch=SGPlayerSourceEpoch();
+                    atomic_store(&mute,false);
+                    // Recovery follows the actual unmute, not an absolute timer that
+                    // can overtake this callback when the simulator's main queue stalls.
+                    later(0.2,^{
+                        expect(atomic_load(&selected)==stallSelected,"native recovery cannot reuse the pre-stall anchor");
+                        expect(!SGPlayerSourceSilent() && SGPlayerSourceEpoch()!=silentEpoch,"sound return clears silent state and advances epoch");
+                        expect(atomic_load(&invalidations)==afterBareSilent+1,"sound return delivers one recovery invalidation");
+                        uint64_t epoch=SGPlayerSourceEpoch(), beforeFormat=atomic_load(&invalidations);
+                        AudioStreamBasicDescription format={44100,kAudioFormatLinearPCM,kAudioFormatFlagsNativeFloatPacked|kAudioFormatFlagIsNonInterleaved,4,1,4,2,32,0};
+                        check(AudioUnitSetProperty(output,kAudioUnitProperty_StreamFormat,kAudioUnitScope_Input,0,&format,sizeof format),"format notification");
+                        expect(SGPlayerSourceEpoch()!=epoch,"format notification invalidates prepared source");
+                        later(0.5,^{
+                            expect(atomic_load(&invalidations)>beforeFormat,"format notification delivers invalidation signal");
+                            uint64_t epoch=SGPlayerSourceEpoch(), beforeDispose=atomic_load(&invalidations);
+                            check(AudioComponentInstanceDispose(mixer),"dispose mixer during running output"); mixer=NULL;
+                            expect(SGPlayerSourceEpoch()!=epoch,"mixer disposal invalidates source");
+                            later(0.5,^{
+                                expect(atomic_load(&invalidations)>beforeDispose,"mixer disposal delivers invalidation signal");
+                                uint64_t beforeSelector=atomic_load(&invalidations);
+                                SGPCMReplacementCancel(); SGPlayerSetStage(NULL); SGPlayerSetSourceSelector(NULL);
+                                later(0.1,^{
+                                    expect(atomic_load(&invalidations)>beforeSelector,"selector removal delivers invalidation signal");
+                                    SGPlayerSetSourceInvalidatedObserver(NULL);
+                                    uint64_t afterDisable=atomic_load(&invalidations);
+                                    SGPlayerInvalidateSource();
+                                    later(0.1,^{
+                                        expect(atomic_load(&invalidations)==afterDisable,"disabled observer receives no invalidation work");
+                                        // L-01: real first-slice classification, unrelated unit disposal, and selected-output handoff.
+                                        AudioStreamBasicDescription fmt={44100,kAudioFormatLinearPCM,kAudioFormatFlagsNativeFloatPacked|kAudioFormatFlagIsNonInterleaved,4,1,4,2,32,0};
+                                        UInt32 sl=4096;
+                                        mixer=make(kAudioUnitType_Mixer,kAudioUnitSubType_MultiChannelMixer);
+                                        check(AudioUnitSetProperty(mixer,kAudioUnitProperty_StreamFormat,kAudioUnitScope_Input,0,&fmt,sizeof fmt),"l01 mixer in");
+                                        check(AudioUnitSetProperty(mixer,kAudioUnitProperty_StreamFormat,kAudioUnitScope_Output,0,&fmt,sizeof fmt),"l01 mixer out");
+                                        check(AudioUnitSetProperty(mixer,kAudioUnitProperty_MaximumFramesPerSlice,kAudioUnitScope_Global,0,&sl,sizeof sl),"l01 mixer slice");
+                                        AudioUnitConnection c1={converter,0,0}, c2={mixer,0,0};
+                                        check(AudioUnitSetProperty(mixer,kAudioUnitProperty_MakeConnection,kAudioUnitScope_Input,0,&c1,sizeof c1),"l01 connect converter");
+                                        check(AudioUnitInitialize(mixer),"l01 init mixer");
+                                        atomic_store(&mute,true);
+                                        check(AudioUnitSetProperty(output,kAudioUnitProperty_MakeConnection,kAudioUnitScope_Input,0,&c2,sizeof c2),"l01 connect mixer");
+                                        later(0.15,^{
+                                            // Feature off / no observer: source stays Unknown (no classifier work).
+                                            expect(SGPlayerSourceStatus(NULL)==SGPlayerSourceStateUnknown,"unobserved running source stays Unknown");
+                                            uint64_t lifeA=0;
+                                            SGPlayerSourceState stA=SGLosslessObserveSource(&lifeA,^BOOL(uint64_t l){
+                                                atomic_fetch_add(&l01SilentWakes,1);
+                                                return YES;
+                                            });
+                                            expect(stA==SGPlayerSourceStateUnknown || stA==SGPlayerSourceStateSilent,"cold silent observe returns Unknown or Silent");
+                                            later(0.2,^{
+                                                expect(atomic_load(&l01SilentWakes)==0,"cold silent first slice does not wake");
+                                                // Silent -> Sounding must not fire first-sounding wake.
+                                                atomic_store(&mute,false);
+                                                later(0.2,^{
+                                                    expect(atomic_load(&l01SilentWakes)==0,"Silent -> Sounding does not fire first-sounding wake");
+                                                    SGLosslessStopObservingSource();
+                                                    expect(SGPlayerSourceStatus(NULL)==SGPlayerSourceStateUnknown,"dropping all interest resets classification to Unknown");
+                                                    // Real first slice during observer registration: Unknown -> Sounding wakes once.
+                                                    uint64_t lifeB=0;
+                                                    SGPlayerSourceState stB=SGLosslessObserveSource(&lifeB,^BOOL(uint64_t l){
+                                                        atomic_fetch_add(&l01SoundWakes,1);
+                                                        atomic_store(&l01WokeLife,l);
+                                                        return YES;
+                                                    });
+                                                    later(0.25,^{
+                                                        uint64_t curLife=0;
+                                                        SGPlayerSourceState curSt=SGPlayerSourceStatus(&curLife);
+                                                        expect(curSt==SGPlayerSourceStateSounding && curLife==lifeB,"first sounding slice classifies Sounding on same lifetime");
+                                                        expect(stB==SGPlayerSourceStateSounding || (atomic_load(&l01SoundWakes)==1 && atomic_load(&l01WokeLife)==lifeB),"Unknown -> Sounding wakes observer exactly once (or observed synchronously)");
+                                                        // Unrelated unit disposal must NOT reset classification or lifetime.
+                                                        AudioUnit unrelated=make(kAudioUnitType_Mixer,kAudioUnitSubType_MultiChannelMixer);
+                                                        check(AudioComponentInstanceDispose(unrelated),"dispose unrelated mixer");
+                                                        uint64_t afterUnrelatedLife=0;
+                                                        expect(SGPlayerSourceStatus(&afterUnrelatedLife)==SGPlayerSourceStateSounding && afterUnrelatedLife==lifeB,"unrelated unit disposal preserves classification and lifetime");
+                                                        // Selected-output handoff: pending wait on output must not wake for output2.
+                                                        SGLosslessStopObservingSource();
+                                                        check(AudioOutputUnitStop(output),"stop output before handoff wait");
+                                                        uint64_t oldLife=0;
+                                                        SGPlayerSourceState stD=SGLosslessObserveSource(&oldLife,^BOOL(uint64_t l){
+                                                            atomic_fetch_add(&l01HandoffWakes,1);
+                                                            return YES;
+                                                        });
+                                                        expect(stD==SGPlayerSourceStateUnknown,"stopped output starts Unknown under wait");
+                                                        converter2=make(kAudioUnitType_FormatConverter,kAudioUnitSubType_AUConverter);
+                                                        mixer2=make(kAudioUnitType_Mixer,kAudioUnitSubType_MultiChannelMixer);
+                                                        output2=make(kAudioUnitType_Output,kAudioUnitSubType_RemoteIO);
+                                                        AURenderCallbackStruct cb2={original,NULL};
+                                                        check(AudioUnitSetProperty(converter2,kAudioUnitProperty_SetRenderCallback,kAudioUnitScope_Input,0,&cb2,sizeof cb2),"handoff cb2");
+                                                        AudioUnit u2[]={converter2,mixer2,output2};
+                                                        for(int i=0;i<3;++i){
+                                                            check(AudioUnitSetProperty(u2[i],kAudioUnitProperty_StreamFormat,kAudioUnitScope_Input,0,&fmt,sizeof fmt),"handoff fmt in");
+                                                            if(i<2) check(AudioUnitSetProperty(u2[i],kAudioUnitProperty_StreamFormat,kAudioUnitScope_Output,0,&fmt,sizeof fmt),"handoff fmt out");
+                                                            check(AudioUnitSetProperty(u2[i],kAudioUnitProperty_MaximumFramesPerSlice,kAudioUnitScope_Global,0,&sl,sizeof sl),"handoff slice");
+                                                        }
+                                                        AudioUnitConnection d1={converter2,0,0}, d2={mixer2,0,0};
+                                                        check(AudioUnitSetProperty(mixer2,kAudioUnitProperty_MakeConnection,kAudioUnitScope_Input,0,&d1,sizeof d1),"handoff connect conv2");
+                                                        check(AudioUnitSetProperty(output2,kAudioUnitProperty_MakeConnection,kAudioUnitScope_Input,0,&d2,sizeof d2),"handoff connect mix2");
+                                                        for(int i=0;i<3;++i) check(AudioUnitInitialize(u2[i]),"handoff init2");
+                                                        check(AudioOutputUnitStart(output2),"handoff start2");
+                                                        later(0.25,^{
+                                                            expect(SGPlayerMusicOutput()==output2,"handoff selected output2");
+                                                            uint64_t newLife=0;
+                                                            (void)SGPlayerSourceStatus(&newLife);
+                                                            expect(newLife>oldLife,"selected-output handoff advances source lifetime");
+                                                            expect(atomic_load(&l01HandoffWakes)==0,"obsolete wait from old output does not wake for new source");
+                                                            SGLosslessStopObservingSource();
+                                                            AudioOutputUnitStop(output2);
+                                                            AudioComponentInstanceDispose(output2);
+                                                            AudioComponentInstanceDispose(mixer2);
+                                                            AudioComponentInstanceDispose(converter2);
+                                                            AudioComponentInstanceDispose(output);
+                                                            AudioComponentInstanceDispose(mixer);
+                                                            AudioComponentInstanceDispose(converter);
+                                                            printf("RESULT failures=%d nativeFrames=%llu replacementFrames=%llu stageFrames=%llu invalidations=%llu\n",failures,
+                                                                (unsigned long long)atomic_load(&decoded),(unsigned long long)atomic_load(&selected),
+                                                                (unsigned long long)atomic_load(&stageFrames),(unsigned long long)atomic_load(&invalidations)); fflush(stdout);
+                                                            if (failures) HARNESS_FAIL(@"RESULT failures=%d", failures);
+                                                            exit(0);
+                                                        });
+                                                    });
+                                                });
+                                            });
+                                        });
+                                    });
+                                });
+                            });
+                        });
                     });
                 });
             });

@@ -423,13 +423,75 @@ NSDictionary *SAPJournalTrackDictionary(SAPTrack *record, double moment) { // п
     if (record->errors.count) value[@"errors"] = [record->errors copy];
     return value;
 }
+static SAPTrack *snapshotTrack(SAPTrack *source) {
+    SAPTrack *copy = [SAPTrack new];
+    copy->uri = [source->uri copy];
+    copy->entity = [source->entity copy];
+    copy->lastSource = [source->lastSource copy];
+    copy->state = source->state;
+    copy->videoState = source->videoState;
+    copy->progress = source->progress;
+    copy->maxProgress = source->maxProgress;
+    copy->observations = source->observations;
+    copy->rowQueries = source->rowQueries;
+    copy->addRequests = source->addRequests;
+    copy->removeRequests = source->removeRequests;
+    copy->seen = source->seen;
+    copy->legacyState = source->legacyState;
+    copy->legacyAt = source->legacyAt;
+    copy->iconAt = source->iconAt;
+    copy->wireAt = source->wireAt;
+    copy->uiStatus = source->uiStatus;
+    copy->firstSeen = source->firstSeen;
+    copy->lastSeen = source->lastSeen;
+    copy->lastChange = source->lastChange;
+    copy->enteredState = source->enteredState;
+    copy->lastProgressAt = source->lastProgressAt;
+    copy->requestedAt = source->requestedAt;
+    copy->requestError = source->requestError;
+    copy->nativeError = [source->nativeError copy];
+    copy->nativeKeyAt = source->nativeKeyAt;
+    copy->nativeDownloadAt = source->nativeDownloadAt;
+    copy->nativeEvents = source->nativeEvents.count ? (NSMutableArray *)[source->nativeEvents copy] : nil;
+    copy->history = (NSMutableArray *)[source->history copy];
+    copy->errors = source->errors.count ? (NSMutableArray *)[source->errors copy] : nil;
+    copy->timeInState = (NSMutableDictionary *)[source->timeInState copy];
+    return copy;
+}
 NSDictionary *SAPJournalReport(void) {
     SAPJournalSetup();
     double moment = rightNow();
-    NSUInteger pending = 0;
     os_unfair_lock_lock(&SAPJournalStateStorage.lock);
-    NSDictionary *counts = SAPJournalStateCountsLocked(&pending);
-    NSArray *sorted = [SAPJournalStateStorage.tracks.allValues sortedArrayUsingComparator:^NSComparisonResult(SAPTrack *a, SAPTrack *b) {
+    NSMutableArray<SAPTrack *> *tracks = [NSMutableArray arrayWithCapacity:SAPJournalStateStorage.tracks.count];
+    for (SAPTrack *record in SAPJournalStateStorage.tracks.objectEnumerator) [tracks addObject:snapshotTrack(record)];
+    NSString *focusedURI = [SAPJournalStateStorage.focusedURI copy] ?: @"";
+    NSArray *transportEvents = [SAPJournalStateStorage.transportEvents copy];
+    NSArray *actionEvents = [SAPJournalStateStorage.actionEvents copy];
+    double journalStarted = SAPJournalStateStorage.journalStarted;
+    BOOL subscribed = SAPJournalStateStorage.subscribed;
+    NSDictionary *session = SAPJournalStateStorage.session ? [SAPJournalStateStorage.session copy] : @{};
+    NSArray *sessionHistory = [SAPJournalStateStorage.sessionHistory copy];
+    NSDictionary *entities = [[NSDictionary alloc] initWithDictionary:SAPJournalStateStorage.entities copyItems:YES];
+    NSArray *entityEvents = [SAPJournalStateStorage.entityEvents copy];
+    NSDictionary *totalProgress = [SAPJournalStateStorage.totalProgress copy] ?: @{};
+    NSArray *totalProgressSamples = [SAPJournalStateStorage.totalProgressSamples copy];
+    NSDictionary *snapshots = [SAPJournalStateStorage.snapshots copy];
+    NSArray *errorEvents = [SAPJournalStateStorage.errorEvents copy];
+    NSArray *contextAddedEvents = [SAPJournalStateStorage.contextAddedEvents copy];
+    NSDictionary *methodCalls = [SAPJournalStateStorage.methodCalls copy];
+    NSArray *transitions = [SAPJournalStateStorage.transitions copy];
+    NSArray *unanswered = [SAPJournalStateStorage.unanswered copy];
+    NSArray *outstandingKeys = [[SAPJournalStateStorage.outstanding allKeys] copy];
+    os_unfair_lock_unlock(&SAPJournalStateStorage.lock);
+
+    NSMutableDictionary *counts = [NSMutableDictionary dictionary];
+    NSUInteger pending = 0;
+    for (SAPTrack *record in tracks) {
+        NSString *name = record->seen ? SAPJournalItemStateName(record->state) : @"unseen";
+        counts[name] = @([counts[name] unsignedIntegerValue] + 1);
+        if (record->seen && pendingState(record->state)) pending++;
+    }
+    NSArray<SAPTrack *> *sorted = [tracks sortedArrayUsingComparator:^NSComparisonResult(SAPTrack *a, SAPTrack *b) {
         NSUInteger left = priorityOf(a), right = priorityOf(b);
         if (left != right) return left < right ? NSOrderedAscending : NSOrderedDescending;
         return a->lastChange > b->lastChange ? NSOrderedAscending : a->lastChange < b->lastChange ? NSOrderedDescending : NSOrderedSame;
@@ -445,34 +507,32 @@ NSDictionary *SAPJournalReport(void) {
         [list addObject:value];
         if ([value[@"stalled"] boolValue] && stalled.count < 40) [stalled addObject:value[@"uri"]];
     }
-    NSDictionary *report = @{
+    return @{
         @"native_error_observer":SAPNativeErrorLogReport(),
         @"player_trace":SAPPlayerTraceReport(),
         @"player_trace_sink_dropped":@(atomic_load(&SAPJournalStateStorage.playerTraceSinkDropped)),
         @"diagnostics_enabled":@(SAPDiagnosticsEnabled()),
-        @"journal_version": @6,@"focused_uri":SAPJournalStateStorage.focusedURI?:@"",@"transport_events":[SAPJournalStateStorage.transportEvents copy],
-        @"action_events":[SAPJournalStateStorage.actionEvents copy],@"action_log_file":@"PixieActions.log",
+        @"journal_version": @6,@"focused_uri":focusedURI,@"transport_events":transportEvents,
+        @"action_events":actionEvents,@"action_log_file":@"PixieActions.log",
         @"generated_at": stamp(moment) ?: @0,
-        @"journal_age_seconds": @(round(moment - SAPJournalStateStorage.journalStarted)),
-        @"caller_available": @(atomic_load(&SAPJournalStateStorage.callerAvailable)), @"subscribed": @(SAPJournalStateStorage.subscribed),
-        @"tracked_tracks": @(SAPJournalStateStorage.tracks.count), @"reported_tracks": @(list.count),
+        @"journal_age_seconds": @(round(moment - journalStarted)),
+        @"caller_available": @(atomic_load(&SAPJournalStateStorage.callerAvailable)), @"subscribed": @(subscribed),
+        @"tracked_tracks": @(tracks.count), @"reported_tracks": @(list.count),
         @"requested_tracks": @(requested), @"add_errors": @(withAddError),
         @"requested_tracks_scope":@"Unique tracks with an observed entity request or AddDownload in this journal; native synchronization can also occur without these observations",
         @"pending_tracks": @(pending), @"state_counts": counts,
-        @"session": SAPJournalStateStorage.session ? [SAPJournalStateStorage.session copy] : @{}, @"session_history": [SAPJournalStateStorage.sessionHistory copy],
-        @"entities": [[NSDictionary alloc] initWithDictionary:SAPJournalStateStorage.entities copyItems:YES], @"entity_events": [SAPJournalStateStorage.entityEvents copy],
-        @"total_progress": SAPJournalStateStorage.totalProgress ?: @{}, @"total_progress_samples": [SAPJournalStateStorage.totalProgressSamples copy],
-        @"snapshots": [SAPJournalStateStorage.snapshots copy], @"core_errors": [SAPJournalStateStorage.errorEvents copy],
-        @"context_added": [SAPJournalStateStorage.contextAddedEvents copy], @"method_calls": [SAPJournalStateStorage.methodCalls copy],
-        @"stalled_tracks": stalled, @"recent_transitions": [SAPJournalStateStorage.transitions copy],
-        @"unanswered_calls": [SAPJournalStateStorage.unanswered copy], @"outstanding_calls": [[SAPJournalStateStorage.outstanding allKeys] copy],
+        @"session": session, @"session_history": sessionHistory,
+        @"entities": entities, @"entity_events": entityEvents,
+        @"total_progress": totalProgress, @"total_progress_samples": totalProgressSamples,
+        @"snapshots": snapshots, @"core_errors": errorEvents,
+        @"context_added": contextAddedEvents, @"method_calls": methodCalls,
+        @"stalled_tracks": stalled, @"recent_transitions": transitions,
+        @"unanswered_calls": unanswered, @"outstanding_calls": outstandingKeys,
         @"log_file": @"SpotifyAudioProbeJournal.log",
         @"tracks": list,
         @"note": SAPL(@"settings.pixie.journal.correlation",
                  @"Offline core errors contain no URI (Error{code}; see analysis/offline-esperanto-service.md), so errors are associated with tracks by timestamp and marked as correlated.")
     };
-    os_unfair_lock_unlock(&SAPJournalStateStorage.lock);
-    return report;
 }
 #ifdef SAP_TESTING
 void SAPJournalDrainForTesting(void) { SAPJournalSetup(); dispatch_sync(SAPJournalStateStorage.journal, ^{}); }

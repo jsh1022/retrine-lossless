@@ -17,13 +17,14 @@ static inline NSString *SGRPlayerLineTranslation(SGKaraokeLine *line, BOOL trans
     return translation.length ? translation : nil;
 }
 
-// Whether the line takes the place of Spotify's own lyric preview under the cover: while the line is on
-// (`lineOn`), in a player taller than it is wide (`portrait`),
-// with synced lines of its own for the playing track (`syncedLines`), the preview is hidden and the line, with its
-// translation, is placed as if the preview were not there. Else the preview shows as Spotify has it and the line
-// stands down while it does: a track the line has nothing to show for keeps Spotify's lyrics.
-static inline BOOL SGRPlayerLineTakesPreview(BOOL lineOn, BOOL portrait, BOOL syncedLines) {
-    return lineOn && portrait && syncedLines;
+// Whether Spotify's own lyric preview under the cover is hidden, in a player taller than it is wide (`portrait`).
+// With the line off (`lineOn`) always: the room under the cover stays empty, as the Music app keeps it, and the cover
+// keeps its whole square there. With the line on, while it has synced lines of its own for the playing track
+// (`syncedLines`): the line, with its translation, is placed as if the preview were not there. Else the preview shows
+// as Spotify has it and the line stands down while it does: a track the line has nothing to show for keeps Spotify's
+// lyrics.
+static inline BOOL SGRPlayerHidesPreview(BOOL lineOn, BOOL portrait, BOOL syncedLines) {
+    return portrait && (!lineOn || syncedLines);
 }
 
 // Prefer both lyric rows to the translation; the cover floor is reserved by the caller.
@@ -35,6 +36,7 @@ static inline NSInteger SGRPlayerCompactRows(CGFloat available, CGFloat row, CGF
 // Geometry owned by the portrait cover layout; CGRectNull for unknown cover hierarchies.
 CGRect SGRPlayerNormalCover(UIView *host, UIView *tilt, CGFloat maxSide);
 void SGRPlayerReserveCover(UIView *tilt, CGFloat side);
+BOOL SGRPlayerReservingCover(void);
 // A retained, empty floating strip applies to the player's pages, not just
 // whichever page is crossing the middle of the pager during a skip.
 void SGRPlayerEmptyStripIn(UIView *host);
@@ -52,7 +54,7 @@ static inline NSArray<UIView *> *SGRPlayerPreviewsToGiveBack(NSHashTable<UIView 
     return all;
 }
 
-// Off until switched on, read at launch, as the Music app keeps the room under its cover empty; the Player page's
+// Off until switched on, read at launch, as the Music app keeps the room under its cover empty (SGRPlayerHidesPreview); the Player page's
 // Controls section has its row (PlayerSettings.m).
 #define SGRKeyPlayerLyricLine @"spotifyglass.redesign.player.lyricLine"
 BOOL SGRPlayerLyricLineOn(void);

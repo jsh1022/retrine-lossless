@@ -25,10 +25,10 @@ static char kCapsuleGlassKey, kMirrorGlassKey;
 
 // The glyph Spotify's button draws: an image view of the button's own size that nothing hidden is in the
 // way of. `side` is the size to match, 0 for any image view that is showing.
-static UIImageView *glyphIn(UIView *button, CGFloat side) {
+static UIImageView *glyphIn(UIView *button, CGFloat side, UIImageView *excluding) {
     __block UIImageView *glyph = nil;
     SGForEachView(button, ^(UIView *v) {
-        if (glyph || ![v isKindOfClass:UIImageView.class] || !((UIImageView *)v).image) return;
+        if (glyph || v == excluding || ![v isKindOfClass:UIImageView.class] || !((UIImageView *)v).image) return;
         if (side > 0 && (fabs(v.bounds.size.width - side) > 2 || fabs(v.bounds.size.height - side) > 2)) return;
         for (UIView *up = v; up && up != button; up = up.superview) {
             if (up.hidden || up.alpha <= 0.01) return;
@@ -113,6 +113,10 @@ static const CGFloat kDisabledAlpha = 0.4;
 static CGFloat enabledAlpha(UIControl *mirror) {
     return mirror.accessibilityTraits & UIAccessibilityTraitNotEnabled ? kDisabledAlpha : 1;
 }
+static void refreshAfterTap(dispatch_block_t refresh) {
+    for (NSNumber *delay in @[@0.3, @1.0])
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), refresh);
+}
 // `drawn` nil: the caller dims what it draws itself, from enabledAlpha.
 static void takeEnabled(UIControl *mirror, UIView *source, NSArray<UIView *> *drawn) {
     BOOL enabled = SGRSourceEnabled(source);
@@ -174,7 +178,7 @@ static void takeEnabled(UIControl *mirror, UIView *source, NSArray<UIView *> *dr
 - (CGFloat)sgr_width {
     UIFont *font = _title.font ?: capsuleFont();
     if (_fitWidth > 0 && [font isEqual:_fitFont]) return _fitWidth;
-    NSDictionary<NSString *, NSSet<NSString *> *> *spotify = SGRSpotifyControlWords();
+    NSDictionary<NSString *, NSSet<NSString *> *> *spotify = self.wordOnly ? nil : SGRSpotifyControlWords();
     NSMutableSet<NSString *> *words = [NSMutableSet setWithSet:_words ?: [NSSet set]];
     for (NSString *key in @[@"AccessibilityPlay", @"AccessibilityPause"]) {
         if (spotify[key]) [words unionSet:spotify[key]];
@@ -182,7 +186,7 @@ static void takeEnabled(UIControl *mirror, UIView *source, NSArray<UIView *> *dr
     CGFloat widest = 0;
     for (NSString *word in words) widest = MAX(widest, ceil([word sizeWithAttributes:@{NSFontAttributeName: font}].width));
     _fitFont = font;
-    _fitWidth = kCapsuleLead + kGlyphSide + widest + kCapsuleTrail;
+    _fitWidth = (self.wordOnly ? kCapsuleTrail : kCapsuleLead + kGlyphSide) + widest + kCapsuleTrail;
     return _fitWidth;
 }
 
@@ -212,8 +216,20 @@ static void takeEnabled(UIControl *mirror, UIView *source, NSArray<UIView *> *dr
         CGSize text = _title.bounds.size;
         _title.frame = CGRectMake(CGRectGetMaxX(_glyph.frame), round((bounds.size.height - text.height) / 2),
                                   MAX(0, bounds.size.width - kCapsuleTrail - CGRectGetMaxX(_glyph.frame)), text.height);
+        if (self.wordOnly) _title.frame = CGRectMake(0, _title.frame.origin.y, bounds.size.width, text.height);
     }
     [self sgr_cut];
+}
+
+- (void)setWordOnly:(BOOL)wordOnly {
+    if (_wordOnly == wordOnly) return;
+    _wordOnly = _glyph.hidden = wordOnly;
+    _source = nil;
+    _glyph.image = _takenGlyph = nil;
+    _title.text = self.accessibilityLabel = nil;
+    _title.textAlignment = wordOnly ? NSTextAlignmentCenter : NSTextAlignmentNatural;
+    _fitWidth = 0;
+    [self setNeedsLayout];
 }
 
 - (void)setFillColor:(UIColor *)fillColor {
@@ -297,7 +313,7 @@ static void takeEnabled(UIControl *mirror, UIView *source, NSArray<UIView *> *dr
     // The disc is as tall as the button, not always as wide: Liked Songs' is 80x48 with the 48pt disc at
     // x=16 (trees/continuous/1.txt, 2026-09-18), and matched by width the capsule drew no glyph at all.
     CGSize size = source.bounds.size;
-    UIImageView *glyph = glyphIn(source, MIN(size.width, size.height));
+    UIImageView *glyph = glyphIn(source, MIN(size.width, size.height), nil);
 
     UIFont *font = capsuleFont();
     if (![_title.font isEqual:font]) {
@@ -339,7 +355,7 @@ static void takeEnabled(UIControl *mirror, UIView *source, NSArray<UIView *> *dr
         __weak SGRPlayCapsule *weakSelf = self;
         __weak UIView *weakSource = source;
         SGRObserveImage(glyph, ^(UIImageView *view) {
-            if (weakSelf && weakSource) [weakSelf feedFrom:weakSource];
+            if (weakSource && weakSelf.source == weakSource) [weakSelf feedFrom:weakSource];
         });
     }
 }
@@ -355,6 +371,11 @@ static void takeEnabled(UIControl *mirror, UIView *source, NSArray<UIView *> *dr
 - (void)sgr_tap {
     [self feedFrom:self.source];
     SGRActivate(self.source);
+    if (self.wordOnly) {
+        [self feedFrom:self.source];
+        __weak SGRPlayCapsule *weak = self;
+        refreshAfterTap(^{ if (weak.wordOnly) [weak feedFrom:weak.source]; });
+    }
 }
 
 @end
@@ -395,6 +416,19 @@ static BOOL indicatorOn(UIView *button, BOOL *found) {
 @end
 
 static void claimPinnedMore(SGRMirrorButton *button);
+static NSHashTable *sg_mirrorBackgroundedScenes;
+
+static id mirrorWindowScene(UIWindow *window) {
+    return [window respondsToSelector:@selector(windowScene)] ? window.windowScene : nil;
+}
+
+static BOOL mirrorSceneBackgrounded(UIView *view) {
+    id scene = mirrorWindowScene(view.window);
+    if (!scene) return NO;
+    if ([sg_mirrorBackgroundedScenes containsObject:scene]) return YES;
+    return [scene respondsToSelector:@selector(activationState)] &&
+        [(UIWindowScene *)scene activationState] == UISceneActivationStateBackground;
+}
 
 @implementation SGRMirrorButton {
     UIImageView *_glyph;
@@ -409,6 +443,7 @@ static void claimPinnedMore(SGRMirrorButton *button);
     BOOL _downloadInactive;
     BOOL _downloadWatching;
     BOOL _downloadPaused;
+    BOOL _downloadSnapNext;
     NSHashTable *_downloadScrolls;
     // A two-state glyph drawn for Spotify (add-to, readState): 1 on, 0 off, -1 none drawn.
     NSInteger _stateShown;
@@ -431,6 +466,8 @@ static void claimPinnedMore(SGRMirrorButton *button);
     for (NSNotificationName name in @[UIApplicationWillResignActiveNotification, UIApplicationDidEnterBackgroundNotification])
         [center addObserver:self selector:@selector(sgr_downloadResigned) name:name object:nil];
     [center addObserver:self selector:@selector(sgr_downloadBecameActive) name:UIApplicationDidBecomeActiveNotification object:nil];
+    for (NSNotificationName name in @[UISceneDidEnterBackgroundNotification, UISceneWillEnterForegroundNotification, UISceneDidActivateNotification])
+        [center addObserver:self selector:@selector(sgr_downloadSceneChanged:) name:name object:nil];
     return self;
 }
 
@@ -482,8 +519,11 @@ static void claimPinnedMore(SGRMirrorButton *button);
     [super didMoveToWindow];
     // Read again on the way in -- the state may have moved on while the page was away -- and not at all
     // while out of the window.
-    if (!_downloadPaused && [self sgr_downloadVisible] && self.source && (_download || _stateShown >= 0 || self.readState))
+    if (!_downloadPaused && [self sgr_downloadVisible] && self.source && (_download || _stateShown >= 0 || self.readState)) {
+        _downloadSnapNext = YES;
         [self feedFrom:self.source];
+        _downloadSnapNext = NO;
+    }
     [self sgr_updateDownloadTimer];
 }
 
@@ -492,6 +532,19 @@ static void claimPinnedMore(SGRMirrorButton *button);
         [scroll removeObserver:self forKeyPath:@"contentOffset" context:&_downloadScrolls];
     [_downloadTimer invalidate];
     [NSNotificationCenter.defaultCenter removeObserver:self];
+}
+
+- (BOOL)sgr_reconcileDownloadOnReveal {
+    UIApplication *app = UIApplication.sharedApplication;
+    if (!app || app.applicationState == UIApplicationStateActive) _downloadInactive = NO;
+    id scene = mirrorWindowScene(self.window);
+    if (scene) [sg_mirrorBackgroundedScenes removeObject:scene];
+    if (!self.source || ![self sgr_downloadVisible]) return NO;
+    _downloadPaused = NO;
+    _downloadSnapNext = YES;
+    [self feedFrom:self.source];
+    _downloadSnapNext = NO;
+    return YES;
 }
 
 // Shows Spotify's download state; YES when `source` is a download button.
@@ -511,11 +564,13 @@ static void claimPinnedMore(SGRMirrorButton *button);
         _download.bounds = _glyph.bounds;
         _download.center = _glyph.center;
         _download.alpha = _glyph.alpha;
+        __weak SGRMirrorButton *weakSelf = self;
+        _download.beforeReveal = ^BOOL { return [weakSelf sgr_reconcileDownloadOnReveal]; };
         [self addSubview:_download];
     }
     _download.hidden = NO;
     _glyph.hidden = YES;
-    [_download showState:state progress:progress animated:YES];
+    [_download showState:state progress:progress animated:!_downloadSnapNext];
 
     NSString *word = source.accessibilityLabel ?: wordIn(source);
     if (word && ![self.accessibilityLabel isEqualToString:word]) self.accessibilityLabel = word;
@@ -557,15 +612,11 @@ static UIImage *savedDisc(void) {
     return disc;
 }
 
-// Draws `offImage`, or `onImage` (a symbol in the accent color), switching between them in place: a symbol turns into a
-// symbol, anything else crossfades. A bitmap drawn in the accent (savedDisc) is put in again when it is another one, as the
-// accent changes with the state unchanged: the tint does not reach it.
-- (void)sgr_showOn:(BOOL)on off:(UIImage *)offImage on:(UIImage *)onImage source:(UIView *)source {
-    UIImage *shown = on ? onImage : offImage;
-    if (_stateShown == on && !shown.isSymbolImage && _glyph.image != shown) _glyph.image = shown;
+// The source may replace its artwork without changing state.
+- (void)sgr_showOn:(BOOL)on image:(UIImage *)image tint:(UIColor *)tint source:(UIView *)source {
+    if (_stateShown == on && ![_glyph.image isEqual:image]) _glyph.image = image;
     if (_stateShown != on) {
-        UIImage *image = shown;
-        BOOL animated = _stateShown >= 0 && self.window && !SGRReduceMotion();
+        BOOL animated = !_downloadSnapNext && _stateShown >= 0 && self.window && !SGRReduceMotion();
         BOOL first = _stateShown < 0;
         _stateShown = on;
         _takenGlyph = nil;
@@ -579,10 +630,10 @@ static UIImage *savedDisc(void) {
         } else {
             _glyph.image = image;
         }
-        // On is saved or followed, in the accent color, as downloaded is.
-        _glyph.tintColor = on ? SGRAccent() : SGRPrimary();
         if (first) [self setNeedsLayout];
     }
+    UIColor *color = tint ?: (on ? SGRAccent() : SGRPrimary());
+    if (![_glyph.tintColor isEqual:color]) _glyph.tintColor = color;
     NSString *word = source.accessibilityLabel ?: wordIn(source);
     if (word && ![self.accessibilityLabel isEqualToString:word]) self.accessibilityLabel = word;
     // Nothing is laid out when it changes from elsewhere (the ⋯ sheet), so it is read again as download is.
@@ -596,7 +647,7 @@ static UIImage *savedDisc(void) {
         _stateShown = -1;
         return NO;
     }
-    [self sgr_showOn:added off:[UIImage systemImageNamed:@"plus"] on:savedDisc() source:source];
+    [self sgr_showOn:added image:added ? savedDisc() : [UIImage systemImageNamed:@"plus"] tint:nil source:source];
     return YES;
 }
 
@@ -618,7 +669,9 @@ static UIImage *savedDisc(void) {
 }
 
 - (BOOL)sgr_downloadVisible {
-    if (!self.window || _downloadInactive || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return NO;
+    UIApplication *app = UIApplication.sharedApplication;
+    if (!self.window || _downloadInactive || mirrorSceneBackgrounded(self) ||
+        (app && app.applicationState != UIApplicationStateActive)) return NO;
     for (UIView *view = self; view; view = view.superview)
         if (view.hidden || view.alpha <= 0.01) return NO;
     return SGRViewInViewport(self, SGRSettledPlayerRect(self.window));
@@ -638,6 +691,16 @@ static UIImage *savedDisc(void) {
 - (void)sgr_downloadBecameActive {
     _downloadInactive = NO;
     [self sgr_updateDownloadTimer];
+}
+
+- (void)sgr_downloadSceneChanged:(NSNotification *)note {
+    id scene = note.object;
+    if (!scene) return;
+    if (!sg_mirrorBackgroundedScenes) sg_mirrorBackgroundedScenes = [NSHashTable weakObjectsHashTable];
+    BOOL backgrounded = [note.name isEqualToString:UISceneDidEnterBackgroundNotification];
+    if (backgrounded) [sg_mirrorBackgroundedScenes addObject:scene];
+    else [sg_mirrorBackgroundedScenes removeObject:scene];
+    if (mirrorWindowScene(self.window) == scene) [self sgr_updateDownloadTimer];
 }
 
 - (void)sgr_updateDownloadTimer {
@@ -660,7 +723,9 @@ static UIImage *savedDisc(void) {
     }
     if (_downloadPaused) {
         _downloadPaused = NO;
+        _downloadSnapNext = YES;
         [self feedFrom:self.source];
+        _downloadSnapNext = NO;
         // The refreshed state may select a different polling interval.
         interval = _downloadInterval;
         if (!interval) return;
@@ -686,14 +751,38 @@ static UIImage *savedDisc(void) {
 // The glyph is taken as Spotify drew it, color and all: the shuffle button turns its own glyph the accent
 // color while shuffle is on, and a copy rendered as a template would lose that.
 - (void)feedFrom:(UIView *)source {
-    if (!source) return;
+    if (_source != source || !source) {
+        _stateShown = -1;
+        self.accessibilityValue = nil;
+        self.accessibilityTraits &= ~UIAccessibilityTraitSelected;
+    }
     _source = source;
+    if (!source) {
+        _glyph.image = _takenGlyph = nil;
+        self.accessibilityLabel = nil;
+        [self sgr_followDownload:0];
+        return;
+    }
     takeEnabled(self, source, @[_glyph, _download ?: _glyph]);
 
+    if ([source.accessibilityIdentifier isEqual:@"Components.UI.NotificationButton"] && [source isKindOfClass:UIControl.class]) {
+        BOOL selected = ((UIControl *)source).selected;
+        UIButton *button = [source isKindOfClass:UIButton.class] ? (UIButton *)source : nil;
+        UIImage *image = button.currentImage;
+        // UIButton's managed image view can still display the previous state's art until its layout pass.
+        UIImageView *glyph = image ? nil : glyphIn(source, 0, button.imageView);
+        image = image ?: (glyph.highlighted ? glyph.highlightedImage : nil) ?: glyph.image;
+        [self sgr_showOn:selected image:image ?: [UIImage systemImageNamed:selected ? @"bell.fill" : @"bell"]
+                    tint:image ? (glyph ?: source).tintColor : nil source:source];
+        self.accessibilityValue = source.accessibilityValue;
+        if (selected) self.accessibilityTraits |= UIAccessibilityTraitSelected;
+        else self.accessibilityTraits &= ~UIAccessibilityTraitSelected;
+        return;
+    }
     if (self.readState) {
         BOOL on = NO;
-        if (self.readState(&on)) [self sgr_showOn:on off:[UIImage systemImageNamed:self.stateOffSymbol]
-                                                  on:[UIImage systemImageNamed:self.stateOnSymbol] source:source];
+        if (self.readState(&on)) [self sgr_showOn:on image:[UIImage systemImageNamed:on ? self.stateOnSymbol : self.stateOffSymbol]
+                                             tint:nil source:source];
         else [self sgr_followDownload:2];
         BOOL known = _stateShown >= 0;
         if (_glyph.hidden == known) _glyph.hidden = !known;
@@ -707,7 +796,7 @@ static UIImage *savedDisc(void) {
     if ([self sgr_feedDownloadFrom:source]) return;
     if ([self sgr_feedAddToFrom:source]) return;
 
-    UIImageView *glyph = glyphIn(source, 0);
+    UIImageView *glyph = glyphIn(source, 0, nil);
     NSString *word = source.accessibilityLabel ?: wordIn(source);
     if (word && ![self.accessibilityLabel isEqualToString:word]) self.accessibilityLabel = word;
     // A button that says "on" with its dot is drawn in our colors, on and off. One expected to have a dot
@@ -742,7 +831,7 @@ static UIImage *savedDisc(void) {
         __weak SGRMirrorButton *weakSelf = self;
         __weak UIView *weakSource = source;
         SGRObserveImage(glyph, ^(UIImageView *view) {
-            if (weakSelf && weakSource) [weakSelf feedFrom:weakSource];
+            if (weakSource && weakSelf.source == weakSource) [weakSelf feedFrom:weakSource];
         });
     }
 }
@@ -779,12 +868,10 @@ static UIImage *savedDisc(void) {
     // the button again a moment later, which also moves the watch onto whatever label it ended up with. The
     // same goes for shuffle's dot and a download's state, which change with no image or word to watch.
     __weak SGRMirrorButton *weakSelf = self;
-    for (NSNumber *delay in @[@0.3, @1.0]) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            SGRMirrorButton *button = weakSelf;
-            if (button.source) [button feedFrom:button.source];
-        });
-    }
+    refreshAfterTap(^{
+        SGRMirrorButton *button = weakSelf;
+        if (button.source) [button feedFrom:button.source];
+    });
 }
 
 @end
@@ -870,7 +957,7 @@ static void placeInCorner(UIView *page, UIView *button, CGFloat along) {
     UINavigationBar *bar = shownBarOver(page);
     CGFloat y = space.safeAreaInsets.top;
     if (bar) y = [page convertPoint:CGPointZero fromView:bar].y;
-    else if (window) y = [page convertPoint:CGPointMake(0, y) fromView:nil].y;
+    else if (window) y = MAX(0, [page convertPoint:CGPointMake(0, y) fromView:nil].y);
     CGRect frame = CGRectMake(x, y, side, side);
     if (!CGRectIsEmpty(frame) && !CGRectEqualToRect(button.frame, frame)) button.frame = frame;
 }

@@ -487,6 +487,11 @@ CGFloat SGDJQueueActionLeadingEdge(UIView *page,UIView *edit) {
     });
     return edge;
 }
+static BOOL sButtonNeedsDraw;
+static BOOL appActive(void) {
+    UIApplication *app = UIApplication.sharedApplication;
+    return !app || app.applicationState == UIApplicationStateActive;
+}
 static void drawButton(UIView *page,UIView *edit,BOOL visible) {
     BOOL request = SGInt(SGKeyDJQueueSetMode,0) == SGDJQueueSetModeRequest;
     NSString *title = sPickingSegment ? SGL(@"dj.changing", @"Changing…") : SGL(@"dj.next_set", @"Next DJ Set");
@@ -494,9 +499,22 @@ static void drawButton(UIView *page,UIView *edit,BOOL visible) {
     if (SGRedesignedUI()) SGRDJQueueDrawNextSet(page,edit,visible,enabled,request,title);
     else SGDJNativeDrawNextSet(page,edit,visible,enabled,request,title);
 }
-static void hideNextDJSet(UIView *page) { if (page) drawButton(page,nil,NO); }
+static void hideNextDJSet(UIView *page) {
+    if (!page) return;
+    if (!appActive()) {
+        if (page == sQueuePageView) sButtonNeedsDraw = YES;
+        return;
+    }
+    if (page == sQueuePageView) sButtonNeedsDraw = NO;
+    drawButton(page,nil,NO);
+}
 static void drawNewSegmentButton(UIView *page) {
     if (!page) return;
+    if (!appActive()) {
+        if (page == sQueuePageView) sButtonNeedsDraw = YES;
+        return;
+    }
+    sButtonNeedsDraw = NO;
     UIView *edit = identified(page,@"queue-edit-button");
     drawButton(page,edit,sDJActive && SGEnabled(SGKeyDJQueuePickButton) && shown(edit,page) && !queueInEdit(page));
 }
@@ -700,7 +718,7 @@ static void presentSource(UIView *page) {
 }
 - (void)viewDidDisappear:(BOOL)animated {
     UIView *page = ((UIViewController *)(id)self).viewIfLoaded;
-    if (page == sQueuePageView) { invalidateProjection(); sQueuePageView = nil; }
+    if (page == sQueuePageView) { invalidateProjection(); sQueuePageView = nil; sButtonNeedsDraw = NO; }
     %orig;
     hideNextDJSet(page);
 }
@@ -801,4 +819,13 @@ static void presentSource(UIView *page) {
     }
     static SGDJHistory *history;
     history = [SGDJHistory new]; SGAddPlayerStateObserver(history); SGSetPlayerStateLens(djLens);
+    [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil
+                                                     queue:nil usingBlock:^(NSNotification *note) {
+        dispatch_block_t resume = ^{
+            if (!sButtonNeedsDraw || !sQueuePageView || !appActive()) return;
+            drawNewSegmentButton(sQueuePageView);
+        };
+        if (NSThread.isMainThread) resume();
+        else dispatch_async(dispatch_get_main_queue(), resume);
+    }];
 }

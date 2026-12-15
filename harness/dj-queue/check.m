@@ -4,9 +4,23 @@
 static BOOL remotePlayback, localOutput;
 static double clockOffset;
 static CFTimeInterval fixtureNow(void) { return CACurrentMediaTime()+clockOffset; }
+@interface DJHarnessApp : NSObject
+@property UIApplicationState applicationState;
+@end
+@implementation DJHarnessApp
+@end
+static DJHarnessApp *djApp;
+@interface UIApplication (DJFixture)
++ (id)djFixtureApplication;
+@end
+@implementation UIApplication (DJFixture)
++ (id)djFixtureApplication { return djApp; }
+@end
 #define CACurrentMediaTime fixtureNow
 #define SGPlayerPlaybackIsRemote() remotePlayback
+#define sharedApplication djFixtureApplication
 #import "DJQueue.gen.m"
+#undef sharedApplication
 #undef SGPlayerPlaybackIsRemote
 #undef CACurrentMediaTime
 #import "Shared/Player/DJArtworkIdentity.h"
@@ -1294,6 +1308,60 @@ static void editChecks(void) {
     }
 }
 
+static void lockedPickChecks(void) {
+    djApp = [DJHarnessApp new];
+    for (int look = 0; look < 2; look++) {
+        redesigned = look != 0;
+        requestMode = YES;
+        djApp.applicationState = UIApplicationStateActive;
+        enter();
+        _TtC14Queue_ViewImpl19QueueViewController *controller = [_TtC14Queue_ViewImpl19QueueViewController new];
+        UIView *page = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 420, 150)];
+        controller.view = page;
+        UIView *edit = [[UIView alloc] initWithFrame:CGRectMake(360, 45, 52, 32)];
+        edit.accessibilityIdentifier = @"queue-edit-button";
+        [page addSubview:edit];
+        [controller viewDidAppear:NO];
+        [controller viewDidLayoutSubviews];
+        UIButton *button = (id)page.subviews.lastObject;
+        HARNESS_CHECK(button.enabled && button.alpha == 1 && !sButtonNeedsDraw);
+
+        NSUInteger before = source.prompts;
+        [button sendActionsForControlEvents:UIControlEventTouchUpInside];
+        HARNESS_CHECK(source.prompts == before + 1 && sPickingSegment && sPickWait != nil);
+        HARNESS_CHECK(!button.enabled && button.alpha == 0.5 && !sButtonNeedsDraw);
+
+        // Lock while the queue page stays attached; completion finishes playback state without redrawing UI.
+        djApp.applicationState = UIApplicationStateBackground;
+        if (look == 0) {
+            SPTPlayerTrack *landed = song(@"lockedSet", @"spotify:track:lockedSet");
+            [landed setValue:@{@"page_instance_id": @"locked-page"} forKey:@"metadata"];
+            [source.state setValue:landed forKey:@"track"];
+            queue.track = landed;
+            send(source.state);
+        } else {
+            [sPickWait.timer fire];
+        }
+        HARNESS_CHECK(!sPickingSegment && sPickWait == nil);
+        HARNESS_CHECK(!button.enabled && button.alpha == 0.5 && sButtonNeedsDraw);
+
+        // Becoming active performs the deferred button redraw.
+        djApp.applicationState = UIApplicationStateActive;
+        [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+        HARNESS_CHECK(button.enabled && button.alpha == 1 && !sButtonNeedsDraw);
+
+        // Leaving DJ while locked also defers hiding the button until active.
+        djApp.applicationState = UIApplicationStateBackground;
+        send(snapshot(@"spotify:album:outside"));
+        HARNESS_CHECK(!sDJActive && button.alpha == 1 && button.userInteractionEnabled && sButtonNeedsDraw);
+        djApp.applicationState = UIApplicationStateActive;
+        [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+        HARNESS_CHECK(!button.alpha && !button.userInteractionEnabled && !sButtonNeedsDraw);
+        [controller viewDidDisappear:NO];
+    }
+    djApp = nil;
+}
+
 typedef void (^Reply)(NSData *,NSURLResponse *,NSError *);
 @interface InertTask : NSObject
 @end
@@ -1538,6 +1606,7 @@ int main(int argc, char **argv) {
         else if ([scenario isEqual:@"edit-lifetime"]) editLifetime();
         else if ([scenario isEqual:@"remote-next"]) { remoteNext(); sheetFences(NO); }
         else if ([scenario isEqual:@"native-set"]) { nativeSet(); sheets(); }
+        else if ([scenario isEqual:@"locked-pick"]) lockedPickChecks();
         else if ([scenario isEqual:@"baseline"]) baselineChecks();
         else if ([scenario isEqual:@"landing"]) segmentArrival();
         else if ([scenario isEqual:@"physical-move"]) physicalMove();

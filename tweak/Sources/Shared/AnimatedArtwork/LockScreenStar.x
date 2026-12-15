@@ -5,6 +5,7 @@
 // is forced off while the switch is on and the Lock screen page's row shows it locked. iOS 26 only, as
 // the artwork is.
 #import <MediaPlayer/MediaPlayer.h>
+#import <stdatomic.h>
 #import "Core/SGCore.h"
 #import "AnimatedArtwork.h"
 #import "Shared/Player/PlayerState.h"
@@ -12,6 +13,8 @@
 static NSString *const kLikeDislikeFlag = @"ios-feature-lockscreen.like_dislike_enabled";
 static MPFeedbackCommand *sg_like;   // the command while the star is on it, else nil
 static id sg_target;
+static atomic_bool sg_appliedStar, sg_defaultsPending;
+static _Atomic(SGLockArtwork) sg_appliedArtwork;
 
 static BOOL starOn(void) {
     return SGHidden(SGKeyLockScreenStar) && SGLockScreenArtwork() != SGLockArtworkOff;
@@ -37,7 +40,11 @@ static MPRemoteCommandHandlerStatus tapped(void) {
 // changed, or when Spotify's lock screen policy turned it off under the star, which the log says.
 static void arm(void) {
     static BOOL lastOn, lastActive;
-    BOOL on = starOn(), active = on && SGLockArtworkShowsLyrics(SGLockScreenArtwork());
+    BOOL star = SGHidden(SGKeyLockScreenStar);
+    SGLockArtwork artwork = SGLockScreenArtwork();
+    atomic_store(&sg_appliedStar, star);
+    atomic_store(&sg_appliedArtwork, artwork);
+    BOOL on = star && artwork != SGLockArtworkOff, active = on && SGLockArtworkShowsLyrics(artwork);
     if (sg_like && !sg_like.enabled) {
         static int told;
         if (told++ < 3) SGLog(@"lock star: the like command was off under the star, set again");
@@ -111,11 +118,21 @@ static void arm(void) {
         static SGLockScreenStar *observer;
         observer = [SGLockScreenStar new];
         SGAddPlayerStateObserver(observer);
+        atomic_store(&sg_appliedStar, SGHidden(SGKeyLockScreenStar));
+        atomic_store(&sg_appliedArtwork, SGLockScreenArtwork());
         // Heard on the writing thread and handed to main without waiting (AGENTS.md).
         [NSNotificationCenter.defaultCenter addObserverForName:NSUserDefaultsDidChangeNotification object:nil queue:nil
                                                     usingBlock:^(NSNotification *note) {
             SGPrefsChanged();
-            dispatch_async(dispatch_get_main_queue(), ^{ arm(); });
+            if (SGHidden(SGKeyLockScreenStar) == atomic_load(&sg_appliedStar) &&
+                SGLockScreenArtwork() == atomic_load(&sg_appliedArtwork)) return;
+            if (atomic_exchange(&sg_defaultsPending, true)) return;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                atomic_store(&sg_defaultsPending, false);
+                if (SGHidden(SGKeyLockScreenStar) == atomic_load(&sg_appliedStar) &&
+                    SGLockScreenArtwork() == atomic_load(&sg_appliedArtwork)) return;
+                arm();
+            });
         }];
         SGLog(@"lock star: %@", atLaunch ? @"on, Spotify's like and dislike buttons forced off" : @"off");
     }

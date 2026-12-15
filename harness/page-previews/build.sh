@@ -28,7 +28,7 @@ xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fo
     "$SRC/Redesigned/Home/HomeSettings.m" "$SRC/Redesigned/Home/HomeShelves.m" \
     "$SRC/Redesigned/Album/AlbumSettings.m" "$SRC/Redesigned/Album/AlbumNotes.m" "$SRC/Redesigned/Album/AlbumPlays.m" \
     "$SRC/Redesigned/Album/AlbumPlaysText.m" \
-    "$SRC/Redesigned/Album/AlbumPlaysPlace.m" "$SRC/Redesigned/Artist/ArtistSettings.m" \
+    "$SRC/Redesigned/Album/AlbumPlaysPlace.m" "$SRC/Redesigned/Artist/ArtistSettings.m" "$SRC/Redesigned/Artist/ArtistHiddenReleases.m" \
     "$SRC/Shared/Player/SGLastTrack.m" "$SRC/Shared/AnimatedArtwork/MotionSources.m" \
     "$SRC/Shared/LyricsSources/SGBoundedRequest.m" \
     "$SRC/Shared/AnimatedArtwork/SGMotionTicket.m" \

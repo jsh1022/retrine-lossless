@@ -37,3 +37,21 @@ BOOL SGIsLightColor(CGColorRef color);
 BOOL SGIsBaseSurface(CGColorRef color);
 // A painted, card-sized view: the now playing bar's card, for one.
 BOOL SGLooksLikeCard(UIView *view, CGColorRef color);
+
+// Posted on the main thread when app activity or a window scene's activation state changes.
+// object is the affected UIScene when scene-specific, or nil when app-wide.
+extern NSNotificationName const SGSceneActivityDidChangeNotification;
+// Whether the app is foreground-active (main thread).
+BOOL SGAppForegroundActive(void);
+// Whether `view` is attached to a window whose scene (when present) and app are foreground-active.
+BOOL SGViewForegroundActive(UIView *view);
+// Coalesce one pending refresh per (host, key) while `host` is inactive or detached. `host` is held
+// weakly so a discarded host is never retained or refreshed. Runs once when the host's scene and app
+// become foreground-active, or immediately on reattachment via SGViewFlushPendingRefresh.
+void SGViewDeferRefresh(UIView *host, const void *key, void (^refresh)(UIView *host));
+void SGViewClearPendingRefresh(UIView *host, const void *key);
+void SGViewFlushPendingRefresh(UIView *host, const void *key);
+// Marks `view` (and its subtree) so diagnostic screen dumps redact its text and accessibility labels
+// without altering live UIKit or VoiceOver values.
+void SGViewSetRedactsDiagnosticText(UIView *view, BOOL redact);
+BOOL SGViewRedactsDiagnosticText(UIView *view);

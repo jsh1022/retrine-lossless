@@ -97,6 +97,10 @@ UIColor *SGRAlbumFieldColor(UIView *view) {
     return field.fieldColor ?: SGRNeutralField();
 }
 
+UIColor *SGRAlbumResolvedColor(UIView *view) {
+    return SGRPageFieldOn(view, &kFieldKey).resolvedColor;
+}
+
 void SGRAlbumSetArtwork(UIView *view, UIImage *image) {
     SGRArtworkField *field = SGRPageFieldOn(view, &kFieldKey);
     if (image) [field setArtwork:image identity:nil animated:YES];
@@ -191,14 +195,41 @@ static void clearCards(UIView *cell) {
 }
 %end
 
-// A header the list pins above its rows is a supplementary view, not a cell: a show's "Newest • All Episodes"
-// filter (Components.UI.SortAndFilterHeading, #000000) stayed a black band across the field. Cleared the same
-// way a cell is.
+// A separate paint layer keeps even the neutral field opaque through the page's base-surface repaint hook.
+static NSHashTable<UIView *> *filterHeaders;
+static void paintFilter(UIView *header, UIView *heading) {
+    static char key;
+    UIView *paint = objc_getAssociatedObject(header, &key);
+    if (!heading) {
+        if (paint) {
+            [paint removeFromSuperview];
+            objc_setAssociatedObject(header, &key, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [filterHeaders removeObject:header];
+        }
+        return;
+    }
+    if (!paint) {
+        paint = [[UIImageView alloc] initWithFrame:heading.bounds];
+        paint.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        paint.isAccessibilityElement = NO;
+        objc_setAssociatedObject(header, &key, paint, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [filterHeaders addObject:header];
+    }
+    if (paint.superview != heading) {
+        paint.frame = heading.bounds;
+        [heading insertSubview:paint atIndex:0];
+    }
+    UIColor *color = SGRAlbumFieldColor(heading);
+    if (![paint.backgroundColor isEqual:color]) paint.backgroundColor = color;
+}
+
 %hook _TtC12Element_List21SupplementaryItemView
 - (void)layoutSubviews {
     %orig;
     UIView *view = (UIView *)self;
-    if (isPageCell(view)) SGRClearCellPaint(view);
+    BOOL page = isPageCell(view);
+    if (page) SGRClearCellPaint(view);
+    paintFilter(view, page ? SGRFindByIdentifier(view, @"Components.UI.SortAndFilterHeading", NULL) : nil);
 }
 %end
 
@@ -220,6 +251,12 @@ static void clearCards(UIView *cell) {
     });
     if (!SGRedesignedUI()) return;
     %init;
+    filterHeaders = [NSHashTable weakObjectsHashTable];
+    [NSNotificationCenter.defaultCenter addObserverForName:SGRFieldColorDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        for (UIView *header in filterHeaders.allObjects)
+            if (SGRPageFieldOn(header, &kFieldKey) == note.object)
+                paintFilter(header, SGRFindByIdentifier(header, @"Components.UI.SortAndFilterHeading", NULL));
+    }];
     SGRequireClasses(@[
         @"_TtC28CreativeWorkPlatform_PageKit24CreativeWorkTemplateView",
         @"_TtC32CreativeWorkPlatform_TemplateKit28CreativeWorkTemplateListView",

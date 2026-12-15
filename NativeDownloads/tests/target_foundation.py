@@ -20,6 +20,7 @@ from pixie_target import V9190, V9200, V9202
 from generate_target import generate_headers, validate_headers
 from build_retrine_9190 import prepare_foundation, verify_caves, reject_native_overlay
 from patch_native_restrictions import layout
+from patch_lyrics_offline_cache import patch as patch_offline_lyrics
 import patch_export
 import patch_imports
 
@@ -202,6 +203,20 @@ int main(void) {
                     with self.assertRaisesRegex(ValueError, "Cross-profile"):
                         validate_headers(folder, profile)
                     (folder/name).write_bytes(original)
+
+    def test_offline_lyrics_patch(self):
+        for profile in (V9190, V9200, V9202):
+            with self.subTest(version=profile.version), ZipFile(ROOT.parent / f"ipa/Spotify-{profile.version}.ipa") as z:
+                raw = z.read("Payload/Spotify.app/Spotify")
+                base, _ = prepare_foundation(raw, profile)
+                patched, report = patch_offline_lyrics(base, profile.version)
+                self.assertTrue(report["applied"], report)
+                changed = sum(patched[i:i + 4] != base[i:i + 4] for i in range(0, len(base), 4))
+                self.assertEqual(changed, 2)
+                with self.assertRaises(ValueError):
+                    patch_offline_lyrics(patched, profile.version)
+                with self.assertRaisesRegex(ValueError, "partial overlay"):
+                    reject_native_overlay(patched, layout(patched)[2])
 
 
 if __name__ == "__main__":

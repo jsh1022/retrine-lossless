@@ -1,4 +1,14 @@
 #import <Foundation/Foundation.h>
+#if HARNESS_OWNERSHIP
+#import <stdatomic.h>
+#import "SGDSPEngine.h"
+atomic_uint HarnessEffectsCalls;
+static void countedEffects(SGDSPEngine *engine, float *left, float *right, uint32_t frames) {
+    ++HarnessEffectsCalls;
+    SGDSPEngineProcessEffects(engine, left, right, frames);
+}
+#define SGDSPEngineProcessEffects countedEffects
+#endif
 void (^HarnessMaintenanceChanged)(BOOL);
 static void maintenanceResume(dispatch_source_t source) {
     dispatch_resume(source);

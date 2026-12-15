@@ -23,10 +23,21 @@ else
   CLANG="${CLANG:-clang}"
 fi
 FLAGS="-target arm64-apple-ios${MIN_IOS} -isysroot ${IOS_SDK} -miphoneos-version-min=${MIN_IOS}"
+# Go's build cache only hashes files inside the module dir, not the shared ABI
+# header under tweak/Sources; pass its digest in CGO_CFLAGS so header-only edits
+# invalidate the cgo package without forcing -a on the Go stdlib.
+BRIDGE_HEADER="../tweak/Sources/Shared/WireGuard/SGWGBridge.h"
+if command -v shasum >/dev/null 2>&1; then
+  BRIDGE_SHA="$(shasum -a 256 "$BRIDGE_HEADER" | awk '{print $1}')"
+else
+  BRIDGE_SHA="$(sha256sum "$BRIDGE_HEADER" | awk '{print $1}')"
+fi
 
 mkdir -p build
 GOOS=ios GOARCH=arm64 CGO_ENABLED=1 \
-  CC="${CLANG} ${FLAGS}" CGO_CFLAGS="${FLAGS} -O2" CGO_LDFLAGS="${FLAGS}" \
+  CC="${CLANG} ${FLAGS}" \
+  CGO_CFLAGS="${CGO_CFLAGS:+${CGO_CFLAGS} }${FLAGS} -O2 -DSGWG_BRIDGE_SHA=${BRIDGE_SHA}" \
+  CGO_LDFLAGS="${FLAGS}" \
   go build -trimpath -buildvcs=false -ldflags="-s -w -buildid=" -buildmode=c-archive \
   -o build/libsgwg.a .
 

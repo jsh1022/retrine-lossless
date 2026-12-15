@@ -9,6 +9,7 @@ typedef struct {
     BOOL trim;
     CGFloat scale, offsetY;
     SGArtistLogoTint tint;
+    BOOL removeBackground;
 } SGArtistLogoAdjustments;
 
 // A snapshot and edit token. A nil token with an error is NOT Automatic.
@@ -29,6 +30,7 @@ typedef struct {
 
 // On main: independent pixels, nil/nil for Automatic, or nil/error (including stale).
 void SGArtistLogoRead(SGArtistLogoEdit *edit, void (^done)(UIImage *image, NSError *error));
+void SGArtistLogoReadOriginal(SGArtistLogoEdit *edit, void (^done)(UIImage *image, CGRect ink, NSError *error));
 uint64_t SGArtistLogoChoiceGeneration(NSError **error);
 typedef NS_ENUM(NSInteger, SGArtistLogoClearResult) {
     SGArtistLogoClearNotCommitted, SGArtistLogoClearComplete, SGArtistLogoClearCleanupIncomplete

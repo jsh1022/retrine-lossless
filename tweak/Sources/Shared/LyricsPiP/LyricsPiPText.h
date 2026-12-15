@@ -14,6 +14,11 @@ typedef NS_ENUM(NSInteger, SGLyricsPiPTextKind) {
 // first line's text and next is @""; for Instrumental only next carries anything to show. The caller
 // supplies the localized strings for NoLyrics, Instrumental and Untimed.
 SGLyricsPiPTextKind SGLyricsPiPTextFor(NSArray<SGKaraokeLine *> *lines, NSInteger positionMs,
+<<<<<<< HEAD
                                        NSString **current, NSString **next);
 // The exact selected source line, or nil during a break/no lyrics. No fetches or side effects.
 SGKaraokeLine *SGLyricsPiPSelectedLine(NSArray<SGKaraokeLine *> *lines, NSInteger positionMs);
+=======
+                                       NSString **current, NSString **next, SGKaraokeLine **selected,
+                                       NSInteger *intervalStartMs, NSInteger *nextBoundaryMs);
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3

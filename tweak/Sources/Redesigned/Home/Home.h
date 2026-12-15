@@ -27,7 +27,11 @@
 // filter menu and the page's color. Off, none of those hooks install and Home has the plain title. On until switched
 // off; read at launch (SGRHomeLook).
 #define SGRKeyHomeLook @"spotifyglass.redesign.home.look"
+#define SGRKeyHomePlayingColour @"spotifyglass.redesign.home.playingColor"
 BOOL SGRHomeLook(void);
+// HomeHeader publishes the enclosing Home as object and its active Following list (if any) in userInfo.
+#define SGRHomeFilterResolved @"SGRHomeFilterResolved"
+#define SGRHomeFollowingListKey @"followingList"
 // The shortcut tiles as tinted glass pills (HomeTiles.m): the rim, the stronger tint, the rounder pill and cover and the
 // bold names; off, Spotify's tiles. Its own switch, apart from the Home look; unset, it is what the Home look is, so
 // whoever had the look off keeps the plain shortcuts. SGRHomeShortcutGlass is read at launch; ...Stored as it is now,

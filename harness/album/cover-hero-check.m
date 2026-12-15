@@ -18,6 +18,7 @@
 #import <UIKit/UIKit.h>
 #import <AVFoundation/AVFoundation.h>
 #import <CommonCrypto/CommonDigest.h>
+#import <objc/runtime.h>
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 #if !SGR_COVER_BASELINE
 #import "Shared/AnimatedArtwork/SGAlbumCovers.h"
@@ -52,7 +53,29 @@ NSURL *SGDataRoot(NSSearchPathDirectory directory) {
 @end
 #endif
 
-static const CGFloat kWidth = 402, kHeroHeight = 430;
+static const CGFloat kWidth = 402, kHeroHeight = 430, kRenderScale = 2;
+
+// Detached offscreen heroes inherit host screen scale (1x on headless runners or minimal bundles), while iOS devices
+// are always >= 2x (capped at 2x by AlbumHeader.x) and checkCover's per-row step limits assume 2x.
+static void pinHeroDisplayScale(Class heroClass) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        if (!heroClass) return;
+        SEL sel = @selector(traitCollection);
+        Method m = class_getInstanceMethod(heroClass, sel);
+        if (!m) return;
+        IMP orig = method_getImplementation(m);
+        IMP replacement = imp_implementationWithBlock(^UITraitCollection *(UIView *self) {
+            UITraitCollection *base = ((UITraitCollection *(*)(id, SEL))orig)(self, sel);
+            if (base.displayScale >= kRenderScale) return base;
+            return [base traitCollectionByModifyingTraits:^(id<UIMutableTraits> traits) {
+                traits.displayScale = kRenderScale;
+            }];
+        });
+        if (!class_addMethod(heroClass, sel, replacement, method_getTypeEncoding(m)))
+            method_setImplementation(m, replacement);
+    });
+}
 
 @interface UIView (SGRAlbumHero)
 - (void)followCover:(UIImageView *)source;
@@ -77,7 +100,9 @@ static Page makePage(UIImage *cover) {
     p.page.accessibilityIdentifier = @"CreativeWorkPlatform.CreativeWorkTemplateView";
     [p.page layoutIfNeeded];
     HARNESS_CHECK([p.page.subviews.firstObject isKindOfClass:SGRArtworkField.class]);
-    p.hero = [[NSClassFromString(@"SGRAlbumHero") alloc] initWithFrame:CGRectMake(0, 0, kWidth, kHeroHeight)];
+    Class heroClass = NSClassFromString(@"SGRAlbumHero");
+    pinHeroDisplayScale(heroClass);
+    p.hero = [[heroClass alloc] initWithFrame:CGRectMake(0, 0, kWidth, kHeroHeight)];
     HARNESS_CHECK(p.hero);
     [p.page addSubview:p.hero];
     p.source = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, 248, 248)];
@@ -91,12 +116,18 @@ static SGRArtworkField *fieldOf(Page p) {
     return (SGRArtworkField *)p.page.subviews.firstObject;
 }
 
-static CALayer *renderOf(UIView *hero) {
-    UIView *content = [hero valueForKey:@"content"];
-    for (CALayer *layer in content.layer.sublayers) {
-        if ([layer.name isEqualToString:@"SGRAlbumHero.render"]) return layer;
+static CALayer *albumRenderIn(CALayer *layer) {
+    if ([layer.name isEqualToString:@"SGRAlbumHero.render"]) return layer;
+    for (CALayer *child in layer.sublayers) {
+        CALayer *render = albumRenderIn(child);
+        if (render) return render;
     }
     return nil;
+}
+
+static CALayer *renderOf(UIView *hero) {
+    UIView *content = [hero valueForKey:@"content"];
+    return albumRenderIn(content.layer);
 }
 
 static CGColorSpaceRef sRGB(void) {
@@ -325,15 +356,21 @@ void SGRAlbumTestAlbumCover(NSString *artist, NSString *album, CGFloat pixels, v
 }
 
 static NSUInteger rowSearches;
+#if SGR_COVER_BASELINE
 void SGRAlbumTestPageCover(NSString *artist, NSString *album, NSString *uri, CGFloat pixels, void (^done)(NSURL *, BOOL)) {
-#if !SGR_COVER_BASELINE
-    if ([NSProcessInfo.processInfo.arguments containsObject:@"motion-verified"]) {
-        SGMotionPageAlbumCover(artist, album, uri, pixels, done);
-        return;
-    }
-#endif
     SGRAlbumTestAlbumCover(artist, album, pixels, ^(NSURL *file) { done(file, file != nil || [album isEqual:@"Known Still"]); });
 }
+#else
+static NSNumber *lastPageCoverPersist;
+void SGRAlbumTestPageCover(NSString *artist, NSString *album, NSString *uri, BOOL persist, CGFloat pixels, void (^done)(NSURL *, BOOL)) {
+    lastPageCoverPersist = @(persist);
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"motion-verified"]) {
+        SGMotionPageAlbumCover(artist, album, uri, persist, pixels, done);
+        return;
+    }
+    SGRAlbumTestAlbumCover(artist, album, pixels, ^(NSURL *file) { done(file, file != nil || [album isEqual:@"Known Still"]); });
+}
+#endif
 void SGRAlbumTestRowMatcher(NSString *albumArtist, NSString *album, NSString *uri, CGFloat pixels, void (^ready)(BOOL (^)(NSString *, NSString *)), void (^done)(NSURL *)) {
     HARNESS_CHECK(rowRequests);
     rowSearches++;
@@ -521,7 +558,7 @@ static void checkVerifiedEdition(void) {
 
 static void checkMotionIdentifiers(SGMotionIdentifierOutcome outcome, BOOL moves) {
     headerRequests = [NSMutableArray array]; rowRequests = [NSMutableArray array];
-    identifierResult = nil; rowResult = nil; headerResult = nil;
+    identifierResult = nil; rowResult = nil; headerResult = nil; lastPageCoverPersist = nil;
     Page p = makePage(solidDarkCover());
     __attribute__((objc_precise_lifetime)) UIViewController *owner = [UIViewController new];
     owner.restorationIdentifier = fixtureURI;
@@ -540,19 +577,46 @@ static void checkMotionIdentifiers(SGMotionIdentifierOutcome outcome, BOOL moves
     NSURL *clip = [NSURL fileURLWithPath:@"/fixture-identifiers.mov"];
     stillEditionFile = moves ? clip : nil;
     firstIdentifiers(outcome == SGMotionIdentifierClip ? clip : nil, outcome);
-    if (outcome != SGMotionIdentifierMiss) {
+    if (!SGMotionIdentifierPermitsTitleFallback(outcome)) {
         NSURL *selected = [p.hero valueForKeyPath:@"clip.file"];
         HARNESS_CHECK(!headerResult && (moves ? [clip isEqual:selected] : !selected));
         NSLog(@"[harness] PASS identifier outcome %ld, motion %d", (long)outcome, moves);
         return;
     }
     HARNESS_CHECK(headerResult);
+    HARNESS_CHECK(lastPageCoverPersist != nil && lastPageCoverPersist.boolValue == (outcome != SGMotionIdentifierMetadataUnavailable));
     headerResult(nil);
     [cell layoutSubviews]; [cell layoutIfNeeded];
     HARNESS_CHECK([rowRequests.lastObject[0] isEqual:credit] && (rowResult != nil) == moves);
     if (moves) rowResult(clip);
     NSURL *selected = [p.hero valueForKeyPath:@"clip.file"];
     HARNESS_CHECK(moves ? [clip isEqual:selected] : !selected);
+}
+
+static void checkLateURIWithoutClip(void) {
+    headerRequests = [NSMutableArray array]; rowRequests = [NSMutableArray array];
+    identifierResult = nil; rowResult = nil; headerResult = nil;
+    Page p = makePage(solidDarkCover());
+    NSURL *clip = [NSURL fileURLWithPath:@"/fixture-late-uri.mov"];
+    // First pass has no albumURI and yields no clip.
+    [p.hero playMotionForArtist:@"Artist" album:@"Fixture Album"];
+    HARNESS_CHECK(!identifierResult && headerResult);
+    headerResult(nil); headerResult = nil;
+    HARNESS_CHECK(![p.hero valueForKeyPath:@"clip.file"]);
+    // Late albumURI arrives on the same page with no clip shown: identifiers run once.
+    __attribute__((objc_precise_lifetime)) UIViewController *lateOwner = [UIViewController new];
+    lateOwner.restorationIdentifier = fixtureURI;
+    lateOwner.view = p.page;
+    [p.hero playMotionForArtist:@"Artist" album:@"Fixture Album"];
+    if (!identifierResult) HARNESS_FAIL(@"Late albumURI with no displayed clip must trigger identifier lookup");
+    void (^lateIdentifiers)(NSURL *, SGMotionIdentifierOutcome) = identifierResult;
+    identifierResult = nil;
+    // Repeating with the same URI while still having no clip must not re-trigger identifiers.
+    [p.hero playMotionForArtist:@"Artist" album:@"Fixture Album"];
+    HARNESS_CHECK(!identifierResult);
+    lateIdentifiers(clip, SGMotionIdentifierClip);
+    HARNESS_CHECK([[p.hero valueForKeyPath:@"clip.file"] isEqual:clip]);
+    NSLog(@"[harness] PASS late albumURI without clip triggers identifier lookup once");
 }
 #endif
 
@@ -810,7 +874,9 @@ static void checkCover(NSString *name, UIImage *cover, CGFloat sharpFrom, CGFloa
         renderOf(p.hero).contents == (__bridge id)[(UIImage *)[[installedCache objectForKey:[p.hero valueForKey:@"renderKey"]] valueForKey:@"image"] CGImage]);
     CALayer *render = renderOf(p.hero);
     CGImageRef drawn = (__bridge CGImageRef)render.contents;
-    size_t wide = CGImageGetWidth(drawn);
+    size_t wide = CGImageGetWidth(drawn), minWide = (size_t)lround(kWidth * kRenderScale);
+    if (wide < minWide)
+        HARNESS_FAIL(@"%@: rendered %zu px wide (expected at least %zu px at %.0fx)", name, wide, minWide, kRenderScale);
     CGFloat scale = wide / kWidth, top = CGRectGetMinY(render.frame), side = MIN(kWidth, kHeroHeight);
     size_t high = (size_t)lround(kHeroHeight * scale), topRow = (size_t)lround(top * scale);
     if (fabs(CGRectGetMaxY(render.frame) - kHeroHeight) > 0.01 || CGImageGetHeight(drawn) != high - topRow)
@@ -1024,12 +1090,14 @@ static NSURL *writeBandedMovie(NSURL *url, size_t width, size_t height, CGAffine
         for (size_t y = 0; y < height; y++) {
             uint8_t *row = base + y * stride;
             for (size_t x = 0; x < width; x++) {
-                // In display coordinates (96x128): top 24px red, middle 72px green, bottom 32px blue.
+                // In display coordinates: top 3/16 red, middle green, bottom 1/4 blue (96x128: 24/72/32; 96x96: 18/54/24).
                 // When rotated 90° clockwise (b=1, c=-1), display y maps to stored x.
+                size_t dh = sideways ? width : height;
+                size_t topBand = dh * 3 / 16, bottomBand = dh * 3 / 4;
                 size_t dy = sideways ? x : y;
-                uint8_t b = dy >= 96 ? 230 : 20;
-                uint8_t g = (dy >= 24 && dy < 96) ? 210 : 20;
-                uint8_t r = dy < 24 ? 230 : 20;
+                uint8_t b = dy >= bottomBand ? 230 : 20;
+                uint8_t g = (dy >= topBand && dy < bottomBand) ? 210 : 20;
+                uint8_t r = dy < topBand ? 230 : 20;
                 row[x * 4 + 0] = b; row[x * 4 + 1] = g; row[x * 4 + 2] = r; row[x * 4 + 3] = 255;
             }
         }
@@ -1124,7 +1192,34 @@ static void checkMotionAlign(void) {
                   CGRectEqualToRect(centered.layer.contentsRect, CGRectMake(0, 0, 1, 1)));
     [centered invalidate];
 
-    NSLog(@"[harness] PASS album animated cover top-aligned framing (live, frozen, resized, rotated, default centered)");
+    // 4. HR-5: Failed-seek fresh recovery must NOT reveal frame zero over a held saved frame if playback
+    // permission drops before readiness; once playback is allowed again, it reveals and plays without hide/show.
+    SGRHeaderClip *held = [[SGRHeaderClip alloc] initWithFile:tall appearance:^(BOOL shown, BOOL entrance) {}];
+    [held setFrame:CGRectMake(0, 0, 360, 360)];
+    [held updateVisible:YES active:YES mayPlay:YES];
+    HARNESS_AWAIT([held valueForKey:@"video"] && ((AVPlayerLayer *)[held valueForKey:@"video"]).readyForDisplay && held.layer.opacity == 1);
+    HARNESS_AWAIT([((AVPlayerItemVideoOutput *)[held valueForKey:@"output"]) hasNewPixelBufferForItemTime:((AVPlayer *)[held valueForKey:@"player"]).currentItem.currentTime]);
+    [held updateVisible:NO active:YES mayPlay:NO];
+    HARNESS_CHECK(held.layer.contents != nil && ![held valueForKey:@"video"]);
+    // Simulate failed restore seeking recovery: start fresh graph, then drop playback permission before readiness.
+    [held setValue:@YES forKey:@"restoreFailed"];
+    [held updateVisible:YES active:YES mayPlay:YES];
+    [held updateVisible:YES active:YES mayPlay:NO];
+    HARNESS_AWAIT([held valueForKey:@"video"] && ((AVPlayerLayer *)[held valueForKey:@"video"]).readyForDisplay);
+    [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+    AVPlayerLayer *heldVideo = [held valueForKey:@"video"];
+    AVPlayer *heldPlayer = [held valueForKey:@"player"];
+    if (heldVideo.opacity != 0 || held.layer.contents == nil || heldPlayer.rate != 0)
+        HARNESS_FAIL(@"recovery revealed frame zero during hold (videoOpacity=%g contents=%@ rate=%g)",
+                     heldVideo.opacity, held.layer.contents ? @"yes" : @"no", heldPlayer.rate);
+    // Lifting the hold reveals and starts playback immediately without another hide/show cycle.
+    [held updateVisible:YES active:YES mayPlay:YES];
+    if (heldVideo.opacity != 1 || held.layer.opacity != 1 || heldPlayer.rate <= 0)
+        HARNESS_FAIL(@"lifting hold did not reveal/play recovery (videoOpacity=%g layerOpacity=%g rate=%g)",
+                     heldVideo.opacity, held.layer.opacity, heldPlayer.rate);
+    [held invalidate];
+
+    NSLog(@"[harness] PASS album animated cover top-aligned framing (live, frozen, resized, rotated, default centered, held recovery)");
 }
 #endif
 
@@ -1207,10 +1302,14 @@ int main(int argc, char *argv[]) {
         if ([mode isEqual:@"motion-identifiers"]) {
             checkMotionIdentifiers(SGMotionIdentifierMiss, NO);
             checkMotionIdentifiers(SGMotionIdentifierMiss, YES);
+            checkMotionIdentifiers(SGMotionIdentifierMetadataUnavailable, NO);
+            checkMotionIdentifiers(SGMotionIdentifierMetadataUnavailable, YES);
             checkMotionIdentifiers(SGMotionIdentifierClip, YES);
             checkMotionIdentifiers(SGMotionIdentifierUnavailable, NO);
+            checkMotionIdentifiers(SGMotionIdentifierAmbiguous, NO);
             checkMotionIdentifiers(SGMotionIdentifierStill, NO);
             checkMotionIdentifiers(SGMotionIdentifierStill, YES);
+            checkLateURIWithoutClip();
             return 0;
         }
 #endif

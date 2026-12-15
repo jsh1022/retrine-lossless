@@ -89,7 +89,7 @@ static NSString *anchor(NSString *row, NSString *kind) {
     return nil;
 }
 
-static NSString *songFor(NSString *html, NSString *title, NSString *artist, BOOL *empty) {
+static NSString *songFor(NSString *html, NSString *title, NSString *artist, BOOL *empty, BOOL *sawRow) {
     if (!html.length || html.length > 1024 * 1024) return nil;
     *empty = [html containsString:@"검색 결과가 없습니다"];
     NSUInteger count = 0, cursor = 0;
@@ -101,6 +101,7 @@ static NSString *songFor(NSString *html, NSString *title, NSString *artist, BOOL
         NSString *classes = capture(@"\\bclass\\s*=\\s*['\"]([^'\"]*)['\"]", opening);
         if (![[classes componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] containsObject:@"list"]) continue;
         *empty = NO;
+        if (sawRow) *sawRow = YES;
         NSString *song = SGLyricsDecimalID(capture(@"\\bsongid\\s*=\\s*['\"]([0-9]+)['\"]", opening));
         NSString *row = [html substringWithRange:content];
         if (song && [SGLyricsMatchKey(anchor(row, @"title")) isEqualToString:SGLyricsMatchKey(title)] && SGLyricsSameArtist(anchor(row, @"artist"), artist)) return song;
@@ -135,21 +136,28 @@ SGLyricsAsk SGGenieAsk = ^(SGLyricsQuery *query, void (^done)(SGLyricsResult *))
     SGLyricsSourceRequestIn(query.requestContext, url, headers, nil, ^(NSData *data, NSInteger status) {
         SGLyricsTransform(^id {
             NSString *html = status == 200 && data.length ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
-            BOOL empty = NO;
-            NSString *song = songFor(html, title, artist, &empty);
+            BOOL empty = NO, sawRow = NO;
+            NSString *song = songFor(html, title, artist, &empty, &sawRow);
+            if (status != 200 || (!empty && !sawRow)) [query.requestContext noteFailure:YES];
             if (empty) query.requestContext.emptyNameSearch = SGGenieAsk;
+            else if (status == 200 && sawRow && !song) query.requestContext.definiteMiss = YES;
             return song;
         }, ^(NSString *song) {
+        if (query.requestContext.cancelled) return;
         if (!song) { done(nil); return; }
         SGLyricsSourceRequestIn(query.requestContext, SGLyricsURL(@"https://dn.genie.co.kr/app/purchase/get_msl.asp", @{@"path": @"a", @"songid": song}), headers, nil, ^(NSData *answer, NSInteger code) {
             SGLyricsTransform(^id {
                 NSString *text = code == 200 ? [[NSString alloc] initWithData:answer encoding:NSUTF8StringEncoding] : nil;
                 SGLyricsResult *result = text.length ? SGGenieResult(text) : nil;
-                if (code == 200 && answer.length && !result &&
-                    ![[text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] isEqual:@"NOT FOUND LYRICS"])
+                BOOL explicitMiss = code == 200 && !result &&
+                    (!answer.length || [[text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] isEqual:@"NOT FOUND LYRICS"]);
+                if (code != 200 || (!result && !explicitMiss))
                     [query.requestContext noteFailure:YES];
+                else if (explicitMiss)
+                    query.requestContext.definiteMiss = YES;
                 return result;
             }, ^(SGLyricsResult *result) {
+            if (query.requestContext.cancelled) return;
             SGLog(@"genie: %lu lines", (unsigned long)result.karaokeLines.count);
             done(result);
             });

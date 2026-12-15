@@ -24,3 +24,7 @@ done
 for refused in 0 1 2; do
     "$OUT/rebind" jailbreak "$refused"
 done
+sh last-track-check.sh
+xcrun clang -fobjc-arc -O2 -Wall -Wextra -Werror -Wno-unused-parameter \
+    -framework Foundation -framework Security app-groups.m -o "$OUT/app-groups"
+"$OUT/app-groups"

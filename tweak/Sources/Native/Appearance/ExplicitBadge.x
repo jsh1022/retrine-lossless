@@ -1,6 +1,7 @@
 // Native owns its independent switch. Exact Spotify 9.1.90 identifier/class, not arbitrary E labels.
 // A transparent drawing mask keeps the badge's geometry and accessibility participation.
 #import "Core/SGCore.h"
+#import "Shared/Player/NowPlayingExtras.h"
 #import "Appearance.h"
 
 static NSHashTable<UIView *> *badges;
@@ -46,6 +47,7 @@ void SGRefreshExplicitBadges(void) {
     BOOL next = SGFlag(SGKeyHideExplicit, NO);
     if (next == enabled) return;
     enabled = next;
+    SGNowPlayingSetHideExplicit(enabled);
     if (!enabled) {
         for (UIView *view in badges.allObjects) applyBadge(view);
         return;
@@ -98,6 +100,7 @@ static void installBadgeHooks(void) {
 %ctor {
     if (!SGNativeUI()) return;
     enabled = SGFlag(SGKeyHideExplicit, NO);
+    SGNowPlayingSetHideExplicit(enabled);
     if (enabled) installBadgeHooks();
     [NSNotificationCenter.defaultCenter addObserverForName:NSUserDefaultsDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
         dispatch_async(dispatch_get_main_queue(), ^{ SGPrefsChanged(); SGRefreshExplicitBadges(); });

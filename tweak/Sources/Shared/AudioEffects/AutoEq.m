@@ -166,17 +166,21 @@ static void takeOff(void) {
     SGDSPSetSwitch(SGKeyDSPGraphicEq, NO);
 }
 
-// The output playing now remembers what the Graphic EQ plays, when it is remembered.
-static void rememberPick(void) {
-    if (!sg_outputUID.length || !outputs()[sg_outputUID]) return;
+static NSMutableDictionary *rememberCurrentCorrection(void) {
     BOOL on = SGAutoEqCorrectionInUse();
-    NSMutableDictionary *entry = [outputs()[sg_outputUID] mutableCopy];
+    NSMutableDictionary *entry = [outputs()[sg_outputUID] mutableCopy] ?: [NSMutableDictionary dictionary];
     entry[@"name"] = sg_outputName ?: sg_outputUID;
     entry[@"path"] = on ? SGDSPString(SGKeyDSPGraphicEqHeadphone) : @"";
     entry[@"nodes"] = on ? SGDSPString(SGKeyDSPGraphicEqNodes) : @"";
     setOutput(sg_outputUID, entry);
-    setFollowed(sg_outputUID);
-    changed();
+    setFollowed(on ? sg_outputUID : @"");
+    return entry;
+}
+
+// The output playing now remembers what the Graphic EQ plays, when it is remembered.
+static void rememberPick(void) {
+    if (!sg_outputUID.length || !outputs()[sg_outputUID]) return;
+    SGAutoEqRememberOutput(YES);
 }
 
 BOOL SGAutoEqApplyText(NSString *path, NSString *text) {
@@ -206,18 +210,44 @@ static NSDictionary *storedBaseline(void) {
            && [value[@"applied"] isKindOfClass:NSString.class] ? value : nil;
 }
 
-// The user's preset the entry names, as the values to apply: the preset's, with the entry's remembered
-// correction over its Graphic EQ. Nil for None and for a preset since deleted.
-static NSDictionary<NSString *, id> *presetValuesFor(NSDictionary *entry) {
-    NSString *name = [entry[@"preset"] isKindOfClass:NSString.class] ? entry[@"preset"] : nil;
-    NSDictionary<NSString *, id> *preset = name.length ? SGDSPUserPresetValues(name) : nil;
-    if (!preset) return nil;
+static id resolvedPreset(id selection) {
+    if ([selection isKindOfClass:NSString.class])
+        return SGDSPUserPresetValues(selection) ? selection : nil;
+    if ([selection isKindOfClass:NSDictionary.class] && [selection count] == 1 && SGDSPFactoryPresetWithID(selection[@"factory"]))
+        return selection;
+    return nil;
+}
+
+BOOL SGAutoEqSamePreset(id left, id right) {
+    return left == right || [left isEqual:right];
+}
+
+static NSDictionary *baselineValues(void) {
+    NSMutableDictionary *before = [SGDSPCurrentValues() mutableCopy];
+    if (followed().length && SGAutoEqCorrectionInUse())
+        [before removeObjectsForKeys:@[SGKeyDSPGraphicEq, SGKeyDSPGraphicEqNodes, SGKeyDSPGraphicEqHeadphone]];
+    return before;
+}
+
+static NSDictionary *rememberedCorrection(NSDictionary *entry) {
+    return [entry[@"path"] length] && [entry[@"nodes"] length] ? entry : nil;
+}
+
+static BOOL playsCorrectionFrom(NSString *uid) {
+    if (!uid || !SGAutoEqCorrectionInUse()) return NO;
+    NSDictionary *entry = rememberedCorrection(outputs()[uid]);
+    return [entry[@"path"] isEqual:SGDSPString(SGKeyDSPGraphicEqHeadphone)]
+        && [entry[@"nodes"] isEqual:SGDSPString(SGKeyDSPGraphicEqNodes)];
+}
+
+static NSDictionary *presetValuesFor(id selection, NSDictionary *correction, NSDictionary *before) {
+    NSDictionary *preset = [selection isKindOfClass:NSString.class] ? SGDSPUserPresetValues(selection)
+        : [SGDSPFactoryPresetWithID(selection[@"factory"]) valuesKeepingGraphicEQFrom:before];
     NSMutableDictionary<NSString *, id> *values = [preset mutableCopy];
-    NSString *path = entry[@"path"], *nodes = entry[@"nodes"];
-    if (path.length && nodes.length) {
+    if (correction) {
         values[SGKeyDSPGraphicEq] = @YES;
-        values[SGKeyDSPGraphicEqNodes] = nodes;
-        values[SGKeyDSPGraphicEqHeadphone] = path;
+        values[SGKeyDSPGraphicEqNodes] = correction[@"nodes"];
+        values[SGKeyDSPGraphicEqHeadphone] = correction[@"path"];
     }
     return values;
 }
@@ -226,17 +256,17 @@ static NSDictionary<NSString *, id> *presetValuesFor(NSDictionary *entry) {
 // in between finds both. Moving between outputs with a preset keeps the first baseline. The baseline names the
 // output the preset was applied for, so a relaunch on that output can tell it was never left, and is pending
 // until the apply is done, so a launch can tell values the apply left half-way from the user's own edits.
-static void applyPreset(NSDictionary<NSString *, id> *values, NSString *outputUID) {
+static void applyPreset(id selection, NSDictionary *entry, NSDictionary *saved) {
     NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
-    NSDictionary *saved = storedBaseline();
-    if (!saved && followed().length) takeOff();   // another output's correction is not the user's to keep
-    NSDictionary *before = saved ? saved[@"values"] : SGDSPCurrentValues();
-    NSDictionary *done = @{@"values": before, @"applied": SGDSPValuesDigest(values), @"output": outputUID};
+    NSDictionary *before = saved[@"values"] ?: baselineValues();
+    NSDictionary *correction = rememberedCorrection(entry);
+    NSDictionary *values = presetValuesFor(selection, correction, before);
+    NSDictionary *done = @{@"values": before, @"applied": SGDSPValuesDigest(values), @"output": sg_outputUID, @"preset": selection};
     NSMutableDictionary *pending = [done mutableCopy];
     pending[@"pending"] = @YES;
     [store setObject:pending forKey:SGKeyDSPOutputBaseline];
-    setFollowed(@"");
     SGDSPApplyValues(values);
+    setFollowed(correction ? sg_outputUID : @"");
     [store setObject:done forKey:SGKeyDSPOutputBaseline];
 }
 
@@ -252,9 +282,12 @@ static void leavePreset(NSDictionary *saved) {
         restoring[@"pending"] = @YES;
         [store setObject:restoring forKey:SGKeyDSPOutputBaseline];
         SGDSPApplyValues(saved[@"values"]);
+        setFollowed(@"");
+    } else if (!followed().length && playsCorrectionFrom(saved[@"output"])) {
+        // Older releases applied the remembered correction without recording its owner.
+        setFollowed(saved[@"output"]);
     }
     SGLog(@"autoeq: left a preset, %@", untouched ? @"the earlier values are back" : @"the values changed meanwhile, kept");
-    setFollowed(@"");
     [store removeObjectForKey:SGKeyDSPOutputBaseline];
 }
 
@@ -269,38 +302,33 @@ static void arriveAtOutput(BOOL launch) {
         setOutput(uid, renamed);
         entry = renamed;
     }
-    NSDictionary<NSString *, id> *preset = presetValuesFor(entry);
+    id preset = resolvedPreset(entry[@"preset"]);
     NSDictionary *saved = storedBaseline();
     if (preset) {
         // Still on the output the preset was applied for: entered already, so the user's edits since stay, and
         // the baseline with its digest, which they will differ from when this output is left.
-        if (launch && [saved[@"output"] isEqual:uid] && ![saved[@"pending"] boolValue]) {
+        if (launch && [saved[@"output"] isEqual:uid] && ![saved[@"pending"] boolValue]
+            && (saved[@"preset"] ? SGAutoEqSamePreset(saved[@"preset"], preset) : [preset isKindOfClass:NSString.class])) {
             SGLog(@"autoeq: %@ is where the last launch ended, its preset %@ stays as it is", sg_outputName, entry[@"preset"]);
             changed();
             return;
         }
-        applyPreset(preset, uid);
+        applyPreset(preset, entry, saved);
         SGLog(@"autoeq: %@ connected, its preset %@ applied", sg_outputName, entry[@"preset"]);
         changed();
         return;
     }
     if (saved) leavePreset(saved);
-    if (entry) {
-        NSString *path = entry[@"path"], *nodes = entry[@"nodes"];
-        if (path.length && nodes.length) {
-            SGDSPSetString(SGKeyDSPGraphicEqNodes, nodes);
-            SGDSPSetString(SGKeyDSPGraphicEqHeadphone, path);
-            SGDSPSetSwitch(SGKeyDSPGraphicEq, YES);
-            SGLog(@"autoeq: %@ connected, its correction %@ on%@", sg_outputName, SGAutoEqNameOf(path), SGDSPSwitch(SGKeyDSP) ? @"" : @" (Audio effects are off)");
-        } else {
-            takeOff();
-            SGLog(@"autoeq: %@ connected, None remembered for it", sg_outputName);
-        }
+    if (rememberedCorrection(entry)) {
+        NSString *path = entry[@"path"];
+        SGDSPSetString(SGKeyDSPGraphicEqNodes, entry[@"nodes"]);
+        SGDSPSetString(SGKeyDSPGraphicEqHeadphone, path);
+        SGDSPSetSwitch(SGKeyDSPGraphicEq, YES);
         setFollowed(uid);
+        SGLog(@"autoeq: %@ connected, its correction %@ on%@", sg_outputName, SGAutoEqNameOf(path), SGDSPSwitch(SGKeyDSP) ? @"" : @" (Audio effects are off)");
     } else if (followed().length) {
         // The correction came on for another output; this one has none.
-        if (SGAutoEqCorrectionInUse()) SGLog(@"autoeq: %@ connected, with no correction remembered: %@ off", sg_outputName, SGAutoEqNameOf(SGDSPString(SGKeyDSPGraphicEqHeadphone)));
-        takeOff();
+        if (playsCorrectionFrom(followed())) takeOff();
         setFollowed(@"");
     }
     changed();
@@ -315,7 +343,7 @@ void SGAutoEqOutputChanged(NSString *uid, NSString *name) {
     arriveAtOutput(launch);
 }
 
-void SGAutoEqPresetDeleted(NSString *name) {
+void SGAutoEqDetachUserPreset(NSString *name) {
     NSMutableDictionary<NSString *, NSDictionary *> *all = [outputs() mutableCopy];
     BOOL playing = NO, any = NO;
     for (NSString *uid in outputs()) {
@@ -332,19 +360,17 @@ void SGAutoEqPresetDeleted(NSString *name) {
     else changed();
 }
 
-void SGAutoEqSetOutputPreset(NSString *name) {
-    if (!sg_outputUID.length || (!name.length && ![SGAutoEqOutputPreset(sg_outputUID) length])) return;
-    if (!SGAutoEqOutputRemembered(sg_outputUID)) SGAutoEqRememberOutput(YES);
-    NSMutableDictionary *entry = [outputs()[sg_outputUID] mutableCopy];
-    if (name.length) entry[@"preset"] = name;
-    else [entry removeObjectForKey:@"preset"];
+void SGAutoEqSetOutputPreset(id selection) {
+    selection = resolvedPreset(selection);
+    if (!sg_outputUID.length || SGAutoEqSamePreset(selection, SGAutoEqOutputPreset(sg_outputUID))) return;
+    NSMutableDictionary *entry = [outputs()[sg_outputUID] mutableCopy] ?: rememberCurrentCorrection();
+    entry[@"preset"] = selection;
     setOutput(sg_outputUID, entry);
     arriveAtOutput(NO);
 }
 
-NSString *SGAutoEqOutputPreset(NSString *uid) {
-    id name = outputs()[uid][@"preset"];
-    return [name isKindOfClass:NSString.class] ? name : @"";
+id SGAutoEqOutputPreset(NSString *uid) {
+    return uid.length ? resolvedPreset(outputs()[uid][@"preset"]) : nil;
 }
 
 NSString *SGAutoEqOutputUID(void) {
@@ -361,8 +387,8 @@ void SGAutoEqRememberOutput(BOOL remember) {
         SGAutoEqForgetOutput(sg_outputUID);
         return;
     }
-    if (!outputs()[sg_outputUID]) setOutput(sg_outputUID, @{@"name": sg_outputName, @"path": @"", @"nodes": @""});
-    rememberPick();
+    rememberCurrentCorrection();
+    changed();
 }
 
 BOOL SGAutoEqOutputRemembered(NSString *uid) {
@@ -379,11 +405,13 @@ void SGAutoEqForgetOutput(NSString *uid) {
     changed();
 }
 
-NSArray<NSDictionary<NSString *, NSString *> *> *SGAutoEqRememberedOutputs(void) {
+NSArray<NSDictionary<NSString *, id> *> *SGAutoEqRememberedOutputs(void) {
     NSMutableArray *list = [NSMutableArray array];
     [outputs() enumerateKeysAndObjectsUsingBlock:^(NSString *uid, NSDictionary *entry, BOOL *stop) {
         if (![entry isKindOfClass:NSDictionary.class]) return;
-        [list addObject:@{@"uid": uid, @"name": entry[@"name"] ?: uid, @"path": entry[@"path"] ?: @"", @"preset": SGAutoEqOutputPreset(uid)}];
+        NSMutableDictionary *item = [@{@"uid": uid, @"name": entry[@"name"] ?: uid, @"path": entry[@"path"] ?: @""} mutableCopy];
+        item[@"preset"] = resolvedPreset(entry[@"preset"]);
+        [list addObject:item];
     }];
     [list sortUsingDescriptors:@[[NSSortDescriptor sortDescriptorWithKey:@"name" ascending:YES selector:@selector(localizedCaseInsensitiveCompare:)]]];
     return list;

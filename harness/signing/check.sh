@@ -10,3 +10,4 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -isysroot "$SDK"
 for launch in tour after-restart already-warned; do
     "$OUT/signing-check" "$launch" "$OUT/defaults.plist"
 done
+"$OUT/signing-check" warm "$OUT/embedded.mobileprovision"

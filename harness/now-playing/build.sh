@@ -14,6 +14,7 @@ for f in Shared/AnimatedArtwork/LockScreenMotion.x Shared/ArtistBlock/ArtistSkip
     if [ "$f" = Shared/ArtistBlock/ArtistSkip.x ]; then source=${ARTIST_SKIP_SOURCE:-$source}; fi
     "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$source" > "$OUT/gen/$(basename "$f" .x).m"
 done
+python3 "$(dirname "$0")/extract-repeat.py" "$SRC" "$OUT/gen"
 
 # main.m first, so its constructor replaces the system's setter before the hooks wrap it.
 SDK=$(xcrun --sdk macosx --show-sdk-path)
@@ -21,7 +22,7 @@ xcrun clang -target $(uname -m)-apple-ios26.0-macabi -isysroot "$SDK" -iframewor
     -fobjc-arc -g -O0 -Wall -I"$OUT/gen" -I"$SRC" -I"$SRC/Shared/ArtistBlock" -I"$SRC/Shared/LockScreenLyrics" -I"$SRC/Shared/AnimatedArtwork" -I"$SRC/Shared/LiveActivity" \
     "$(dirname "$0")/main.m" "$(dirname "$0")/artwork.m" "$(dirname "$0")/publication-driver.m" "$(dirname "$0")/activity.m" "$(dirname "$0")/motion-dispatch-driver.m" \
     "$(dirname "$0")/skip-clock-driver.m" "$(dirname "$0")/row-clock-driver.m" "$(dirname "$0")/art-clock-driver.m" "$(dirname "$0")/extras-clock-driver.m" "$(dirname "$0")/activity-clock-driver.m" \
-    "$SRC/Shared/AnimatedArtwork/SGMotionFollower.m" "$SRC/Shared/AnimatedArtwork/SGMotionTicket.m" "$SRC/Core/SGOptionalWork.m" "$SRC/Core/SGLog.m" \
+    "$SRC/Shared/AnimatedArtwork/SGMotionFollower.m" "$SRC/Shared/AnimatedArtwork/SGMotionTicket.m" "$SRC/Core/SGLog.m" \
     "$SRC/Shared/Player/SGLastTrack.m" "$SRC/Core/SGFileHash.m" "$SRC/Shared/ArtistBlock/ArtistBlock.m" \
     "$SRC/Shared/LyricsBackground/LyricsBackground.m" \
     "$SRC/Shared/Lyrics/KaraokeTiming.m" "$SRC/Shared/Lyrics/Romanise.m" "$SRC/Shared/AdBlock/Protobuf.m" \

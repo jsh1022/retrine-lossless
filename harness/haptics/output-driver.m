@@ -5,26 +5,48 @@
 
 BOOL HarnessCheckStoppedOutput;
 _Atomic(AudioUnit) HarnessHapticsAttachedOutput;
+BOOL HarnessRejectHapticAdd;
+atomic_uint HarnessHapticEntries;
+static AudioUnit formatRead;
+static AURenderCallback hapticCallback;
+
+static OSStatus countedRender(void *ctx, AudioUnitRenderActionFlags *flags, const AudioTimeStamp *time,
+                              UInt32 bus, UInt32 frames, AudioBufferList *data) {
+    ++HarnessHapticEntries;
+    return hapticCallback(ctx, flags, time, bus, frames, data);
+}
 
 static void requireActiveOutput(AudioUnit unit) {
-    if (HarnessCheckStoppedOutput && unit == atomic_load(&HarnessHapticsAttachedOutput))
-        HARNESS_CHECK(SGPlayerMusicOutputRunning());
+    if (HarnessCheckStoppedOutput) HARNESS_CHECK(unit == SGPlayerMusicOutput() && SGPlayerMusicOutputRunning());
 }
 
 static OSStatus checkedProperty(AudioUnit unit, AudioUnitPropertyID property, AudioUnitScope scope,
                                 AudioUnitElement element, void *data, UInt32 *size) {
     requireActiveOutput(unit);
-    return AudioUnitGetProperty(unit, property, scope, element, data, size);
+    OSStatus status = AudioUnitGetProperty(unit, property, scope, element, data, size);
+    if (!status && property == kAudioUnitProperty_StreamFormat && scope == kAudioUnitScope_Output) formatRead = unit;
+    return status;
 }
 
 static OSStatus checkedRemove(AudioUnit unit, AURenderCallback callback, void *context) {
-    requireActiveOutput(unit);
-    return AudioUnitRemoveRenderNotify(unit, callback, context);
+    if (!HarnessCheckStoppedOutput) return AudioUnitRemoveRenderNotify(unit, callback, context);
+    HARNESS_CHECK(unit == HarnessHapticsAttachedOutput && callback == hapticCallback && context == unit);
+    OSStatus status = AudioUnitRemoveRenderNotify(unit, countedRender, context);
+    HARNESS_CHECK(status == noErr);
+    HarnessHapticsAttachedOutput = NULL;
+    return status;
 }
 
 static OSStatus checkedAdd(AudioUnit unit, AURenderCallback callback, void *context) {
     requireActiveOutput(unit);
-    OSStatus status = AudioUnitAddRenderNotify(unit, callback, context);
+    if (HarnessCheckStoppedOutput) {
+        HARNESS_CHECK(!HarnessHapticsAttachedOutput && context == unit && formatRead == unit);
+        formatRead = NULL;
+        if (HarnessRejectHapticAdd) return kAudioUnitErr_FailedInitialization;
+        if (!hapticCallback) hapticCallback = callback;
+        HARNESS_CHECK(callback == hapticCallback);
+    }
+    OSStatus status = AudioUnitAddRenderNotify(unit, HarnessCheckStoppedOutput ? countedRender : callback, context);
     if (status == noErr) atomic_store(&HarnessHapticsAttachedOutput, unit);
     return status;
 }

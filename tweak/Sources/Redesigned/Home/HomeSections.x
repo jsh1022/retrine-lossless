@@ -57,7 +57,7 @@ static char kCollapsedKey, kListState, kLatestReceipt, kHeadingStackKey, kRestor
 @property (nonatomic, strong) NSHashTable<UICollectionViewCell *> *refit;
 @property (nonatomic, strong) CADisplayLink *link;
 @property (nonatomic, strong) id backgroundObserver, foregroundObserver;
-@property BOOL modelRead, hasModel, dirty, notify, scheduled, background;
+@property BOOL modelRead, hasModel, dirty, refitVisible, notify, scheduled, background;
 - (void)requestDrain;
 - (void)drain;
 - (void)stopLink;
@@ -253,6 +253,10 @@ id SGRHomeArtworkSlots(UICollectionView *list, NSIndexPath **banner, NSIndexPath
     [self stopLink];
     UICollectionViewLayout *layout = _layout;
     SGRHomeStoreReceipt *epoch = _receipt;
+    if (_refitVisible) {
+        _refitVisible = NO;
+        for (UICollectionViewCell *cell in list.visibleCells) [_refit addObject:cell];
+    }
     NSArray *cells = _refit.allObjects;
     NSMutableArray *paths = [NSMutableArray array];
     for (UICollectionViewCell *cell in cells) {
@@ -282,11 +286,43 @@ id SGRHomeArtworkSlots(UICollectionView *list, NSIndexPath **banner, NSIndexPath
 }
 @end
 
+static NSMapTable<UIView *, UICollectionView *> *followingLists;
+
+static BOOL isFollowingList(UICollectionView *list) {
+    if (!followingLists.count) return NO;
+    for (UIView *v = list.superview; v; v = v.superview)
+        if ([followingLists objectForKey:v] == list) return YES;
+    return NO;
+}
+
+static void refitFeed(UICollectionView *list) {
+    if (!list) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        SGRHomeSectionsState *state = stateForList(list);
+        if (state) {
+            state.dirty = state.refitVisible = YES;
+            [state requestDrain];
+        } else [list.collectionViewLayout invalidateLayout];
+    });
+}
+
+static void resolveFilter(NSNotification *note) {
+    UICollectionView *next = note.userInfo[SGRHomeFollowingListKey];
+    UICollectionView *old = [followingLists objectForKey:note.object];
+    if (old == next) return;
+    if (next) {
+        if (!followingLists) followingLists = [NSMapTable weakToWeakObjectsMapTable];
+        [followingLists setObject:next forKey:note.object];
+    } else [followingLists removeObjectForKey:note.object];
+    refitFeed(old);
+    refitFeed(next);
+}
+
 static BOOL sectionDrops(UICollectionViewCompositionalLayout *layout, NSInteger section) {
     SGRHomeSectionsState *state = stateForList(layout.collectionView);
     if (state.layout != layout) return NO;
     publishModel(state);
-    return [state.dropped containsIndex:section];
+    return [state.dropped containsIndex:section] && !isFollowingList(state.list);
 }
 
 // `layout` gives the layout once it is made. Hidden content has no estimated items to recreate.
@@ -529,13 +565,18 @@ void SGRHomeMeasureAgain(UIView *view) {
     UIView *content = cell.contentView;
     if (!isSection(content)) return %orig;
     CFTimeInterval began = SGRHomeProbeBegin();
+    UICollectionView *list = listAround(cell);
+    if (isFollowingList(list)) {
+        if (SGRHomeSectionCollapsed(cell)) SGRRestoreCell(cell, &kCollapsedKey);
+        restoreDJHeading(content);
+        UICollectionViewLayoutAttributes *result = %orig;
+        SGRHomeProbeEnd(SGRHomeProbeSections, began);
+        return result;
+    }
     dropDJHeading(content);
     UICollectionViewLayoutAttributes *result = %orig;
 
     NSString *rootName = nil;
-    UIView *parent = cell.superview;
-    while (parent && ![parent isKindOfClass:UICollectionView.class]) parent = parent.superview;
-    UICollectionView *list = (id)parent;
     SGRHomeSectionsState *state = stateForList(list);
     NSIndexPath *live = [list indexPathForCell:cell];
     if (state && ![live isEqual:attributes.indexPath]) {
@@ -611,6 +652,10 @@ BOOL SGRHomeSectionCollapsed(UIView *cell) {
         @"ios-home-evopage-impl.interactive_entrypoint_enabled": @NO,
     });
     if (!SGRedesignedUI()) return;
+    if (SGRHomeLook()) {
+        [NSNotificationCenter.defaultCenter addObserverForName:SGRHomeFilterResolved object:nil queue:nil
+            usingBlock:^(NSNotification *note) { resolveFilter(note); }];
+    }
     %init;
     Class source = NSClassFromString(@"__UIDiffableDataSource");
     Method store = class_getInstanceMethod(source, NSSelectorFromString(@"_storeState:"));

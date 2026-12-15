@@ -13,3 +13,7 @@ void SGArtistLogoNormalize(NSURL *source, NSProgress *progress,
 void SGArtistLogoPerformMedia(dispatch_block_t work);
 // Media queue only. Consumes and closes fd. When supplied, expected must match the disk bytes.
 UIImage *SGArtistLogoReadMaster(int fd, NSData *expected, NSError **error);
+// Media queue only. Leaves the master and its ink bounds intact on failure.
+UIImage *SGArtistLogoForeground(UIImage *master, CGRect *ink);
+// Main queue. Cancelling the returned selection suppresses even a queued completion.
+NSProgress *SGArtistLogoPreviewForeground(UIImage *master, CGRect ink, void (^done)(UIImage *, CGRect));

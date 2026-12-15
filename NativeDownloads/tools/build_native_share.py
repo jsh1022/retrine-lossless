@@ -5,6 +5,7 @@ not modify manifests, source trees, IPAs, signing metadata, or device state.
 """
 import argparse
 import json
+import os
 from pathlib import Path
 import shlex
 import subprocess
@@ -14,6 +15,10 @@ SOURCE=Path(__file__).resolve().parents[1]/'src/Export/NativeShareBridge.swift'
 def build_native_share(output: Path, sdk: str, target: str='arm64-apple-ios15.0') -> dict:
     output=Path(output).resolve();output.parent.mkdir(parents=True,exist_ok=True)
     common=['-target',target,'-sdk',str(sdk)]
+    module_cache=os.environ.get('SWIFT_MODULE_CACHE_PATH')
+    if module_cache:
+        clang_cache=Path(module_cache)/'clang';clang_cache.mkdir(parents=True,exist_ok=True)
+        common += ['-module-cache-path',module_cache,'-Xcc',f'-fmodules-cache-path={clang_cache}']
     subprocess.run(['xcrun','swiftc',*common,'-O','-parse-as-library','-module-name','PixieNativeShare',
                     '-emit-object',str(SOURCE),'-o',str(output)],check=True)
     # Use this installed Swift driver's compatibility archives and search paths,

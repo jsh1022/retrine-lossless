@@ -23,12 +23,19 @@
 	     to a bare IP address even with local networking on, and an IP or CIDR range belongs in
 	     NSExceptionDomains, so a Tailscale host the translation service accepts over HTTP
 	     (Shared/LyricsTranslation/OpenAITranslate.m: 100.64.0.0/10) is reachable inside the app.
-	     Nothing outside that range becomes plain HTTP. -->
+	     lyrics.alsong.co.kr is the other: ALSong's lyrics catalog (Shared/LyricsSources/Alsong.m) is
+	     served over plain HTTP only, and SGLyricsProviderURLAllowed lets that one host through on port 80.
+	     Nothing else becomes plain HTTP. -->
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSExceptionDomains</key>
 		<dict>
 			<key>100.64.0.0/10</key>
+			<dict>
+				<key>NSExceptionAllowsInsecureHTTPLoads</key>
+				<true/>
+			</dict>
+			<key>lyrics.alsong.co.kr</key>
 			<dict>
 				<key>NSExceptionAllowsInsecureHTTPLoads</key>
 				<true/>

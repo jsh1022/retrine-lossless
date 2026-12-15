@@ -99,7 +99,7 @@ SGModRow *SGDeleteSavedLyricsRow(dispatch_block_t open) { return SGActionRow(@"D
 ROW(SGLyricsPronunciationNotationRow) ROW(SGRAutoTranslationOrderRow) ROW(SGRAutoTranslationRow)
 ROW(SGRLyricsKeepAwakeRow) ROW(SGRLyricsFullRateRow) ROW(SGSavedTranslationsRow) ROW(SGSimplifyTitlesRow) ROW(SGTranslateEverySongRow)
 ROW(SGRLyricsHideRow) ROW(SGRLyricsKeepMicRow)
-ROW(SGTranslateTitlesRow)
+ROW(SGTranslateTitlesRow) ROW(SGPlanLabelRow)
 NSString *SGLyricsAIName(SGLyricsAI service) { return @[@"Gemini", @"Claude", @"OpenAI"][service]; }
 SGModRow *SGLyricsAIServiceRow(SGLyricsAI service) { return SGPageRow(SGLyricsAIName(service), ^UIViewController *{ return nil; }); }
 // Shared/LyricsTranslation/LyricsTranslation.m: its two switches, as a fresh install has them.

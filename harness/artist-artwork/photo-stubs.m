@@ -17,10 +17,43 @@
 void SGRChooseArtistLogo(UIView *anchor, SGArtistLogoEdit *edit, NSString *name, UIColor *field, BOOL (^current)(void)) {}
 #endif
 NSString *SGRArtistURI(UIView *page, NSString *moreIdentifier) { return nil; }
+BOOL SGOpenSpotifyURI(NSURL *uri) { return NO; }
+UIView *SGRGlassInside(UIView *control, const void *key, CGFloat side) { return nil; }
 
 const CGFloat SGRHeaderInfoBottom = 14;
 const CGFloat SGRHeaderInfoTitleRise = 56;
-@implementation SGRHeaderInfo
+@implementation SGRHeaderInfo {
+    UIView *_playHit;
+    UIView *_titleMark;
+}
+- (instancetype)initWithFrame:(CGRect)frame {
+    if (!(self = [super initWithFrame:frame])) return nil;
+    _playHit = [UIView new];
+    _playHit.accessibilityIdentifier = @"stub-play-hit";
+    [self addSubview:_playHit];
+    _titleMark = [UIView new];
+    _titleMark.accessibilityIdentifier = @"stub-title-mark";
+    _titleMark.backgroundColor = UIColor.whiteColor;
+    [self addSubview:_titleMark];
+    return self;
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat width = self.bounds.size.width, height = self.bounds.size.height;
+    CGFloat contentH = [self contentHeightForWidth:width];
+    CGFloat titleTop = round(height - SGRHeaderInfoBottom - contentH);
+    CGFloat titleH = contentH >= 145 ? 64 : 41;
+    _titleMark.frame = CGRectMake(round((width - 200) / 2), MAX(0, titleTop), 200, titleH);
+    CGFloat playH = 48;
+    _playHit.frame = CGRectMake(round((width - 148) / 2), MAX(0, height - SGRHeaderInfoBottom - playH), 148, playH);
+}
+- (BOOL)showTitle:(NSString *)title creator:(NSString *)creator length:(NSString *)length about:(NSString *)about { return NO; }
+- (void)showShuffle:(UIView *)shuffle play:(UIView *)play trailing:(UIView *)trailing
+   trailingFallback:(UIImage *)trailingFallback playColor:(UIColor *)playColor {}
+- (CGFloat)contentHeightForWidth:(CGFloat)width {
+    return self.tag > 0 ? (CGFloat)self.tag : 132;
+}
+- (void)clipUnderTopBarFollowing:(UIScrollView *)scroll {}
 @end
 
 // Play's hold to shuffle (ArtistShuffleHold.h): never pressed here.
@@ -80,7 +113,14 @@ NSString *SGRFirstLabelText(UIView *view) {
     }
     return nil;
 }
-UIImageView *SGRHeaderArtworkIn(UIView *root) { return nil; }
+UIImageView *SGRHeaderArtworkIn(UIView *root) {
+    if ([root isKindOfClass:UIImageView.class]) return (UIImageView *)root;
+    for (UIView *child in root.subviews) {
+        UIImageView *found = SGRHeaderArtworkIn(child);
+        if (found) return found;
+    }
+    return nil;
+}
 BOOL SGRObserveLayout(UIView *view, void (^laidOut)(UIView *view)) { return NO; }
 void SGRBlankView(UIView *view) {}
 SGRMirrorButton *SGRPinnedMore(UIView *page, const void *key, UIView *more) { return nil; }
@@ -89,4 +129,4 @@ void SGRClearPageNavigationBar(UIView *view) {}
 
 // Artist/ArtistFollow.x and ArtistSections.x.
 BOOL SGRArtistFollowing(UIView *page, NSString *moreIdentifier, BOOL *following, void (^changed)(void)) { return NO; }
-BOOL SGRArtistListenersInAbout(UIView *header, UIView *metadata, UIView *more) { return NO; }
+BOOL SGRArtistListenersInAbout(void) { return NO; }

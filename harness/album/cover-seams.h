@@ -3,7 +3,11 @@
 @class AVPlayer, AVPlayerLayer, SGRCoverReading;
 
 void SGRAlbumTestAlbumCover(NSString *artist, NSString *album, CGFloat pixels, void (^done)(NSURL *));
+#if SGR_COVER_BASELINE
 void SGRAlbumTestPageCover(NSString *artist, NSString *album, NSString *uri, CGFloat pixels, void (^done)(NSURL *, BOOL));
+#else
+void SGRAlbumTestPageCover(NSString *artist, NSString *album, NSString *uri, BOOL persist, CGFloat pixels, void (^done)(NSURL *, BOOL));
+#endif
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
 #if !SGR_COVER_BASELINE
 void SGRAlbumTestIdentifierCover(NSString *uri, NSString *artist, NSString *album, CGFloat pixels, void (^done)(NSURL *, SGMotionIdentifierOutcome));

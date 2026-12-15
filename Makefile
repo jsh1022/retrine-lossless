@@ -11,12 +11,18 @@ WIREGUARD ?= 1
 export WIREGUARD
 PIXIE ?= 1
 export PIXIE
-ifeq ($(PIXIE),1)
-# Explicit IPA= and environment inputs still win over the Pixie primary target.
 ifeq ($(origin IPA),file)
-IPA := $(or $(wildcard $(shell python3 -B NativeDownloads/tools/pixie_target.py --primary-ipa)),$(IPA))
+# Explicit IPA= and environment inputs still win over the Pixie primary target and worktree fallback.
+ifeq ($(PIXIE),1)
+PIXIE_PRIMARY_IPA := $(shell p="$$(python3 -B NativeDownloads/tools/pixie_target.py --primary-ipa)"; [ -f "$$p" ] && printf '%s\n' "$$p")
+endif
+ifneq ($(PIXIE_PRIMARY_IPA),)
+IPA := $(PIXIE_PRIMARY_IPA)
+else
+IPA := $(shell python3 -B scripts/local_paths.py --default-ipa Spotify-9.2.2.ipa)
 endif
 endif
+export IPA
 PIXIE_ARG := $(if $(filter 1,$(PIXIE)),--pixie,--no-pixie)
 NO_PLUGINS ?= 0
 NO_PLUGINS_ARG := $(if $(filter 1,$(NO_PLUGINS)),--no-plugins,)
@@ -28,11 +34,11 @@ DEV_ICON ?= docs/icon.png
 
 .PHONY: build release install quick trees session log flags
 build:    ## FLEX + glass IPA into out/
-	./scripts/pipeline.sh $(IPA) $(PIXIE_ARG) $(NO_PLUGINS_ARG)
+	./scripts/pipeline.sh $${IPA:+"$$IPA"} $(PIXIE_ARG) $(NO_PLUGINS_ARG)
 release:  ## Pixie IPA by default (PIXIE=0 to exclude), no FLEX
-	./scripts/pipeline.sh $(IPA) --no-flex $(PIXIE_ARG) $(NO_PLUGINS_ARG)
+	./scripts/pipeline.sh $${IPA:+"$$IPA"} --no-flex $(PIXIE_ARG) $(NO_PLUGINS_ARG)
 install:  ## build, sign with your certificate, push to the phone on USB (FLEX=1 to take FLEX too)
-	./scripts/pipeline.sh $(IPA) --install $(FLEX_ARG) $(PIXIE_ARG) $(NO_PLUGINS_ARG) --name "$(DEV_NAME)" --icon "$(DEV_ICON)" -o out/spoti.dev.ipa
+	./scripts/pipeline.sh $${IPA:+"$$IPA"} --install $(FLEX_ARG) $(PIXIE_ARG) $(NO_PLUGINS_ARG) --name "$(DEV_NAME)" --icon "$(DEV_ICON)" -o out/spoti.dev.ipa
 quick:    ## a tweak-only change into the app the last build made: rebuild, sign, install in seconds
 	./scripts/quick.sh
 trees:    ## record per-screen view trees into trees/ (needs a FLEX build on the phone)
@@ -42,4 +48,4 @@ session:  ## record clean trees screen by screen into trees/clean/, Enter per sn
 log:     ## stream the tweak's log lines from the phone
 	./scripts/dump-log.sh
 flags:    ## regenerate tweak/Sources/Shared/Flags/SGFlagList.m, Spotify's remote-config flags, from the IPA
-	./scripts/extract-flags.py $(IPA)
+	./scripts/extract-flags.py $${IPA:+"$$IPA"}

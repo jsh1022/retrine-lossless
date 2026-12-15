@@ -38,7 +38,10 @@ hero() {
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>cover-hero-check</string>
 <key>CFBundleIdentifier</key><string>app.retrine.harness.album-cover-hero</string>
+<key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>1</string>
+<key>LSRequiresIPhoneOS</key><true/>
+<key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
 </dict></plist>
 PLIST
     # The redesign's AMOLED rule (SGRAmoled.x) paints the page as the phone does: a low grey field shows black.
@@ -86,6 +89,7 @@ hero "$OUT/hero"
 export SGR_COVER_ROOT="$OUT/data"
 HERO_BIN="$OUT/hero/CoverHero.app/Contents/MacOS/cover-hero-check"
 "$HERO_BIN" tall-window -spotifyglass.redesign.album.fullCover YES -spotifyglass.redesign.album.motion NO
+"$HERO_BIN" tall-window -spotifyglass.redesign.album.fullCover NO -spotifyglass.redesign.album.motion NO
 "$HERO_BIN" rebuilt
 "$HERO_BIN" motion-row
 "$HERO_BIN" nav-appearance
@@ -94,6 +98,7 @@ HERO_BIN="$OUT/hero/CoverHero.app/Contents/MacOS/cover-hero-check"
 "$HERO_BIN" motion-align
 "$HERO_BIN" tall-page -spotifyglass.redesign.album.fullCover YES -spotifyglass.redesign.album.motion NO
 "$HERO_BIN" tall-page -spotifyglass.redesign.album.fullCover YES -spotifyglass.redesign.album.motion NO -spotifyglass.redesign.album.adaptiveCover YES
+"$HERO_BIN" tall-page -spotifyglass.redesign.album.fullCover NO -spotifyglass.redesign.album.motion NO
 SGR_COVER_ROOT="$OUT/verified" "$HERO_BIN" motion-verified
 "$HERO_BIN" on -spotifyglass.redesign.album.adaptiveCover YES
 "$HERO_BIN" swap -spotifyglass.redesign.album.adaptiveCover YES

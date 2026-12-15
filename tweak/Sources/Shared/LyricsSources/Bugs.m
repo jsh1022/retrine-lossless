@@ -39,18 +39,19 @@ static double trackLength(id value) {
     return SGLyricsNumber(value, &seconds) ? seconds : 0;
 }
 
-static NSString *songFor(id root, SGLyricsQuery *query) {
+static NSString *songFor(id root, NSString *wantedTitle, NSString *wantedArtist, NSInteger wantedSeconds) {
     id list = SGLyricsField(root, @"list");
     if (![list isKindOfClass:NSArray.class] || [list count] > 100) return nil;
+    NSString *titleKey = SGLyricsMatchKey(wantedTitle);
     for (id song in list) {
         NSString *title = SGLyricsString(SGLyricsField(song, @"track_title"), 1024);
-        if (![SGLyricsMatchKey(title) isEqualToString:SGLyricsMatchKey(query.title)]) continue;
+        if (![SGLyricsMatchKey(title) isEqualToString:titleKey]) continue;
         double length = trackLength(SGLyricsField(song, @"len"));
-        if (length > 0 && query.seconds > 0 && fabs(length - query.seconds) > 4) continue;
+        if (length > 0 && wantedSeconds > 0 && fabs(length - wantedSeconds) > 4) continue;
         id artists = SGLyricsField(song, @"artists");
         if (![artists isKindOfClass:NSArray.class] || [artists count] > 100) continue;
         for (id artist in artists) {
-            if (SGLyricsSameArtist(SGLyricsString(SGLyricsField(artist, @"artist_nm"), 1024), query.artist)) {
+            if (SGLyricsSameArtist(SGLyricsString(SGLyricsField(artist, @"artist_nm"), 1024), wantedArtist)) {
                 NSString *songID = SGLyricsDecimalID(SGLyricsField(song, @"track_id"));
                 if (songID) return songID;
             }
@@ -59,15 +60,32 @@ static NSString *songFor(id root, SGLyricsQuery *query) {
     return nil;
 }
 
-static void lyrics(SGLyricsRequestContext *context, NSString *song, BOOL timed, void (^done)(SGLyricsResult *)) {
+static void lyrics(SGLyricsRequestContext *context, NSString *song, BOOL timed, BOOL priorConfirmedEmpty, void (^done)(SGLyricsResult *)) {
     NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"https://music.bugs.co.kr/player/lyrics/%@/%@", timed ? @"T" : @"N", song]];
     SGLyricsSourceRequestIn(context, url, nil, nil, ^(NSData *data, NSInteger status) {
-        id root = status == 200 && data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
-        if (status == 200 && !root) [context noteFailure:YES];
-        SGLyricsResult *result = SGBugsResult(root, timed);
-        if (!result && timed) { lyrics(context, song, NO, done); return; }
-        SGLog(@"bugs: %lu lines", (unsigned long)result.karaokeLines.count);
-        done(result);
+        SGLyricsTransform(^id {
+            id root = status == 200 && data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+            id rawLyrics = [root isKindOfClass:NSDictionary.class] ? root[@"lyrics"] : nil;
+            BOOL validShape = rawLyrics == NSNull.null || [rawLyrics isKindOfClass:NSString.class];
+            BOOL malformed = status != 200 || !validShape;
+            SGLyricsResult *result = !malformed ? SGBugsResult(root, timed) : nil;
+            BOOL empty = !malformed && (rawLyrics == NSNull.null ||
+                ![(NSString *)rawLyrics stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length);
+            NSMutableDictionary *parsed = [NSMutableDictionary dictionaryWithCapacity:3];
+            if (malformed) parsed[@"malformed"] = @YES;
+            if (result) parsed[@"result"] = result;
+            if (empty) parsed[@"empty"] = @YES;
+            return [parsed copy];
+        }, ^(NSDictionary *parsed) {
+            if (context.cancelled) return;
+            if ([parsed[@"malformed"] boolValue]) [context noteFailure:YES];
+            SGLyricsResult *result = parsed[@"result"];
+            BOOL empty = [parsed[@"empty"] boolValue];
+            if (!result && timed) { lyrics(context, song, NO, empty, done); return; }
+            if (!result && !context.failed && priorConfirmedEmpty && empty) context.definiteMiss = YES;
+            SGLog(@"bugs: %lu lines", (unsigned long)result.karaokeLines.count);
+            done(result);
+        });
     });
 }
 
@@ -83,19 +101,39 @@ SGLyricsAsk SGBugsAsk = ^(SGLyricsQuery *query, void (^done)(SGLyricsResult *)) 
         return;
     }
     sg_searchRefusedUntil = 0;
-    NSURL *url = SGLyricsURL(@"https://m.bugs.co.kr/api/getSearchList", @{@"type": @"track", @"query": [NSString stringWithFormat:@"%@ %@", query.title, SGLyricsLeadArtist(query.artist)], @"page": @"1", @"size": @"30"});
+    NSString *title = [query.title copy], *artist = [query.artist copy];
+    NSInteger seconds = query.seconds;
+    NSURL *url = SGLyricsURL(@"https://m.bugs.co.kr/api/getSearchList", @{@"type": @"track", @"query": [NSString stringWithFormat:@"%@ %@", title, SGLyricsLeadArtist(artist)], @"page": @"1", @"size": @"30"});
     SGLyricsSourceRequestIn(query.requestContext, url, nil, nil, ^(NSData *data, NSInteger status) {
-        id root = status == 200 && data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
         if (status == 403) {
             sg_searchRefusedUntil = NSProcessInfo.processInfo.systemUptime + SGLyricsCredentialPauseSeconds;
             [query.requestContext noteFailure:YES];
+            done(nil);
+            return;
         }
-        id list = SGLyricsField(root, @"list");
-        if (status == 200 && ![list isKindOfClass:NSArray.class]) [query.requestContext noteFailure:YES];
-        if ([list isKindOfClass:NSArray.class] && ![list count])
-            query.requestContext.emptyNameSearch = SGBugsAsk;
-        NSString *song = songFor(root, query);
-        if (!song) { done(nil); return; }
-        lyrics(query.requestContext, song, YES, done);
+        SGLyricsTransform(^id {
+            id root = status == 200 && data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+            id list = SGLyricsField(root, @"list");
+            BOOL validList = [list isKindOfClass:NSArray.class];
+            BOOL malformed = status != 200 || !validList;
+            BOOL empty = validList && ![list count];
+            NSString *song = validList ? songFor(root, title, artist, seconds) : nil;
+            NSMutableDictionary *parsed = [NSMutableDictionary dictionaryWithCapacity:3];
+            if (malformed) parsed[@"malformed"] = @YES;
+            if (empty) parsed[@"empty"] = @YES;
+            if (song) parsed[@"song"] = song;
+            return [parsed copy];
+        }, ^(NSDictionary *parsed) {
+            if (query.requestContext.cancelled) return;
+            if ([parsed[@"malformed"] boolValue]) [query.requestContext noteFailure:YES];
+            if ([parsed[@"empty"] boolValue]) query.requestContext.emptyNameSearch = SGBugsAsk;
+            NSString *song = parsed[@"song"];
+            if (!song) {
+                if (![parsed[@"malformed"] boolValue] && ![parsed[@"empty"] boolValue]) query.requestContext.definiteMiss = YES;
+                done(nil);
+                return;
+            }
+            lyrics(query.requestContext, song, YES, NO, done);
+        });
     });
 };

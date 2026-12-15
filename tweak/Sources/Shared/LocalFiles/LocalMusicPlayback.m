@@ -15,9 +15,6 @@ static BOOL supported(void) {
 + (instancetype)contextWithTracks:(NSArray *)tracks;
 @property (nonatomic, strong) NSURL *URI;
 @end
-@interface SPTPlayerOptionOverrides : NSObject
-@property (nonatomic, strong) NSNumber *shufflingContext;
-@end
 @interface SPTSkipToTrack : NSObject
 - (instancetype)initWithTrackURI:(NSURL *)uri;
 @end

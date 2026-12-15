@@ -21,13 +21,16 @@ static NSDictionary<NSString *, NSString *> *headers(void) {
 }
 
 // Bound transport before JSON allocation, and each sheet before ranking or LRC conversion.
-static void getJSON(SGLyricsRequestContext *context, NSURL *url, id (^transform)(id), void (^done)(id)) {
+static void getJSON(SGLyricsRequestContext *context, NSURL *url, BOOL allowNotFound, id (^transform)(id), void (^done)(id)) {
     SGLyricsSourceRequestIn(context, url, headers(), nil, ^(NSData *data, NSInteger status) {
+        if (context.cancelled) return;
         SGLyricsTransform(^id {
+            if (context.cancelled) return nil;
+            if (status == 404 && !allowNotFound) [context noteFailure:YES];
             id reply = status == 200 && data.length ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
             if (status == 200 && !reply) [context noteFailure:YES];
             return transform(reply);
-        }, done);
+        }, ^(id value) { if (!context.cancelled) done(value); });
     });
 }
 
@@ -141,6 +144,27 @@ SGLyricsResult *SGLrcLibRecordResult(NSDictionary *record) {
     return resultFrom(record, timesWords(record) ? SGLyricsfileLines(record[@"lyricsfile"]) : nil);
 }
 
+static BOOL isLrcLibNotFound(id reply) {
+    if (![reply isKindOfClass:NSDictionary.class]) return NO;
+    id name = reply[@"name"];
+    if (![name isKindOfClass:NSString.class] || ![name isEqualToString:@"TrackNotFound"]) return NO;
+    id code = reply[@"statusCode"] ?: reply[@"code"];
+    return !code || ([code isKindOfClass:NSNumber.class] && [code integerValue] == 404);
+}
+
+static BOOL emptyLyricField(id value) {
+    if (!value || value == NSNull.null) return YES;
+    return [value isKindOfClass:NSString.class] &&
+        ![(NSString *)value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length;
+}
+
+static BOOL confirmedEmptyRecord(NSDictionary *record, NSString *identifier) {
+    if (!boundedRecord(record) || ![SGLyricsDecimalID(record[@"id"]) isEqualToString:identifier]) return NO;
+    return record[@"syncedLyrics"] != nil && record[@"plainLyrics"] != nil &&
+        emptyLyricField(record[@"syncedLyrics"]) && emptyLyricField(record[@"plainLyrics"]) &&
+        emptyLyricField(record[@"lyricsfile"]);
+}
+
 void SGLrcLibGetID(NSNumber *recordID, void (^done)(SGLyricsResult *result)) {
     SGLrcLibGetIDIn(nil, recordID, done);
 }
@@ -148,7 +172,29 @@ void SGLrcLibGetIDIn(SGLyricsRequestContext *context, NSNumber *recordID, void (
     NSString *identifier = SGLyricsDecimalID(recordID);
     if (!identifier.length) { done(nil); return; }
     NSURL *url = [NSURL URLWithString:[kGet stringByAppendingFormat:@"/%@", identifier]];
-    getJSON(context, url, ^id(id record) { return SGLrcLibRecordResult(record); }, done);
+    SGLyricsSourceRequestIn(context, url, headers(), nil, ^(NSData *data, NSInteger status) {
+        if (context.cancelled) return;
+        SGLyricsTransform(^id {
+            if (context.cancelled) return nil;
+            id reply = (status == 200 || status == 404) && data.length
+                ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+            if (status == 404) {
+                if (isLrcLibNotFound(reply)) context.definiteMiss = YES;
+                else [context noteFailure:YES];
+                return nil;
+            }
+            if (status != 200 || ![reply isKindOfClass:NSDictionary.class]) {
+                [context noteFailure:YES];
+                return nil;
+            }
+            SGLyricsResult *result = SGLrcLibRecordResult(reply);
+            if (!result) {
+                if (confirmedEmptyRecord(reply, identifier)) context.definiteMiss = YES;
+                else [context noteFailure:YES];
+            }
+            return result;
+        }, ^(id value) { if (!context.cancelled) done(value); });
+    });
 }
 
 // Search is for a person choosing a recording: keep different lengths, and show the closest first
@@ -186,7 +232,7 @@ void SGLrcLibSearch(NSString *title, NSString *artist, NSInteger seconds, void (
         NSMutableDictionary *query = [NSMutableDictionary dictionary];
         if (title.length) query[@"track_name"] = title;
         if (artist.length) query[@"artist_name"] = artist;
-        getJSON(nil, SGLyricsURL(kSearch, query), ^id(id reply) { return searchRecords(reply, seconds); }, done);
+        getJSON(nil, SGLyricsURL(kSearch, query), NO, ^id(id reply) { return searchRecords(reply, seconds); }, done);
     };
     if (NSThread.isMainThread) search();
     else dispatch_async(dispatch_get_main_queue(), search);
@@ -278,11 +324,14 @@ SGLyricsAsk SGLrcLibAsk = ^(SGLyricsQuery *query, void (^done)(SGLyricsResult *r
     NSInteger seconds = query.seconds;
 
     void (^bySearch)(void) = ^{
-        getJSON(query.requestContext, SGLyricsURL(kSearch, search), ^id(id found) {
+        getJSON(query.requestContext, SGLyricsURL(kSearch, search), NO, ^id(id found) {
             if (found && ![found isKindOfClass:NSArray.class]) [query.requestContext noteFailure:YES];
             if ([found isKindOfClass:NSArray.class] && ![found count])
                 query.requestContext.emptyNameSearch = SGLrcLibAsk;
-            return resultFor(matching(found, title, artist, seconds), seconds);
+            SGLyricsResult *result = resultFor(matching(found, title, artist, seconds), seconds);
+            if ([found isKindOfClass:NSArray.class] && [found count] && !result)
+                query.requestContext.definiteMiss = YES;
+            return result;
         }, ^(SGLyricsResult *result) {
                 SGLog(@"lrclib: search gave %@",
                       !result ? @"nothing" : result.instrumental ? @"an instrumental"
@@ -299,7 +348,7 @@ SGLyricsAsk SGLrcLibAsk = ^(SGLyricsQuery *query, void (^done)(SGLyricsResult *r
     }
     NSMutableDictionary<NSString *, NSString *> *exact = [search mutableCopy];
     exact[@"duration"] = @(query.seconds).stringValue;
-    getJSON(query.requestContext, SGLyricsURL(kGet, exact), ^id(id record) {
+    getJSON(query.requestContext, SGLyricsURL(kGet, exact), YES, ^id(id record) {
         return resultFor([record isKindOfClass:NSDictionary.class] ? @[record] : @[], seconds);
     }, ^(SGLyricsResult *result) {
             if (!result) {

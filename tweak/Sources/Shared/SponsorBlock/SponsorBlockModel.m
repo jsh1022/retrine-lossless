@@ -23,6 +23,7 @@ NSString *SGSponsorBlockEpisodeID(NSString *uri) {
     NSString *identifier;
     if ([uri hasPrefix:@"spotify:episode:"]) identifier = [uri substringFromIndex:@"spotify:episode:".length];
     else {
+        if ([uri hasPrefix:@"spotify:"]) return nil;
         NSURLComponents *url = [NSURLComponents componentsWithString:uri];
         NSArray *parts = url.path.pathComponents;
         if (![url.scheme isEqualToString:@"https"] || ![url.host isEqualToString:@"open.spotify.com"] ||

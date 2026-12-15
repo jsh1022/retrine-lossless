@@ -61,6 +61,35 @@ static CGContextRef contextFor(size_t width, size_t height) {
     CGColorSpaceRelease(space);
     return context;
 }
+
+NSString *SGLyricsBackgroundCoverDigest(CGImageRef cover) {
+    if (!cover) return nil;
+    // Hash every pixel (including small edits a thumbnail could miss) in fixed-size tiles.
+    enum { side = 128 };
+    CGContextRef ctx = contextFor(side, side);
+    if (!ctx) return nil;
+    size_t width = CGImageGetWidth(cover), height = CGImageGetHeight(cover);
+    CC_SHA256_CTX hash;
+    CC_SHA256_Init(&hash);
+    CGContextSetBlendMode(ctx, kCGBlendModeCopy);
+    for (size_t y = 0; y < height; y += side) {
+        for (size_t x = 0; x < width; x += side) {
+            size_t w = MIN(side, width - x), h = MIN(side, height - y);
+            CGImageRef tile = CGImageCreateWithImageInRect(cover, CGRectMake(x, y, w, h));
+            if (!tile) { CGContextRelease(ctx); return nil; }
+            CGContextClearRect(ctx, CGRectMake(0, 0, side, side));
+            CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), tile);
+            CGImageRelease(tile);
+            CC_SHA256_Update(&hash, CGBitmapContextGetData(ctx), side * side * 4);
+        }
+    }
+    CGContextRelease(ctx);
+    unsigned char bytes[CC_SHA256_DIGEST_LENGTH];
+    CC_SHA256_Final(bytes, &hash);
+    NSMutableString *hex = [NSMutableString stringWithCapacity:2 * CC_SHA256_DIGEST_LENGTH];
+    for (NSUInteger i = 0; i < sizeof(bytes); i++) [hex appendFormat:@"%02x", bytes[i]];
+    return [NSString stringWithFormat:@"%zux%zu:%@", width, height, hex];
+}
 static void fill(CGContextRef context, CGRect bounds, uint32_t rgb) {
     CGContextSetRGBFillColor(context, ((rgb >> 16) & 255) / 255., ((rgb >> 8) & 255) / 255., (rgb & 255) / 255., 1);
     CGContextFillRect(context, bounds);

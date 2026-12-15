@@ -30,7 +30,11 @@ static SGKaraokeLine *line(NSString *text, NSInteger start, NSInteger end, SGKar
 static void check(NSString *what, NSArray<SGKaraokeLine *> *lines, NSInteger positionMs,
                   SGLyricsPiPTextKind kind, NSString *current, NSString *next) {
     NSString *gotCurrent = nil, *gotNext = nil;
+<<<<<<< HEAD
     SGLyricsPiPTextKind got = SGLyricsPiPTextFor(lines, positionMs, &gotCurrent, &gotNext);
+=======
+    SGLyricsPiPTextKind got = SGLyricsPiPTextFor(lines, positionMs, &gotCurrent, &gotNext, NULL, NULL, NULL);
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     checks++;
     BOOL ok = got == kind && [gotCurrent isEqualToString:current] && [gotNext isEqualToString:next];
     if (!ok) {

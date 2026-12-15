@@ -362,7 +362,6 @@ static CGRect mixRect(CGRect a, CGRect b, CGFloat t) {
     if (!active) {
         SGRPlayerMotionPreviewStop();
         SGRPlayerVisualiserPreviewStop();
-        // Off the page: the clip and the hills come off the card, so neither plays for it.
         [_motion removeFromSuperview];
         _motion = nil;
         [_visualiser removeFromSuperview];
@@ -936,6 +935,7 @@ SGModSection *SGRPlayerButtonsSection(void) {
 @end
 
 @implementation SGRPlayerPage {
+    BOOL _pageVisible;
     UIView *_pinned;   // the card's place over the rows, in the page's color around it
     UIView *_header;   // the table's header: the room the card takes expanded, the segments and the note
     UILabel *_note;
@@ -946,6 +946,9 @@ SGModSection *SGRPlayerButtonsSection(void) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center addObserver:self selector:@selector(appActivityChanged:) name:UIApplicationWillResignActiveNotification object:nil];
+    [center addObserver:self selector:@selector(appActivityChanged:) name:UIApplicationDidBecomeActiveNotification object:nil];
     _pinned = [UIView new];
     _pinned.backgroundColor = self.tableView.backgroundColor;   // the rows scroll under it
     [_pinned addSubview:self.preview];
@@ -1029,15 +1032,26 @@ SGModSection *SGRPlayerButtonsSection(void) {
     if (!CGRectEqualToRect(self.preview.frame, card)) self.preview.frame = card;
 }
 
+- (void)dealloc {
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+}
+
+- (void)appActivityChanged:(NSNotification *)note {
+    [self.preview setActive:_pageVisible && [note.name isEqualToString:UIApplicationDidBecomeActiveNotification]];
+}
+
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     self.backgrounds.selectedSegmentIndex = segmentOf(SGRPlayerBackground());
     [self showNote];
-    [self.preview setActive:YES];
+    _pageVisible = YES;
+    UIApplication *app = UIApplication.sharedApplication;
+    [self.preview setActive:app && app.applicationState == UIApplicationStateActive];
 }
 
 - (void)viewDidDisappear:(BOOL)animated {
     [super viewDidDisappear:animated];
+    _pageVisible = NO;
     [self.preview setActive:NO];
 }
 
@@ -1228,6 +1242,7 @@ static NSArray<SGModSection *> *backgroundSections(SGModPage *(^host)(void), dis
     noClip.visible = ^BOOL { return SGRPlayerBackground() == SGRPlayerBackgroundAnimated; };
     noClip.searchIdentifier = @"spotifyglass.redesign.player.noClip";
     SGModRow *staticCover = SGOptionRow(SGL(@"settings.player.static_cover.title", @"Static full-screen cover"),
+<<<<<<< HEAD
                                         SGL(@"settings.player.static_cover.subtitle", @"Show the album cover full-screen when animated artwork is not showing."),
                                         SGRKeyPlayerStaticCover);
     staticCover.changed = ^(BOOL on) {
@@ -1235,6 +1250,17 @@ static NSArray<SGModSection *> *backgroundSections(SGModPage *(^host)(void), dis
         SGRPlayerStaticCoverUpdate();
         changed();
     };
+=======
+                                        SGL(@"settings.player.static_cover.subtitle", @"Show the album cover full-screen instead of animated artwork."),
+                                        SGRKeyPlayerStaticCover);
+    staticCover.visible = ^BOOL { return SGRPlayerBackground() == SGRPlayerBackgroundAnimated; };
+    staticCover.changed = ^(BOOL on) { (void)on; SGRPlayerStaticCoverUpdate(); changed(); };
+    SGModRow *fillArtwork = SGOptionRow(SGL(@"settings.player.fill_artwork.title", @"Fill artwork to the bottom"),
+                                        SGL(@"settings.player.fill_artwork.subtitle", @"Extend animated artwork behind the controls to fill the screen."),
+                                        SGRKeyPlayerFillArtwork);
+    fillArtwork.visible = ^BOOL { return SGRPlayerBackground() == SGRPlayerBackgroundAnimated; };
+    fillArtwork.changed = ^(BOOL on) { (void)on; SGRPlayerMotionFieldLaidOut(); changed(); };
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     SGModRow *holdNoClip = SGOptionRow(SGL(@"settings.player.no_clip.hold", @"Keep background still"), nil, SGRKeyPlayerHoldNoClip);
     holdNoClip.visible = ^BOOL {
         SGRNoClip choice = noClipStored();
@@ -1375,6 +1401,10 @@ UIViewController *SGRPlayerSettingsPage(NSArray *more) {
         SGRPlayerCoverStyleChanged();
         [weakPlayerPage.preview setNeedsLayout];
     };
+    SGModRow *spotifyTitleFont = SGOptionRow(SGL(@"settings.player.spotify_title_font.title", @"Spotify title text style"),
+        SGL(@"settings.player.spotify_title_font.subtitle", @"Use Spotify’s font, size and weight for the song title and artist."),
+        SGRKeyPlayerSpotifyTitleFont);
+    spotifyTitleFont.changed = ^(BOOL on) { (void)on; SGRShownTitleRestyle(); };
     // iPad turns Spotify's own player.
     SGModRow *landscape = SGWithNew(SGOptionRow(SGL(@"settings.player.landscape.title", @"Landscape player"),
                                                 SGL(@"settings.player.landscape.subtitle", @"Turn your iPhone while the player is open, even with the lyrics closed."),

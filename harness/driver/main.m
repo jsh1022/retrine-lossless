@@ -63,6 +63,7 @@ id SGDiagnosticsPlayer(void) { return sg_player; }
 static double sg_speed = 1;
 double SGPlayerSpeed(void) { return sg_speed; }
 void SGSetPlayerSpeed(double speed) { sg_speed = speed; SGLog(@"harness: speed %.2f", speed); }
+void SGPlayerSetGain(float gain) { SGLog(@"harness: gain %.2f", gain); }
 NSDictionary *SGLosslessProbe(NSString *verb, NSDictionary *p, NSString **error) { *error = @"no lossless in the harness"; return nil; }
 NSDictionary *SGAutoMixProbeCommand(NSDictionary *p, NSString **error) { *error = @"no Automix in the harness"; return nil; }
 void SGSetSingOn(BOOL on) { SGLog(@"harness: sing %d", on); }

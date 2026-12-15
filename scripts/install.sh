@@ -14,15 +14,55 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-[ -f "$ROOT/.signing.env" ] && . "$ROOT/.signing.env"
+. "$ROOT/scripts/local-root.sh"
+_signing_env="$(retrine_find_local "$ROOT" .signing.env || true)"
+if [ -n "$_signing_env" ] && [ -f "$_signing_env" ]; then
+  _signing_dir="$(dirname -- "$_signing_env")"
+  if [ "$_signing_dir" = "$ROOT" ]; then
+    . "$_signing_env"
+  else
+    _had_p12=0
+    _saved_p12=""
+    if [ "${SIGN_P12+x}" = x ]; then
+      _had_p12=1
+      _saved_p12="$SIGN_P12"
+    fi
+    _had_profile=0
+    _saved_profile=""
+    if [ "${SIGN_PROFILE+x}" = x ]; then
+      _had_profile=1
+      _saved_profile="$SIGN_PROFILE"
+    fi
+    unset SIGN_P12 SIGN_PROFILE
+    . "$_signing_env"
+    if [ "${SIGN_P12+x}" = x ]; then
+      case "$SIGN_P12" in
+        ""|/*) ;;
+        *) SIGN_P12="$_signing_dir/$SIGN_P12" ;;
+      esac
+    elif [ "$_had_p12" = 1 ]; then
+      SIGN_P12="$_saved_p12"
+    fi
+    if [ "${SIGN_PROFILE+x}" = x ]; then
+      case "$SIGN_PROFILE" in
+        ""|/*) ;;
+        *) SIGN_PROFILE="$_signing_dir/$SIGN_PROFILE" ;;
+      esac
+    elif [ "$_had_profile" = 1 ]; then
+      SIGN_PROFILE="$_saved_profile"
+    fi
+  fi
+fi
+unset _signing_env _signing_dir _had_p12 _saved_p12 _had_profile _saved_profile
 # .phone.env also holds your phone's Tailscale address and bundle id for scripts/phone.py, and a
 # PHONE_UDID already exported here wins over the file.
 _exported_udid="${PHONE_UDID-}"
-[ -f "$ROOT/.phone.env" ] && . "$ROOT/.phone.env"
+_phone_env="$(retrine_find_local "$ROOT" .phone.env || true)"
+[ -n "$_phone_env" ] && [ -f "$_phone_env" ] && . "$_phone_env"
 # A copy of .phone.env.example keeps the comment after the value; only the UDID before it counts.
 PHONE_UDID="${_exported_udid:-${PHONE_UDID-}}"
 PHONE_UDID="$(printf '%s' "${PHONE_UDID%%#*}" | tr -d '[:space:]')"
-unset _exported_udid
+unset _exported_udid _phone_env
 cd "$ROOT"
 : "${SIGN_P12:?set SIGN_P12 in .signing.env}" "${SIGN_PROFILE:?set SIGN_PROFILE in .signing.env}" "${SIGN_P12_PASSWORD:?set SIGN_P12_PASSWORD in .signing.env}"
 

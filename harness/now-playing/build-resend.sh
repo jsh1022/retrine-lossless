@@ -11,15 +11,14 @@ import pathlib, sys
 source, fixture, output = map(pathlib.Path, sys.argv[1:])
 text = source.read_text()
 queue = text[text.index("    private enum Change:"):text.index("    // In the background, iOS lets")]
-delay = text[text.index("    private static func quietForASecond"):text.index("    // The last state sent")]
+delay = text[text.index("    private static func quietForASecond"):text.index("    // Both senders share an assertion")]
 delay = delay.replace("Task.sleep(nanoseconds: 1_000_000_000)", "HarnessClock.sleep()")
-sender = text[text.index("    private actor BackgroundTime"):text.index("    // A new activity can only be requested")]
+sender = text[text.index("    private actor BackgroundTime"):text.index("    // Single execution owner")]
 owner = '''final class SGLiveActivityBridge {
-private typealias State = Int
+private typealias State = HarnessState
 private static let log = Logger()
 private static let ending = OSAllocatedUnfairLock(initialState: Set<String>())
-private static func onlyLinesChanged(_ state: Int) -> Bool { false }
-private static func update(_ id: String, _ content: ActivityContent<Int>) async { await HarnessTransport.update(id) }
+private static func update(_ id: String, _ content: ActivityContent<HarnessState>) async { await HarnessTransport.update(id) }
 private static func end(_ ids: [String]) async { HarnessTransport.dismissed.continuation.yield(ids) }
 ''' + queue + delay + sender + '\n}'
 output.write_text(fixture.read_text().replace("// PRODUCTION", owner))
@@ -27,14 +26,17 @@ output.write_text(fixture.read_text().replace("// PRODUCTION", owner))
 shared = source.with_name("LiveActivityShared.swift").read_text()
 attributes = shared[shared.index("struct SGLyricsAttributes:"):shared.index("// The same activity under a second name.")]
 attributes = attributes.replace(": ActivityAttributes", "")
-bridge = text[text.index("    @objc public static func show(view:"):text.index("        let content = ActivityContent(state: state")]
+fitted = text[text.index("    // Single execution owner"):text.index("    // A new activity can only be requested")]
+fitted = fitted.replace("@MainActor private static ", "").replace("JSONEncoder()", "CountingEncoder()")
+bridge = text[text.index("    @objc public static func show(view:"):text.index("        let effectiveStaleAfter")]
 bridge = bridge.replace("@objc public static func show", "func budgetedState").replace("-> Bool", "-> State?")
-bridge = bridge.replace("return false", "return nil").replace("JSONEncoder()", "CountingEncoder()")
+bridge = bridge.replace("return false", "return nil")
 bridge += "    return state\n}\n"
 test = fixture.with_name("state-budget.swift").read_text()
-output.with_name("budget.swift").write_text(test.replace("// PRODUCTION STATE AND BUDGET", attributes + bridge))
+output.with_name("budget.swift").write_text(test.replace("// PRODUCTION STATE AND BUDGET", attributes + fitted + bridge))
 PY
 xcrun swiftc -parse-as-library "$OUT/check.swift" -o "$OUT/resend"
 "$OUT/resend" --dismiss
+"$OUT/resend" --quiet
 "$OUT/resend"
 xcrun swift "$OUT/budget.swift"

@@ -11,13 +11,46 @@ UIColor *SGGrey(void) { return [UIColor colorWithRed:0xEB / 255.0 green:0xEB / 2
 // Spotify's typeface at the sizes of its own lists, asked for by name so the app font of Shared/Fonts follows,
 // and the system font before Spotify has registered it. Grown with Dynamic Type through the accessibility
 // sizes, with no cap: the rows laid out by hand measure their text from these fonts.
-static UIFont *scaled(UIFontTextStyle style, CGFloat size) {
-    UIFont *font = [UIFont fontWithName:@"SpotifyMixUI-Regular" size:size] ?: [UIFont systemFontOfSize:size];
-    return [[UIFontMetrics metricsForTextStyle:style] scaledFontForFont:font];
+static UIFont *cachedScaledFont(UIFontTextStyle style, CGFloat size, UIFont *__strong *slot,
+                                UIContentSizeCategory __strong *cachedCategory, BOOL *cachedCustom) {
+    UIContentSizeCategory category = UITraitCollection.currentTraitCollection.preferredContentSizeCategory;
+    if (!category || [category isEqualToString:UIContentSizeCategoryUnspecified]) {
+        category = UIApplication.sharedApplication.preferredContentSizeCategory;
+    }
+    static BOOL spotifyMixLoaded = NO;
+    UIFont *base = nil;
+    if (!spotifyMixLoaded) {
+        base = [UIFont fontWithName:@"SpotifyMixUI-Regular" size:size];
+        if (base) spotifyMixLoaded = YES;
+    }
+    BOOL custom = spotifyMixLoaded;
+    if (*slot && *cachedCustom == custom &&
+        (*cachedCategory == category || [*cachedCategory isEqualToString:category])) {
+        return *slot;
+    }
+    if (!base) {
+        base = (custom ? [UIFont fontWithName:@"SpotifyMixUI-Regular" size:size] : nil) ?: [UIFont systemFontOfSize:size];
+    }
+    UIFont *result = [[UIFontMetrics metricsForTextStyle:style] scaledFontForFont:base];
+    *slot = result;
+    *cachedCategory = [category copy];
+    *cachedCustom = custom;
+    return result;
 }
 
-UIFont *SGTitleFont(void) { return scaled(UIFontTextStyleBody, 13); }
-UIFont *SGSubtitleFont(void) { return scaled(UIFontTextStyleFootnote, 11); }
+UIFont *SGTitleFont(void) {
+    static UIFont *cached;
+    static UIContentSizeCategory category;
+    static BOOL custom;
+    return cachedScaledFont(UIFontTextStyleBody, 13, &cached, &category, &custom);
+}
+
+UIFont *SGSubtitleFont(void) {
+    static UIFont *cached;
+    static UIContentSizeCategory category;
+    static BOOL custom;
+    return cachedScaledFont(UIFontTextStyleFootnote, 11, &cached, &category, &custom);
+}
 UIFont *SGCappedFont(UIFont *font, CGFloat largest) {
     return font.pointSize > largest ? [font fontWithSize:largest] : font;
 }
@@ -168,6 +201,7 @@ static NSUInteger barGeneration;
 // that a bar came or went. The classes are the ones the walk below recognizes, and each is given its own
 // -didMoveToWindow that counts and then runs the one it had; no other class and no UIView method is touched.
 static void countBarMoves(void) {
+<<<<<<< HEAD
     static unsigned int scannedCount;
     if ((unsigned int)objc_getClassList(NULL, 0) == scannedCount) return;
     static NSHashTable<Class> *hooked;
@@ -190,6 +224,21 @@ static void countBarMoves(void) {
             barGeneration++;
             ((void (*)(UIView *, SEL))original)(view, moved);
         }), "v16@0:8");
+=======
+    if (tabBarClass && nowPlayingClass) return;
+    if (!tabBarClass) {
+        Class tab = objc_lookUpClass("_TtC23NavigationUI_TabBarImpl10TabBarView");
+        for (Class ancestor = tab; ancestor; ancestor = class_getSuperclass(ancestor)) {
+            if (ancestor != UIView.class) continue;
+            tabBarClass = tab;
+            hookBarMoves(tab);
+            break;
+        }
+    }
+    if (!nowPlayingClass) {
+        nowPlayingClass = SGFileprivateViewClass("_TtC22NowPlaying_BarPageImplP33_CCC0D2EEA6D4725EECD8965E8C38C86D20TouchPassthroughView", UIView.class);
+        if (nowPlayingClass) hookBarMoves(nowPlayingClass);
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     }
     free(classes);
 }
@@ -277,12 +326,25 @@ UIColor *SGCardBackground(void) { return [UIColor colorWithRed:0x1C / 255.0 gree
 const CGFloat SGTileRowInset = 16 + 29 + 13;
 
 UIImage *SGTileImageTinted(NSString *symbol, UIColor *color) {
+    if (!symbol || !color) return nil;
+    static NSCache<NSArray *, UIImage *> *tiles;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        tiles = [NSCache new];
+        tiles.countLimit = 64;
+    });
+    // A system color is drawn in its dark appearance, the one the pages wear, whatever the phone's.
+    color = [color resolvedColorWithTraitCollection:[UITraitCollection traitCollectionWithUserInterfaceStyle:UIUserInterfaceStyleDark]];
+    UIGraphicsImageRendererFormat *format = UIGraphicsImageRendererFormat.defaultFormat;
+    CGFloat red, green, blue, alpha;
+    NSArray *key = [color getRed:&red green:&green blue:&blue alpha:&alpha]
+        ? @[[symbol copy], @(red), @(green), @(blue), @(alpha), @(format.scale)] : nil;
+    UIImage *cached = key ? [tiles objectForKey:key] : nil;
+    if (cached) return cached;
     UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightMedium];
     UIImage *glyph = [[UIImage systemImageNamed:symbol withConfiguration:config] imageWithTintColor:UIColor.whiteColor renderingMode:UIImageRenderingModeAlwaysOriginal];
     CGRect box = CGRectMake(0, 0, 29, 29);
-    // A system color is drawn in its dark appearance, the one the pages wear, whatever the phone's.
-    color = [color resolvedColorWithTraitCollection:[UITraitCollection traitCollectionWithUserInterfaceStyle:UIUserInterfaceStyleDark]];
-    UIImage *tile = [[[UIGraphicsImageRenderer alloc] initWithSize:box.size] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+    UIImage *tile = [[[UIGraphicsImageRenderer alloc] initWithSize:box.size format:format] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
         [color setFill];
         [[UIBezierPath bezierPathWithRoundedRect:box cornerRadius:7] fill];
         // A wide glyph is fitted inside the square's padding rather than over its edge.
@@ -291,7 +353,9 @@ UIImage *SGTileImageTinted(NSString *symbol, UIColor *color) {
         size = CGSizeMake(size.width * fit, size.height * fit);
         [glyph drawInRect:CGRectMake((box.size.width - size.width) / 2, (box.size.height - size.height) / 2, size.width, size.height)];
     }];
-    return [tile imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+    tile = [tile imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+    if (key) [tiles setObject:tile forKey:key];
+    return tile;
 }
 
 UIImage *SGTileImage(NSString *symbol) {

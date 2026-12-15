@@ -1,4 +1,114 @@
 #import "LyricsSources.h"
+#import <os/lock.h>
+#import <stdatomic.h>
+
+static os_unfair_lock sg_hostRateLimitLock = OS_UNFAIR_LOCK_INIT;
+static NSMutableDictionary<NSString *, NSNumber *> *sg_hostRateLimits;
+static const NSUInteger kMaxRateLimitedHosts = 64;
+// -1 unknown, 0 inactive/background, 1 active. Written on main; safe to read from any queue.
+static _Atomic int sg_appActiveState = -1;
+
+// Standalone host checks that omit Core/SGOptionalWork.m link against this fallback.
+__attribute__((weak)) BOOL SGOptionalWorkPathKnownUnsatisfied(void) { return NO; }
+
+static void ensureAppStateObserver(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        [center addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+            atomic_store(&sg_appActiveState, 1);
+        }];
+        [center addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+            atomic_store(&sg_appActiveState, 0);
+        }];
+        [center addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+            atomic_store(&sg_appActiveState, 0);
+        }];
+    });
+}
+
+__attribute__((constructor)) static void registerAppStateObserver(void) {
+    ensureAppStateObserver();
+}
+
+static BOOL lyricsAppActive(void) {
+    ensureAppStateObserver();
+    if (NSThread.isMainThread) {
+        BOOL active = UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
+        atomic_store(&sg_appActiveState, active ? 1 : 0);
+        return active;
+    }
+    int cached = atomic_load(&sg_appActiveState);
+    return cached < 0 ? YES : cached == 1;
+}
+
+static NSString *normalizedHost(NSString *host) {
+    NSString *lower = host.lowercaseString;
+    return lower.length ? lower : nil;
+}
+
+static void noteHostRateLimit(NSString *host, NSTimeInterval until) {
+    NSString *key = normalizedHost(host);
+    if (!key || until <= 0) return;
+    NSTimeInterval now = NSDate.date.timeIntervalSince1970;
+    if (until <= now) return;
+    os_unfair_lock_lock(&sg_hostRateLimitLock);
+    if (!sg_hostRateLimits) sg_hostRateLimits = [NSMutableDictionary dictionary];
+    for (NSString *existing in [sg_hostRateLimits.allKeys copy]) {
+        if (sg_hostRateLimits[existing].doubleValue <= now) [sg_hostRateLimits removeObjectForKey:existing];
+    }
+    if (!sg_hostRateLimits[key] && sg_hostRateLimits.count >= kMaxRateLimitedHosts) {
+        NSString *earliestKey = nil;
+        NSTimeInterval earliest = DBL_MAX;
+        for (NSString *existing in sg_hostRateLimits) {
+            NSTimeInterval deadline = sg_hostRateLimits[existing].doubleValue;
+            if (deadline < earliest) { earliest = deadline; earliestKey = existing; }
+        }
+        if (earliestKey) [sg_hostRateLimits removeObjectForKey:earliestKey];
+    }
+    NSTimeInterval current = sg_hostRateLimits[key].doubleValue;
+    sg_hostRateLimits[key] = @(MAX(current, until));
+    os_unfair_lock_unlock(&sg_hostRateLimitLock);
+}
+
+NSTimeInterval SGLyricsHostRateLimitUntil(NSString *host) {
+    NSString *key = normalizedHost(host);
+    if (!key) return 0;
+    NSTimeInterval now = NSDate.date.timeIntervalSince1970;
+    os_unfair_lock_lock(&sg_hostRateLimitLock);
+    NSNumber *stored = sg_hostRateLimits[key];
+    NSTimeInterval until = stored.doubleValue;
+    if (stored && until <= now) {
+        [sg_hostRateLimits removeObjectForKey:key];
+        until = 0;
+    }
+    os_unfair_lock_unlock(&sg_hostRateLimitLock);
+    return until;
+}
+
+BOOL SGLyricsHostCooldownActive(NSString *host, BOOL bulk) {
+    if (bulk || lyricsAppActive()) return NO;
+    return SGLyricsHostRateLimitUntil(host) > 0;
+}
+
+BOOL SGLyricsSkipRateLimitedHost(SGLyricsRequestContext *context, NSURL *url) {
+    if (context.bulk || lyricsAppActive()) return NO;
+    NSTimeInterval until = SGLyricsHostRateLimitUntil(url.host);
+    if (until <= 0) return NO;
+    [context noteFailure:YES];
+    context.rateLimitUntil = MAX(context.rateLimitUntil, until);
+    return YES;
+}
+
+BOOL SGLyricsRemotePathBlocked(void) {
+    return SGOptionalWorkPathKnownUnsatisfied();
+}
+
+void SGLyricsResetHostRateLimits(void) {
+    os_unfair_lock_lock(&sg_hostRateLimitLock);
+    [sg_hostRateLimits removeAllObjects];
+    os_unfair_lock_unlock(&sg_hostRateLimitLock);
+}
 
 BOOL SGLyricsReplyFailed(NSURLResponse *response, NSError *error) {
     NSInteger status = [response isKindOfClass:NSHTTPURLResponse.class] ? ((NSHTTPURLResponse *)response).statusCode : 0;
@@ -19,7 +129,7 @@ BOOL SGLyricsReplyFailed(NSURLResponse *response, NSError *error) {
 - (SGLyricsAsk)emptyNameSearch { @synchronized (self) { return _nameSearchFailed ? nil : _emptyNameSearch; } }
 - (void)setEmptyNameSearch:(SGLyricsAsk)search { @synchronized (self) { _emptyNameSearch = [search copy]; } }
 - (void)noteFailure:(BOOL)failed { if (failed) @synchronized (self) { _failed = YES; } }
-- (void)trackTask:(NSURLSessionTask *)task {
+- (BOOL)trackTask:(NSURLSessionTask *)task {
     BOOL cancelled;
     @synchronized (self) {
         cancelled = _cancelled || _finished;
@@ -29,6 +139,7 @@ BOOL SGLyricsReplyFailed(NSURLResponse *response, NSError *error) {
         }
     }
     if (cancelled) [task cancel];
+    return !cancelled;
 }
 - (void)cancelRequests {
     NSArray *tasks;
@@ -83,7 +194,9 @@ BOOL SGLyricsReplyFailed(NSURLResponse *response, NSError *error) {
                 if (date) deadline = date.timeIntervalSince1970;
             }
         }
-        self.rateLimitUntil = MAX(now + 1, deadline);
+        NSTimeInterval until = MAX(now + 1, deadline);
+        self.rateLimitUntil = MAX(self.rateLimitUntil, until);
+        if (!self.bulk) noteHostRateLimit(response.URL.host, until);
     }
 }
 @end

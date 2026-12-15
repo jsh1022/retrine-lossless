@@ -1,25 +1,20 @@
 # Retrine Lossless
 
-A Theos tweak (Objective-C + Logos) injected into the decrypted Spotify iOS app. The full guide is
-`docs/tweaks.md`; read it before changing code.
+Retrine is an Objective-C and Logos Theos tweak injected into the decrypted Spotify iOS app.
 
-## Two looks, never both
+Layers under `tweak/Sources/`: Core, Headers, Diagnostics, Settings, Shared, Native, Redesigned, App.
 
-**Redesigned UI** (the first row of Mod Settings) picks one of two looks, read once at launch:
+From the repository root, run the source, localization and repository checks:
 
-- **Native**: Spotify's own screens with the mod's tweaks on them (hide switches, glass header buttons,
-  Home gradient, AMOLED switch, accent color...).
-- **Redesigned**: the mod's own Liquid Glass look, from a clean sheet. It includes the glass tab bar,
-  search field and now playing bar, the redesigned player and lyrics page with Apple Music style lyrics
-  always on, a decluttered Home, Search's categories on tinted glass, a Library with one large title, the
-  playlist, album and artist pages the way the Music app lays them out with one pinned ⋯ over each, black
-  throughout, and its own accent color. No native tweak runs.
+```sh
+scripts/check-layers.sh
+scripts/check-strings.py
+scripts/check-repo-rules.py
+```
 
-Anything that doesn't draw on Spotify's screens works the same under both: ads, privacy, lyrics
-sources, gestures, blocked artists, flags, Vibrations, Speed and pitch, and the Live Activity. Those
-last three were the redesign's until they moved to `Shared/`, so their keys lost the `.redesign.` and
-`Core/SGPrefs.h`'s `SGMigrateKey` carries the old ones over at launch.
+Build the tweak without installing it on a device:
 
+<<<<<<< HEAD
 **The redesign is built for iOS 26.** It is Liquid Glass, which the system draws from 26 on and no older OS
 can be given. `SGRedesignAvailable()` (`Core/SGUIMode.h`) says whether this OS has it. Below 26 the
 redesign runs only after a warning that it is untested there (`SGKeyRedesignUntested`, stored by
@@ -32,33 +27,23 @@ Other versions get the generic install warning, not a launch block. A new versio
 in `App/Onboarding/Onboarding.h` (`SGSpotifySupportedVersions`, `SGSpotifyLikelyWorksVersions`), and the warning's text
 and About follow. The IPA build reads
 Spotify's flag table from the IPA it builds, and again when the version changes.
+=======
+```sh
+THEOS=/Users/oneul/theos env -u MAKELEVEL gmake -C tweak
+```
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
 
-## Where code goes (`tweak/Sources/`)
+To list the full harness plan, or inspect which harnesses CI selects for changed paths supplied one per line on standard input:
 
-| Layer | What | Gate at the top of every `%ctor` |
-|---|---|---|
-| `Shared/` | behavior and data, either look | none |
-| `Native/` | Spotify's screens tweaked | `if (!SGNativeUI()) return;` |
-| `Redesigned/` | the redesign (`Kit/` + parts) | `if (!SGRedesignedUI()) return;` |
-| `App/` | Mod Settings root and combined pages, Mod page, tour | none |
-| `Core/`, `Settings/`, `Headers/`, `Diagnostics/` | infrastructure | none |
+```sh
+python3 scripts/harness-plan.py plan --all
+python3 scripts/harness-plan.py plan --changed-from -
+```
 
-Rules:
+These commands are for CI selection and inspection, not bulk local execution. When shared headers or core files fan out to many harnesses, run only the directly relevant harnesses locally (typically 1–5) and leave the broader matrix to GitHub CI. Check changed-symbol callers in other harnesses statically with `grep` instead of running or editing unrelated simulator harnesses.
 
-- Imports run one way: `Core <- Settings <- Shared <- Native | Redesigned <- App`. Native and
-  Redesigned never import each other. `scripts/check-layers.sh` runs before every build and fails on a
-  violation. Don't work around it.
-- Change one look without touching the other. When both need the same thing, each side keeps its own
-  copy under its own names (`SG…` native, `SGR…` redesign) and its own keys. Examples are the tab bar
-  composition and editor, AMOLED and the accent color. Don't merge copies back into
-  a shared file.
-- A lower layer that needs something from a higher one gets it through a registry in `Core`
-  (forced flags: `Core/SGFlagForce.h`) or a function declared low and defined high.
-- Settings: each layer builds its own rows and sections. `App/Pages.m` and `App/ModSettings.x`
-  decide what to show from `SGRedesignedUIStored()`, so native-only pages disappear in the redesign.
-- Keys start with `spotifyglass.` (redesign-only ones with `spotifyglass.redesign.`). Switches are
-  read at launch, so a change needs a restart.
 
+<<<<<<< HEAD
 ## Working on it
 
 - Simulator/GUI harness apps report failures through `harness/harness-fail.h` (log + nonzero exit), never `assert`, `abort`, `NSAssert`/`NSCAssert` or `__builtin_trap`, so failed checks do not raise crash dialogs or crash reports.
@@ -113,3 +98,9 @@ Rules:
   `void *` and hand the result to `CFBridgingRelease`. A Logos hook on an `init…` that returns another object
   returns it with `CFBridgingRetain`, or the app crashes at launch. iOS 26's scroll edge effect blurs any header
   that sits inside its own scroll view; hide that list's `topEdgeEffect` (`Redesigned/Player/PlayerScroll.x`).
+=======
+# Build environment
+- Go is installed at /usr/local/go/bin/go (Go 1.27.4). It is not on PATH in this shell.
+- Always run `export PATH="/usr/local/go/bin:$PATH"` before any build command.
+- Never report "go not found" and never install Go. Use the path above.
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3

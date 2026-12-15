@@ -12,6 +12,7 @@
 BOOL SGRedesignedUI(void) { const char *look = getenv("LOOK"); return look && strcmp(look, "redesign") == 0; }
 UIColor *SGRSecondary(void) { return UIColor.grayColor; }
 BOOL SGNativeUI(void) { return !SGRedesignedUI(); }
+void SGNowPlayingSetHideExplicit(BOOL hide) {}
 static NSUInteger checks;
 static void expect(BOOL ok, NSString *name) { checks++; if (!ok) HARNESS_FAIL(@"%@", name); }
 static void refresh(void) { SGPrefsChanged(); SGNativeUI() ? SGRefreshExplicitBadges() : SGRRefreshExplicitBadges(); }

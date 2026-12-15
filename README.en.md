@@ -22,7 +22,7 @@
   <a href="#player-and-lyrics">Player and lyrics</a> ·
   <a href="#build-it-yourself">Build</a> ·
   <a href="#signing-and-bundle-id">Signing</a> ·
-  <a href="docs/tweaks.md">Developer guide</a> ·
+  <a href="AGENTS.md">Developer guide</a> ·
   <a href="https://github.com/oneulddu/Retrine/issues/new/choose">Report a bug</a>
 </p>
 
@@ -272,8 +272,7 @@ track down.
 
 ## For developers
 
-- [docs/tweaks.md](docs/tweaks.md): project layout, layers and how each feature works
-- [AGENTS.md](AGENTS.md): a short summary of the code rules
+- [AGENTS.md](AGENTS.md): source layers and commands to check and build the tweak
 - [docs/wireguard.md](docs/wireguard.md): WireGuard / proxy design and verification
 
 ## Credits

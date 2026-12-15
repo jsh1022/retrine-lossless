@@ -6,13 +6,13 @@ Retrine IPA builds include Pixie's native download manager by default and requir
 ## Building
 
 ```sh
-make release                                # primary Spotify 9.2.0
+make release                                # primary Spotify 9.2.2
 make release IPA=ipa/Spotify-9.1.90.ipa     # compatibility lane
-make release IPA=ipa/Spotify-9.2.2.ipa      # compatibility lane
+make release IPA=ipa/Spotify-9.2.0.ipa      # compatibility lane
 ```
 
 These produce `out/retrine-<version>-pixie.ipa`,
-`out/retrine-<version>-pixie-spotify-9.1.90.ipa` and `-pixie-spotify-9.2.2.ipa`, separately from the input and ordinary
+`out/retrine-<version>-pixie-spotify-9.1.90.ipa` and `out/retrine-<version>-pixie-spotify-9.2.0.ipa`, separately from the input and ordinary
 Retrine output. An explicit `IPA=` overrides the Pixie primary target.
 `make build` and `make install` use the same overlay (the latter also signs and installs).
 The direct pipeline includes Pixie unless given `--no-pixie` or `PIXIE=0`.
@@ -114,6 +114,48 @@ SPOTIFY_TEST_IPA="$PWD/ipa/Spotify-9.1.90.ipa" python3 -B NativeDownloads/tools/
 
 `tools/test.py` and `tools/test14.py` share one current runner, including the
 exact-target admission and frozen-golden checks. These use the clean target IPAs.
+
+### Offline lyrics
+
+Spotify keeps lyrics for offline use in `lyrics_offline.sqlite3` in the app's Application Support folder, one row a
+track in the table `lyrics_entities` (columns `track_uri` and `entity_data`). A build with this feature fills that
+table with the lines of Retrine's lyrics sources, so a downloaded song shows them on Spotify's lyrics page without a
+connection. Retrine's row takes the place of any row Spotify had for that track. Online, Spotify fetches lyrics from
+its server; whether that fetch replaces Retrine's row has not been checked. There is no switch: it runs in every
+`PIXIE=1` build whose executable took the patch below, while at least one lyrics source is on.
+
+- `NativeDownloads/tools/patch_lyrics_offline_cache.py` changes two instructions in Spotify's lyrics loader, on the
+  path it takes when offline. The loader then skips its in-memory cache and reads the SQLite row, so the lyrics page
+  shows a row written while the app runs. It also treats Spotify's offline-lyrics flag as on at that one place; the
+  flag itself stays as the server sends it. The patch finds the code by instruction shape and knows the shapes of
+  Spotify 9.1.90 to 9.2.4. If it finds no match or more than one, it changes nothing. `NativeDownloads/tests/target_foundation.py`
+  checks that the patch applies once on 9.1.90, 9.2.0 and 9.2.2. The builder,
+  `NativeDownloads/tools/build_retrine_9190.py`, passes whether the patch applied into `NativeDownloads/tools/companion_build.py`,
+  which writes `OfflineLyricsPatch.h` (`SAP_OFFLINE_LYRICS_PATCHED`, 1 or 0), and Pixie exports it as
+  `SAPOfflineLyricsPatched`. The checked-in default in `NativeDownloads/src/Generated/OfflineLyricsPatch.h` is 0:
+  Pixie then posts none of the notifications below and Retrine writes nothing.
+- `NativeDownloads/src/Spotify/OfflineLyrics.m` lists the tracks of each download Spotify is asked to add or remove.
+  It covers Spotify's own download controls (`NativeDownloads/src/Spotify/NativeOfflineAdapter.m`), the offline
+  service calls from Spotify and from Pixie (`NativeDownloads/src/Spotify/SpotifyTransportHooks.m`), and Pixie's
+  Delete in Downloaded tracks (`NativeDownloads/src/Library/OfflineLibraryDelete.m`). It posts the
+  `SAPOfflineLyricsRequested` and `SAPOfflineLyricsRemoved` notifications. It reads an album's or playlist's tracks
+  from Spotify, and a track's title and artist from Spotify's metadata (`SAPFetchOfflineLyricsMetadata`).
+- `tweak/Sources/Shared/Pixie/OfflineLyrics.x` listens for those notifications. It asks Retrine's lyrics sources for
+  one track at a time, in the order set under Lyrics sources in Mod Settings. A track no source has is logged and
+  skipped; it is asked again only when the song is downloaded again.
+- `tweak/Sources/Shared/Pixie/OfflineLyricsStore.swift` writes the row. It encodes the row with the Swift types
+  Spotify itself uses for these rows, looked up in the app at run time, so the bytes match what Spotify reads, and
+  checks that the row decodes back to the same lines. If those types are missing, the row does not decode back the
+  same, or `lyrics_entities` has columns other than the two above, it writes nothing and logs why. A second table in
+  `lyrics_offline.sqlite3`, `vitrine_lyrics_projection_v1`, records each row Retrine wrote and the row it replaced.
+  When the download is removed, the replaced row goes back, unless Spotify has changed the row since; then Spotify's
+  row stays. The store switches the file to SQLite's WAL journal mode, so Spotify's reads never wait for a write.
+
+To check that a build has it, check that `offline_lyrics.applied` is `true` in the JSON report the build prints.
+To check it on the phone, download a song and watch `make log` for `[spotifyglass] offline lyrics: <track> saved, <n> lines from
+<source>`. Only songs downloaded after a build with this feature was installed get lyrics; to give an older download
+lyrics, remove it and download it again. The rows carry a fixed gray background, not colors taken from the song, so
+the lyrics page should show gray.
 
 The optional UI fixtures need an already booted iPhone simulator:
 `python3 NativeDownloads/tools/test_retrine_settings_ui.py` (iOS 26 or newer) and

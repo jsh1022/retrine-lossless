@@ -55,6 +55,15 @@ every drawing it reads there; `baseline` only draws the album's capsule and roun
 What it does not cover: the repaint hook (so the mock's cells are left unpainted), the real z-order of the
 pinned header bar against the list, and the element framework's own sizing.
 
+`verify-hidden-releases` (`THEOS=$HOME/theos python3 harness/artist/hidden-releases-check.py`, on a simulator of its
+own that it deletes; CI's "Artist hidden releases") opens the page with a release saved hidden while the header has not
+named the artist yet, and checks that nothing drops until it does and that release drops then. A finger's hold
+(`../tabbar/touch.m`) on a track row then still begins Spotify's own hold the fixture rows carry; on a release row it
+opens the hide sheet instead, and a tap on Hide release hides it. Only that release leaves the Music list and the
+Show all page opened from it -- through a reload that moves every row -- and it comes back on both when shown again. The
+rows carry 9.2.2's release models under Spotify's module names (`release-rows-*.swift`); a track row and the same album
+under another model are not releases. The manager on the Artists page is checked in `cutout-check.sh`'s `off` run.
+
 `verify-listeners` checks the real header/section hooks. Run it with the listeners option off, on,
 and on with About hidden:
 

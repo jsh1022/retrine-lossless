@@ -2,6 +2,7 @@
 #import "Shared/SponsorBlock/SponsorBlock.h"
 #import "App/About/SGDiagnosticRedaction.h"
 #import <math.h>
+#import <objc/runtime.h>
 
 static NSString *const kEpisode = @"0123456789ABCDEFGHIJKL";
 static NSString *const kURI = @"spotify:episode:0123456789ABCDEFGHIJKL";
@@ -258,6 +259,18 @@ static BOOL safetyBoundaries(void) {
 }
 
 static BOOL requestPrivacy(void) {
+    Method parse = class_getClassMethod(NSURLComponents.class, @selector(componentsWithString:));
+    __block BOOL parsed = NO;
+    IMP probe = imp_implementationWithBlock(^NSURLComponents *(id object, NSString *uri) {
+        parsed = YES;
+        return nil;
+    });
+    IMP original = method_setImplementation(parse, probe);
+    NSString *track = SGSponsorBlockEpisodeID(@"spotify:track:0123456789ABCDEFGHIJKL");
+    method_setImplementation(parse, original);
+    imp_removeBlock(probe);
+    CHECK(!track && !parsed, "music reports reject track URIs without a URL parse");
+    CHECK([SGSponsorBlockEpisodeID(kURI) isEqual:kEpisode], "Spotify episode URI maps to bare ID");
     CHECK([SGSponsorBlockEpisodeID(@"https://open.spotify.com/episode/0123456789ABCDEFGHIJKL?si=tracking") isEqual:kEpisode],
           "Spotify web episode URL maps to bare ID");
     NSURLRequest *request = SGSponsorBlockRequest(kEpisode, [NSSet setWithObject:@"sponsor"]);

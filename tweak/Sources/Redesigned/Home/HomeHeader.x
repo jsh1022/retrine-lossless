@@ -22,6 +22,7 @@
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Redesigned/Kit/SGRMotionBudget.h"
+#import "Redesigned/Kit/SGRPlayingColour.h"
 #import "Redesigned/Player/Player.h"
 #import "Home.h"
 #import "Redesigned/ContextMenu/SGRDropdownController.h"
@@ -102,6 +103,7 @@ static __weak UIView *sg_header;
 static __weak UIStackView *sg_stack;
 static __weak UIView *sg_scrim;
 static UIControl *connectButton(UIView *window);
+static UIView *homeRoot(UIView *view);
 
 #pragma mark - the pill
 
@@ -136,15 +138,31 @@ static UIColor *chipAccent(UIView *v) {
         saturation > 0.16 && brightness > 0.32 && alpha > 0.4 ? color : nil;
 }
 
+static UIColor *paintedPill(UIView *view) {
+    return [view isKindOfClass:NSClassFromString(@"_TtC14Home_PillUIKit8PillView")] ? chipAccent(view) : nil;
+}
+
+static BOOL followingChosen(UIStackView *stack) {
+    __block BOOL music = NO, following = NO;
+    BOOL legacy = SGBelowiOS26() && SGUseLegacyGlass();
+    SGForEachView(stack, ^(UIView *v) {
+        BOOL parent = [v.accessibilityIdentifier isEqual:@"home-feed-music-chip"];
+        if (!parent && ![v.accessibilityIdentifier isEqual:@"home-feed-music-following-chip"]) return;
+        if (!(legacy && paintedPill(v)) && !([v isKindOfClass:UIControl.class] && chosen((UIControl *)v))) return;
+        if (parent) music = YES;
+        else following = YES;
+    });
+    return music && following;
+}
+
 static UIControl *selectedChip(UIStackView *stack, NSArray<UIControl *> *available, UIColor **accent) {
     if (SGBelowiOS26() && SGUseLegacyGlass()) {
         __block NSString *identifier = nil;
         __block UIColor *painted = nil;
         __block BOOL ambiguous = NO;
-        Class pill = NSClassFromString(@"_TtC14Home_PillUIKit8PillView");
         SGForEachView(stack, ^(UIView *v) {
-            if (![v isKindOfClass:pill] || ![v.accessibilityIdentifier hasPrefix:@"home-feed-"]) return;
-            UIColor *color = chipAccent(v);
+            if (![v.accessibilityIdentifier hasPrefix:@"home-feed-"]) return;
+            UIColor *color = paintedPill(v);
             if (!color) return;
             if (identifier && ![identifier isEqual:v.accessibilityIdentifier]) ambiguous = YES;
             identifier = v.accessibilityIdentifier;
@@ -217,7 +235,11 @@ static NSArray<UIMenuElement *> *menuElements(void) {
         if (hidePodcasts && isPodcastChip(chip)) continue;
         __weak UIControl *weakChip = chip;
         UIAction *action = [UIAction actionWithTitle:chip.accessibilityLabel ?: @"" image:nil identifier:nil handler:^(UIAction *a) {
-            if (weakChip) SGRActivate(weakChip);
+            UIControl *control = weakChip;
+            if (!control) return;
+            UIView *root = homeRoot(control);
+            SGRActivate(control);
+            [root setNeedsLayout];
         }];
         action.state = (SGBelowiOS26() ? chip == selected : chosen(chip)) ? UIMenuElementStateOn : UIMenuElementStateOff;
         [filters addObject:action];
@@ -1062,12 +1084,15 @@ static CGFloat layoutPill(UIView *header, UIStackView *stack, UIView *face) {
 #pragma mark - the page's color
 
 static UIColor *sg_pageTint;
+static BOOL sg_followsPlayer;
 static __weak SGRHomeTintView *sg_tintView;
 
 static void paintTint(SGRHomeTintView *tint, BOOL animated) {
     CAGradientLayer *layer = (CAGradientLayer *)tint.layer;
     UIColor *top = sg_pageTint ?: UIColor.blackColor;
-    if (legacyFeed() && tint.superview) {
+    UIColor *playing = sg_followsPlayer ? [SGRPalette playingColour] : nil;
+    if (playing) top = playing;
+    else if (legacyFeed() && tint.superview) {
         SGRHomeFridayPage *record = fridayPage(tint.superview, NO);
         SGRHomeFridayArt *art = record.art;
         UIStackView *stack = stackIn(record.holder.superview);
@@ -1095,21 +1120,17 @@ void SGRHomeSetPageTint(UIColor *color) {
 }
 
 // The gradient at the back of the page's view (HomePageView, which holds the feed), the feed's own black cleared so
-// it shows through behind the title and the first shelf; the shelves clear theirs (HomeSections.x). Laid out in the
-// page view's own pass (the feed's controller's, whose view it is), so with its size of the moment: the header's pass
-// comes before it on a turn or a resize, and at launch can come before the page view is there at all, with no pass
-// after. Spotify can replace the page view as Home loads (another HomePageView-<uuid>); each one gets its own tint.
+// it shows through behind the title and the first shelf; the shelves clear theirs (HomeSections.x). Spotify can
+// retain several feed pages. Each keeps its own gradient, but only the shown page follows tint changes.
 static void layoutTint(UIView *page) {
     SGRHomeTintView *tint = objc_getAssociatedObject(page, &kTintKey);
     if (!tint) {
         tint = [SGRHomeTintView new];
         tint.userInteractionEnabled = NO;
         objc_setAssociatedObject(page, &kTintKey, tint, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        sg_tintView = tint;
-        paintTint(tint, NO);
     }
     if (tint.superview != page) [page insertSubview:tint atIndex:0];
-    if (legacyFeed()) {
+    if (sg_tintView != tint || legacyFeed()) {
         sg_tintView = tint;
         paintTint(tint, NO);
     }
@@ -1361,6 +1382,12 @@ static void followFeed(UIScrollView *feed) {
 }
 %end
 
+static void publishFilter(UIView *root, UIStackView *stack, UICollectionView *list) {
+    if (!SGRHomeLook()) return;
+    NSDictionary *selection = list && followingChosen(stack) ? @{SGRHomeFollowingListKey: list} : nil;
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRHomeFilterResolved object:root userInfo:selection];
+}
+
 // The one place a Home's page is chosen: the page the Home shows (shownPage) is its pill's to color, and its list the
 // title's to follow in the Home the title is in. Asked again by the header's pass, a page's controller's pass, and the
 // paired page leaving or moving; none of them names a page.
@@ -1369,15 +1396,20 @@ static void reconcileHome(UIView *root) {
     UIView *unshown = nil;
     UIView *page = shownPage(root, &unshown);
     UICollectionView *list = feedListIn(page);
+    UIView *header = objc_getAssociatedObject(root, &kHomeRootKey);
+    publishFilter(root, [header isDescendantOfView:root] ? stackIn(header) : nil, list);
     // A page with no list yet leaves the title to no list: the one before it no longer moves it.
     if (root == sg_pageView && list != sg_feed) {
         followFeed(list);
     }
     if (root == sg_pageView && SGBelowiOS26()) liftFeed(root, sg_header.superview, list);
     SGRHomeGlassHolder *holder = holderIn(root);
-    if (!holder) return;
-    watchUnshown(holder, unshown);
-    pairFriday(holder, page);
+    if (holder) {
+        watchUnshown(holder, unshown);
+        pairFriday(holder, page);
+    }
+    if (root == sg_pageView && SGRHomeLook() && [page.accessibilityIdentifier hasPrefix:@"HomePageView"] &&
+        (!legacyFeed() || holder.page == page)) layoutTint(page);
 }
 
 static void layoutHeader(UIViewController *page);
@@ -1406,7 +1438,14 @@ static UIView *faceIn(UIStackView *stack) {
 static void followStack(UIView *header, UIStackView *stack) {
     if (!stack || ![header isKindOfClass:sg_headerClass]) return;
     UILabel *title = objc_getAssociatedObject(header, &kTitleKey);
-    if (title) placeRow(header, stack, faceIn(stack), title);
+    if (title) {
+        placeRow(header, stack, faceIn(stack), title);
+        UIView *root = homeRoot(header);
+        if (SGRHomeLook() && root && objc_getAssociatedObject(root, &kHomeRootKey) == header) {
+            UIView *unshown = nil;
+            publishFilter(root, stack, feedListIn(shownPage(root, &unshown)));
+        }
+    }
 }
 
 // The page's own pass can run before Spotify has sized its header at all (the header's view 0 by 0, its stack still
@@ -1435,7 +1474,11 @@ static void layoutHeaderOnceSized(UIViewController *page, UIView *header) {
 
 static void layoutHeader(UIViewController *page) {
     UIView *view = page.viewIfLoaded;
-    if (!view || !findHeader(view)) return;
+    if (!view) return;
+    if (!findHeader(view)) {
+        publishFilter(view, nil, nil);
+        return;
+    }
     sg_pageView = view;
     UIView *header = sg_header;
     if (objc_getAssociatedObject(view, &kHomeRootKey) != header) objc_setAssociatedObject(view, &kHomeRootKey, header, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -1544,8 +1587,6 @@ void SGRHomeContentChanged(UIView *view) {
     UIView *root = homeRoot(view);
     if (!view.window || !root) return;
     reconcileHome(root);
-    if (sg_pageView && [view isDescendantOfView:sg_pageView] && SGRHomeLook() && [view.accessibilityIdentifier hasPrefix:@"HomePageView"] &&
-        (!legacyFeed() || holderIn(root).page == view)) layoutTint(view);
     if (SGRHomeLook() && (isFriday() || legacyFeed())) scheduleFridayProbe(view);
 }
 %end
@@ -1566,6 +1607,12 @@ void SGRHomeContentChanged(UIView *view) {
 
 %ctor {
     if (!SGRedesignedUI()) return;
+    sg_followsPlayer = SGHidden(SGRKeyHomePlayingColour) && SGRHomeLook();
+    if (sg_followsPlayer) {
+        [NSNotificationCenter.defaultCenter addObserverForName:SGRPlayingColourDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+            if (sg_tintView) paintTint(sg_tintView, YES);
+        }];
+    }
     for (NSNotificationName name in @[UIApplicationDidEnterBackgroundNotification, UIApplicationDidBecomeActiveNotification]) {
         [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
             dispatch_async(dispatch_get_main_queue(), ^{

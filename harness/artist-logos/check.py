@@ -56,13 +56,26 @@ def main(tmp, mutation):
             "matching-clock": ("![manifestDigest isEqualToData:sha256(data)]", "NO", "reported usage from stale manifest"),
             "initial-stat": ("if (unavailable) return fail(why, unavailable);", "", "candidate staged after loss of authority"),
         }
-        if mutation in binding_mutants:
+        read_mutants = {
+            "miss-unadmitted": ("if (foreground && edit.superseded)",
+                                (("queued-stat-failure", "retired queued read did not cancel after post-rename stat failure"),)),
+            "cancel-admitted": ("if (edit.superseded)", (("decode-isolation", "admitted plain read lost its master"),
+                                                         ("admitted-original", "admitted original lost its master"))),
+            "deliver-stale": ("if (NO)", (("before-vision", "retired foreground delivered pixels"),
+                                          ("after-vision", "retired foreground changed trimRect"))),
+        }
+        if mutation in read_mutants:
+            source, before = store, "if ((foreground || !admitted) && edit.superseded)"
+            after, cases = read_mutants[mutation]
+        elif mutation in binding_mutants:
             source = binding
             before, after, expected, case = binding_mutants[mutation]
+            cases = [(case, expected)]
         else:
             source = store
             before, after, expected = store_mutants[mutation]
             case = "menu-order" if mutation in ("global", "revision-only") else mutation
+            cases = [(case, expected)]
         text = source.read_text()
         if text.count(before) != 1:
             raise RuntimeError(f"{mutation} mutation site changed")
@@ -79,19 +92,25 @@ def main(tmp, mutation):
     pixels[(1*8+5)*4:(1*8+5)*4+4] = bytes([255, 0, 0, 255])
     png(tmp/"mark.png", 8, 4, b"".join(b"\0"+pixels[y:y+32] for y in range(0, 128, 32)))
     png(tmp/"blue.png", 3, 2, (b"\0"+bytes.fromhex("0000ffff")*3)*2)
-    if mutation:
-        result = subprocess.run([exe, tmp, case], capture_output=True, text=True, timeout=60)
-        if result.returncode != 1 or expected not in result.stderr:
-            raise RuntimeError(f"unexpected mutation outcome: {result.returncode}: {result.stderr}")
-        print(f"Mutation caught: {expected}")
-        return
-    for mode in ("freshness", "lifecycle", "menu-order", "binding", "storage", "writes", "unaccounted", "corruption", "rollback", "equal", "higher", "missing-manifest", "directory-swap",
-                 "restored-mtime", "matching-clock", "initial-stat", "xattr",
-                 "directory-rename", "retire-retry", "decode-isolation", "coordinated-copy", "before-rename", "after-rename"):
+    def sandbox(mode):
         private = tmp/mode
         private.mkdir()
         shutil.copyfile(tmp/"mark.png", private/"mark.png")
         shutil.copyfile(tmp/"blue.png", private/"blue.png")
+        return private
+
+    if mutation:
+        for case, expected in cases:
+            result = subprocess.run([exe, sandbox(case), case], capture_output=True, text=True, timeout=60)
+            if result.returncode != 1 or expected not in result.stderr:
+                raise RuntimeError(f"unexpected mutation outcome: {result.returncode}: {result.stderr}")
+            print(f"Mutation caught: {expected}")
+        return
+    for mode in ("freshness", "lifecycle", "menu-order", "binding", "storage", "writes", "unaccounted", "corruption", "rollback", "equal", "higher", "missing-manifest", "directory-swap",
+                 "restored-mtime", "matching-clock", "initial-stat", "xattr",
+                 "directory-rename", "retire-retry", "decode-isolation", "admitted-original", "admitted-empty",
+                 "queued-reads", "queued-stat-failure", "before-vision", "after-vision", "coordinated-copy", "before-rename", "after-rename"):
+        private = sandbox(mode)
         root = private/"home/ArtistLogos"
         if mode in ("before-rename", "after-rename"):
             run(exe, private, "seed")
@@ -203,6 +222,6 @@ if __name__ == "__main__":
     parser.add_argument("--mutation", action="store_true")
     args = parser.parse_args()
     for mode in ("withdraw", "ticket", "blink", "notification-only", "tap-choice", "unavailable", "transient", "global", "revision-only", "race",
-                 "corruption", "matching-clock", "initial-stat") if args.mutation else (None,):
+                 "corruption", "matching-clock", "initial-stat", "cancel-admitted", "deliver-stale", "miss-unadmitted") if args.mutation else (None,):
         with tempfile.TemporaryDirectory() as temp:
             main(Path(temp), mode)

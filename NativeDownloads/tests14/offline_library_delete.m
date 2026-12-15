@@ -3,6 +3,13 @@
 #import "WireProto.h"
 #import "TrackDownload.h"
 #import "DiagnosticTrace.h"
+
+static NSMutableArray *removedLyrics;
+void SAPRemoveOfflineLyrics(NSString *uri, NSArray *tracks) {
+ if(!removedLyrics)removedLyrics=NSMutableArray.array;
+ if(tracks.count)[removedLyrics addObjectsFromArray:tracks];
+ else if(uri)[removedLyrics addObject:uri];
+}
 #include <assert.h>
 static BOOL tracing;
 static uint64_t traceGeneration=1;
@@ -25,7 +32,7 @@ static NSUInteger mode,mutations,resetAlbum,resetPlaylist,trackRemoves,libraryRe
 static NSProgress *cancelDuringSkips;static NSUInteger readsAtCancel;
 static BOOL lagAlbumReadbackOnce;
 static BOOL albumHeld,playlistHeld;static NSMutableDictionary *states,*saved;static NSMutableArray *pending;static NSMutableSet *removedLibrary;
-static void setUp(NSUInteger m){mode=m;mutations=resetAlbum=resetPlaylist=trackRemoves=libraryRemoves=cancelReads=reads=completions=0;traceBegins=0;traceEvents=NSMutableArray.array;albumHeld=(m==0||m==1||m==7||m==13||m>=20);playlistHeld=(m==2||m==3||m==14);states=[@{uri(1,@"track"):@3,uri(2,@"track"):@3}mutableCopy];saved=[@{uri(1,@"track"):@YES,uri(2,@"track"):@YES,uri(20,@"album"):@YES}mutableCopy];pending=NSMutableArray.array;removedLibrary=NSMutableSet.set;}
+static void setUp(NSUInteger m){mode=m;mutations=resetAlbum=resetPlaylist=trackRemoves=libraryRemoves=cancelReads=reads=completions=0;traceBegins=0;traceEvents=NSMutableArray.array;removedLyrics=NSMutableArray.array;albumHeld=(m==0||m==1||m==7||m==13||m>=20);playlistHeld=(m==2||m==3||m==14);states=[@{uri(1,@"track"):@3,uri(2,@"track"):@3}mutableCopy];saved=[@{uri(1,@"track"):@YES,uri(2,@"track"):@YES,uri(20,@"album"):@YES}mutableCopy];pending=NSMutableArray.array;removedLibrary=NSMutableSet.set;}
 static void clearUnheld(void){if(!albumHeld&&!playlistHeld)for(NSString *u in states.allKeys)states[u]=@0;}
 static NSData *metadata(void){
  NSMutableArray *tracks=NSMutableArray.array;
@@ -111,13 +118,13 @@ int main(void){@autoreleasepool{
  setUp(23);run(rows(YES,YES),&error);assert(!error&&resetAlbum==1&&![traceEvent(@"album_metadata")[@"display_album_name_present"]boolValue]);puts("PASS deletion membership does not require display album name");
  setUp(24);run(rows(YES,YES),&error);assert([traceEvent(@"album_metadata")[@"reason"]isEqual:@"native_metadata_error"]&&[traceEvent(@"album_metadata")[@"native_error"]isEqual:@7]&&[traceEvent(@"album_metadata")[@"native_error_wire_value"]isEqual:@14]&&resetAlbum==0);puts("PASS native sint32 metadata error blocks album reset");
  for(NSUInteger m=21;m<=22;m++){tracing=YES;setUp(m);run(rows(YES,YES),&error);assert(!error&&traceEvents.count==eventsBeforeReset);}tracing=NO;puts("PASS disabled/reset diagnostics rejects subsequent observations from old operation");
- setUp(0);r=run(rows(YES,YES),&error);assert(!error&&r.count==2&&resetAlbum==1&&[removedLibrary containsObject:uri(20,@"album")]);for(NSDictionary *v in r)assert([v[@"offline_removed"]boolValue]&&[v[@"library_removed"]boolValue]);puts("PASS full album policies and saved entries removed only after full metadata proof");
- setUp(1);r=run(rows(NO,YES),&error);assert(resetAlbum==0&&resetPlaylist==0&&trackRemoves==1&&![removedLibrary containsObject:uri(20,@"album")]&&![r[0][@"offline_removed"]boolValue]&&[r[0][@"library_removed"]boolValue]&&[saved[uri(2,@"track")]boolValue]);puts("PASS partial album retained, unrelated tracks and saved album untouched");
+ setUp(0);r=run(rows(YES,YES),&error);assert(!error&&r.count==2&&resetAlbum==1&&[removedLibrary containsObject:uri(20,@"album")]&&[removedLyrics isEqual:(@[uri(1,@"track"),uri(2,@"track")])]);for(NSDictionary *v in r)assert([v[@"offline_removed"]boolValue]&&[v[@"library_removed"]boolValue]);puts("PASS full album policies and saved entries removed only after full metadata proof");
+ setUp(1);r=run(rows(NO,YES),&error);assert(resetAlbum==0&&resetPlaylist==0&&trackRemoves==1&&![removedLibrary containsObject:uri(20,@"album")]&&![r[0][@"offline_removed"]boolValue]&&[r[0][@"library_removed"]boolValue]&&[saved[uri(2,@"track")]boolValue]&&removedLyrics.count==0);puts("PASS partial album retained, unrelated tracks and saved album untouched");
  NSDictionary *heldByAlbum=r[0];
- setUp(2);r=run(rows(YES,NO),&error);assert(resetPlaylist==1&&r.count==2);for(NSDictionary *v in r)assert([v[@"offline_removed"]boolValue]);puts("PASS full playlist policy cleared without unfollowing playlist");
- setUp(3);r=run(rows(NO,NO),&error);assert(resetPlaylist==0&&trackRemoves==1&&![r[0][@"offline_removed"]boolValue]);puts("PASS partial playlist preserves other music");
+ setUp(2);r=run(rows(YES,NO),&error);assert(resetPlaylist==1&&r.count==2&&[removedLyrics isEqual:(@[uri(1,@"track"),uri(2,@"track")])]);for(NSDictionary *v in r)assert([v[@"offline_removed"]boolValue]);puts("PASS full playlist policy cleared without unfollowing playlist");
+ setUp(3);r=run(rows(NO,NO),&error);assert(resetPlaylist==0&&trackRemoves==1&&![r[0][@"offline_removed"]boolValue]&&removedLyrics.count==0);puts("PASS partial playlist preserves other music");
  for(NSUInteger m=4;m<=5;m++){setUp(m);r=run(rows(NO,NO),&error);assert(error.length&&mutations==0);}setUp(11);r=run(rows(NO,NO),&error);assert(error.length&&mutations==0);setUp(0);r=run(@[@{@"uri":@"bad"}],&error);assert(error.length&&mutations==0);puts("PASS malformed/missing baselines and invalid selection fail closed");
- setUp(6);r=run(rows(NO,NO),&error);assert(trackRemoves==1&&libraryRemoves==1&&![r[0][@"offline_removed"]boolValue]&&![r[0][@"library_removed"]boolValue]);puts("PASS ACK without fresh effect never succeeds");
+ setUp(6);r=run(rows(NO,NO),&error);assert(trackRemoves==1&&libraryRemoves==1&&![r[0][@"offline_removed"]boolValue]&&![r[0][@"library_removed"]boolValue]&&removedLyrics.count==0);puts("PASS ACK without fresh effect never succeeds");
  setUp(8);r=run(rows(NO,NO),&error);assert(!error&&trackRemoves==1&&libraryRemoves==1&&[r[0][@"offline_removed"]boolValue]&&[r[0][@"library_removed"]boolValue]);puts("PASS timeout followed by actual verified effect succeeds without replay");
  setUp(7);r=run(rows(YES,YES),&error);assert(resetAlbum==0&&![removedLibrary containsObject:uri(20,@"album")]);puts("PASS foreign album metadata never authorizes broad removal");
  setUp(13);r=run(rows(YES,NO),&error);assert(error.length&&resetAlbum==1);for(NSDictionary *v in r)assert([v[@"offline_removed"]boolValue]&&![v[@"library_removed"]boolValue]);puts("PASS retained wholly selected saved album propagates to every member even without row album metadata");
@@ -129,7 +136,7 @@ int main(void){@autoreleasepool{
   fprintf(stderr,"Unexpected mixed removal summary: %s\n",summary.UTF8String);return 1;
  }
  puts("PASS mixed removal shows both totals and counts every track once, without per-track details");
- setUp(9);r=run(rows(NO,NO),&error);assert(![r[0][@"offline_removed"]boolValue]);puts("PASS Item.ERROR1 is never NOT_DOWNLOADED0");
+ setUp(9);r=run(rows(NO,NO),&error);assert(![r[0][@"offline_removed"]boolValue]&&removedLyrics.count==0);puts("PASS Item.ERROR1 is never NOT_DOWNLOADED0");
  setUp(0);__block BOOL immediateDone=NO;__block NSArray *immediateResults=nil;NSProgress *immediate=SAPDeleteOfflineLibrarySelection(rows(YES,YES),nil,^(NSArray *v,NSString *e){assert(e.length);immediateResults=v;immediateDone=YES;completions++;});[immediate cancel];waitFor(^{return immediateDone;});assert(immediateResults.count==2&&mutations==0&&reads==0&&completions==1);for(NSDictionary *v in immediateResults)assert(![v[@"offline_removed"]boolValue]&&![v[@"library_removed"]boolValue]);puts("PASS immediate cancellation returns all selected rows as unverified");
  setUp(14);r=run(rows(YES,NO),&error);assert(resetPlaylist==0&&trackRemoves==2);for(NSDictionary *v in r)assert(![v[@"offline_removed"]boolValue]);puts("PASS freshly read playlist unselected member blocks broad reset");
  setUp(17);NSMutableArray *many=NSMutableArray.array;for(NSUInteger n=1;n<=129;n++)[many addObject:@{@"uri":uri(n,@"track"),@"name":@"Song"}];[many addObject:many[0]];r=run(many,&error);assert(r.count==129&&!error&&trackRemoves==2);puts("PASS 129 selected identities batch at native limits and duplicate rows deduplicate");

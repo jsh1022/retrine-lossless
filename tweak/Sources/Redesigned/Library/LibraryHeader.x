@@ -76,7 +76,7 @@ static const CGFloat kRowInset = 8;
 // its own: as tall as Home's pill, reaching this far past the first and last control (the 48pt buttons hold their
 // glyphs well inside).
 static const CGFloat kGroupHeight = 44, kGroupPad = -2;
-static char kTitleKey, kRowWatchedKey, kListKey, kInsetKey, kHeightKey, kFoldedKey, kHoldKey, kChainKey;
+static char kTitleKey, kRowWatchedKey, kListKey, kInsetKey, kHeightKey, kFoldedKey, kFoldPendingKey, kHoldKey, kChainKey;
 static char kRecentsKey, kSearchKey, kPlusKey, kHeaderTitleKey, kGroupKey;
 static char kBackKey, kMenuKey, kFolderPlusKey, kPlayKey, kPauseKey, kFolderTitleKey, kFolderGroupKey;
 
@@ -337,21 +337,26 @@ static void foldChips(UIView *header, UIView *control, UIView *filters, UIScroll
         logged = YES;
         return;
     }
-    if (!objc_getAssociatedObject(filters, &kFoldedKey)) {
-        objc_setAssociatedObject(filters, &kFoldedKey, @(filters.alpha), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    SGRVanish(filters);
-
     CGFloat wanted = CGRectGetMaxY(SGFrameIn(control, header));
     NSArray<NSNumber *> *spotify = objc_getAssociatedObject(header, &kHeightKey);   // its height, the band
     if (!spotify) {
         // Taken once, from a header laid out with its chips under its row.
         CGRect chips = SGFrameIn(filters, header);
         CGFloat height = header.bounds.size.height, band = CGRectGetMaxY(chips) - wanted;
-        if (CGRectGetMinY(chips) < wanted - 0.5 || height < wanted + band - 0.5 || band < 1) return;
+        if (CGRectGetMinY(chips) < wanted - 0.5 || height < wanted + band - 0.5 || band < 1) {
+            objc_setAssociatedObject(header, &kFoldPendingKey,
+                                     @[@(height), @(wanted), @(CGRectGetMinY(chips)), @(CGRectGetMaxY(chips))],
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            return;
+        }
         spotify = @[@(height), @(band)];
         objc_setAssociatedObject(header, &kHeightKey, spotify, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+    objc_setAssociatedObject(header, &kFoldPendingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (!objc_getAssociatedObject(filters, &kFoldedKey)) {
+        objc_setAssociatedObject(filters, &kFoldedKey, @(filters.alpha), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    SGRVanish(filters);
     if (stacked(header)) {
         pinToRow(header, filters, control);
     } else {
@@ -388,6 +393,7 @@ static void foldChips(UIView *header, UIView *control, UIView *filters, UIScroll
 
 // The chips, the header's height and the list's inset as Spotify had them, once the menu cannot stand in for them.
 static void unfoldChips(UIView *header, UIView *filters, UIScrollView *list) {
+    objc_setAssociatedObject(header, &kFoldPendingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     NSNumber *alpha = objc_getAssociatedObject(filters, &kFoldedKey);
     if (alpha) {
         objc_setAssociatedObject(filters, &kFoldedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -420,6 +426,95 @@ static void unfoldChips(UIView *header, UIView *filters, UIScrollView *list) {
     SGLog(@"redesign library: compact, the chips back, the list rests at %.0f", inset.top);
 }
 
+<<<<<<< HEAD
+=======
+static UIView *filterRow(UIView *header) {
+    return SGRChildOfClass(header, NSClassFromString(@"_TtC21YourLibrary_CommonKit35YourLibraryHeaderContentFiltersView"));
+}
+
+static UIView *folderHeader(UIView *page) {
+    return SGRChildOfClass(page, NSClassFromString(@"_TtC22YourLibrary_FolderImpl16FolderHeaderView"));
+}
+
+static char kRaising, kReserve, kWritten, kFade;
+static void reconcileLibraryInset(UIScrollView *list, UIView *page, UIView *header, UIView *filters);
+static void raiseList(UIView *page, UIView *header) {
+    UIView *content = SGRChildOfClass(page, NSClassFromString(@"_TtC21YourLibrary_CommonKit22YourLibraryContentView"));
+    UIScrollView *list = content ? SGRLibraryListIn(content) : nil;
+    if (!page.window || !header || !list || list.superview != content || CGRectIsEmpty(header.bounds) ||
+        objc_getAssociatedObject(list, &kRaising)) return;
+    objc_setAssociatedObject(list, &kRaising, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    UIView *filters = filterRow(header);
+    SGRHoldClear(header);
+    for (UIView *v in filters ? @[filters, filters.subviews.firstObject ?: filters] : @[]) {
+        SGRHoldClear(v);
+    }
+    CAGradientLayer *fade = objc_getAssociatedObject(header, &kFade);
+    if (!fade) {
+        fade = [CAGradientLayer layer];
+        fade.colors = @[(id)[UIColor colorWithWhite:0 alpha:0.90].CGColor,
+                        (id)[UIColor colorWithWhite:0 alpha:0.86].CGColor,
+                        (id)UIColor.clearColor.CGColor];
+        fade.locations = @[@0, @0.53, @1];
+        [header.layer insertSublayer:fade atIndex:0];
+        objc_setAssociatedObject(header, &kFade, fade, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    CGRect band = header.bounds;
+    if (filters) band.size.height = MIN(band.size.height, MAX(0, CGRectGetMinY(filters.frame)));
+    if (!CGRectEqualToRect(band, fade.frame)) fade.frame = band;
+
+    CGRect viewport = content.frame;
+    CGFloat gap = CGRectGetHeight(page.bounds) - CGRectGetMaxY(viewport);
+    viewport.size.height += viewport.origin.y;
+    viewport.origin.y = 0;
+    if (gap > 0 && gap <= 100) viewport.size.height += gap;
+    if (!CGRectEqualToRect(content.frame, viewport)) content.frame = viewport;
+    CGRect frame = list.frame;
+    frame.size.height = content.bounds.size.height - frame.origin.y;
+    if (!CGRectEqualToRect(list.frame, frame)) list.frame = frame;
+    reconcileLibraryInset(list, page, header, filters);
+    objc_setAssociatedObject(list, &kRaising, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+static void reconcileLibraryInset(UIScrollView *list, UIView *page, UIView *header, UIView *filters) {
+    CGFloat reserve = CGRectGetMaxY([header convertRect:header.bounds toView:page]);
+    if (filters && filters.alpha > 0.01 && !filters.hidden)
+        reserve = MAX(reserve, CGRectGetMaxY([filters convertRect:filters.bounds toView:page]));
+    CGFloat adjusted = list.adjustedContentInset.top;
+    UIEdgeInsets inset = list.contentInset;
+    CGFloat minimum = MAX(0, reserve - (adjusted - inset.top));
+    NSNumber *written = objc_getAssociatedObject(list, &kWritten);
+    BOOL ours = written && fabs(inset.top - written.doubleValue) <= 0.5;
+    BOOL rest = !list.dragging && !list.decelerating && list.contentOffset.y <= -adjusted + 1;
+    CGFloat target = MAX(inset.top, minimum);
+    if (ours && rest) target = MAX(minimum, inset.top + reserve - [objc_getAssociatedObject(list, &kReserve) doubleValue]);
+    if (!objc_getAssociatedObject(list, &kInsetKey)) {
+        if (!ours || rest || target != inset.top) {
+            objc_setAssociatedObject(list, &kReserve, @(reserve), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(list, &kWritten, @(target), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        if (fabs(target - inset.top) > 0.5) {
+            inset.top = target;
+            list.contentInset = inset;
+            if (rest) list.contentOffset = CGPointMake(list.contentOffset.x, -list.adjustedContentInset.top);
+        }
+    }
+    UIEdgeInsets indicator = list.verticalScrollIndicatorInsets;
+    if (indicator.top < reserve) {
+        indicator.top = reserve;
+        list.verticalScrollIndicatorInsets = indicator;
+    }
+}
+
+static void reconcileChildPass(UIScrollView *list, UIView *page, UIView *header) {
+    if (!header || !list.window || list.superview.superview != page ||
+        fabs(list.superview.frame.origin.y) > 0.5 || objc_getAssociatedObject(list, &kRaising)) return;
+    objc_setAssociatedObject(list, &kRaising, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    reconcileLibraryInset(list, page, header, filterRow(header));
+    objc_setAssociatedObject(list, &kRaising, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
 static void layoutRoot(UIView *page) {
     UIView *header = SGRLibraryRootHeaderIn(page);
     if (!header) return;
@@ -489,7 +584,22 @@ static void layoutFolder(UIView *page) {
 - (void)layoutSubviews {
     %orig;
     UIView *header = (UIView *)self;
-    if (SGRLibraryPageAbove(header)) placeRoot(header);
+    UIView *page = SGRLibraryPageAbove(header);
+    if (!page) return;
+    NSArray<UIView *> *trailing = placeRoot(header);
+    NSArray<NSNumber *> *pending = objc_getAssociatedObject(header, &kFoldPendingKey);
+    if (pending) {
+        UIView *filters = filterRow(header);
+        CGRect chips = filters ? SGFrameIn(filters, header) : CGRectZero;
+        CGFloat wanted = trailing.count ? CGRectGetMaxY(SGFrameIn(trailing.firstObject, header)) : 0;
+        if (fabs(header.bounds.size.height - pending[0].doubleValue) > 0.5 ||
+            fabs(wanted - pending[1].doubleValue) > 0.5 ||
+            fabs(CGRectGetMinY(chips) - pending[2].doubleValue) > 0.5 ||
+            fabs(CGRectGetMaxY(chips) - pending[3].doubleValue) > 0.5) {
+            objc_setAssociatedObject(header, &kFoldPendingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [page setNeedsLayout];
+        }
+    }
 }
 %end
 
@@ -530,6 +640,7 @@ UIView *SGRLibraryPageAbove(UIView *view) {
     if (!SGRedesignedUI()) return;
     %init;
     if (SGRLibraryCompact()) %init(CompactLibrary);
+    if (SGBelowiOS26()) { %init(LegacyLibraryViewport); }
     SGRequireClasses(@[
         @"_TtC28YourLibrary_YourLibraryXImpl15YourLibraryView",
         @"_TtC22YourLibrary_FolderImpl10FolderView",

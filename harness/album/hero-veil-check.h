@@ -8,6 +8,7 @@
 // (veil-check.sh). Then the literal checks run, and the harness logs a
 // PASS line and exits 0, or a FAIL line and exits 1 (../harness-fail.h).
 #import <UIKit/UIKit.h>
+#import <CoreImage/CoreImage.h>
 #import "../harness-wait.h"
 
 static UIView *veilFind(UIView *root, NSString *className) {
@@ -91,8 +92,64 @@ static CGFloat veilMidDistance(UIView *root, void (^place)(CGFloat d)) {
     return round(top - veilBarLine(info) + title.bounds.size.height / 2);
 }
 
-// `place` puts the page at d points scrolled (negative: pulled down that far). The art is the hero's first subview,
-// its picture. `surfaceOf` gives the view the blur and the dim are on, from the hero (nil: the hero itself); `zooms`
+static void veilCheckBarClip(UIView *info) {
+    UILabel *title = veilTitle(info);
+    HARNESS_CHECK(title);
+    if ([title convertPoint:CGPointZero toView:nil].y < veilBarLine(info) - 0.5) {
+        CALayer *mask = info.layer.mask;
+        CGFloat line = [info convertPoint:CGPointMake(0, veilBarLine(info)) fromView:nil].y;
+        if (![mask isKindOfClass:CAGradientLayer.class] || !veilNear(CGRectGetMinY(mask.frame), line))
+            HARNESS_FAIL(@"expected the header clip at %.2f, got %@", line, mask);
+    } else {
+        HARNESS_CHECK(!info.layer.mask);
+    }
+}
+
+static UIImage *veilRedStill(void) {
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(32, 32)];
+    return [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        [UIColor.redColor setFill]; UIRectFill(CGContextGetClipBoundingBox(ctx.CGContext));
+    }];
+}
+
+static UIView *veilPictureSurface(UIView *hero) {
+    return [[hero valueForKey:@"picture"] superview];
+}
+
+static void veilCheckEdge(UIView *hero, NSInteger d, BOOL motion) {
+    [CATransaction flush];
+    NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingString:@".png"]];
+    NSLog(@"[harness] VEIL-PIXELS %@", path);
+    HARNESS_AWAIT([NSFileManager.defaultManager fileExistsAtPath:path]);
+    CIImage *screen = [CIImage imageWithContentsOfURL:[NSURL fileURLWithPath:path]];
+    HARNESS_CHECK(screen);
+    // Left of the centered title and controls. Include the first row underneath the hero.
+    CGPoint edge = [hero convertPoint:CGPointMake(24, CGRectGetMaxY(hero.bounds)) toView:nil];
+    CGFloat scale = hero.window.screen.scale;
+    NSInteger rows = lround(80 * scale) + 2;
+    CGRect sample = CGRectMake(floor(edge.x * scale), screen.extent.size.height - lround(edge.y * scale) - 1, 1, rows);
+    HARNESS_CHECK(CGRectContainsRect(screen.extent, sample));
+    NSMutableData *pixels = [NSMutableData dataWithLength:4 * rows];
+    CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    [[CIContext contextWithOptions:nil] render:screen toBitmap:pixels.mutableBytes rowBytes:4 bounds:sample format:kCIFormatRGBA8 colorSpace:rgb];
+    CGColorSpaceRelease(rgb);
+    HARNESS_CHECK([NSFileManager.defaultManager removeItemAtPath:path error:nil]);
+    const uint8_t *p = pixels.bytes, *back = p + 4 * (rows - 1);
+    if ((motion ? p[1] - p[0] : p[0] - p[1]) <= 10 || back[2] < 245 || back[2] - p[2] <= 20)
+        HARNESS_FAIL(@"%@ at d=%ld: expected %@ fading to blue; 80pt inside %d/%d/%d, backing %d/%d/%d",
+                     hero.class, (long)d, motion ? @"green video" : @"red still", p[0], p[1], p[2], back[0], back[1], back[2]);
+    for (NSInteger row = 1; row < rows; row++) {
+        int delta = p[4*row+2] - p[4*(row-1)+2];
+        if (delta < -3 || delta > 5)
+            HARNESS_FAIL(@"%@ bottom seam at d=%ld row=%ld: blue changes by %d", hero.class, (long)d, (long)row, delta);
+    }
+    CGFloat radius = veilRadius(veilPictureSurface(hero));
+    if (!veilNear(radius, d == 0 ? 0 : d == 90 ? 0.25 : 24))
+        HARNESS_FAIL(@"%@ at d=%ld: unexpected blur radius %.2f on the composited artwork", hero.class, (long)d, radius);
+}
+
+// `place` puts the page at d points scrolled (negative: pulled down that far).
+// `surfaceOf` gives the view the blur and the dim are on, from the hero; `zooms`
 // is NO for a hero that stretches with a pull itself (the playlist's), `moves` NO for a picture placed by Spotify
 // (the playlist's square), which is then checked unmoved.
 static void veilRun(UIView *root, NSString *page, NSString *mode, BOOL zooms, BOOL moves, NSTimeInterval start,
@@ -137,8 +194,9 @@ static void veilRun(UIView *root, NSString *page, NSString *mode, BOOL zooms, BO
         UIView *drawnOn = surface(hero);
         HARNESS_CHECK(drawnOn && drawnOn.window);
         BOOL stretches = [hero respondsToSelector:NSSelectorFromString(@"restHeight")];
-        UIView *content = stretches ? [hero valueForKey:@"content"] : hero;
-        CALayer *art = content.subviews.firstObject.layer;
+        UIView *picture = [hero valueForKey:@"picture"];
+        if ([page isEqualToString:@"album"]) picture = [hero valueForKey:@"extension"] ?: picture;
+        CALayer *art = picture.layer;
         HARNESS_CHECK(art);
         if (stretches) {
             place(0);
@@ -158,27 +216,19 @@ static void veilRun(UIView *root, NSString *page, NSString *mode, BOOL zooms, BO
             NSLog(@"[harness] PASS %@ pull/release geometry: top anchored, bottom fixed, exact rest after repeated pulls", page);
         }
         if (!on) {
-            // The album clips its text at the pinned bar independently of the artwork veil.
-            BOOL album = [page isEqualToString:@"album"];
-            UILabel *title = album ? veilTitle(info) : nil;
-            if (album) HARNESS_CHECK(title);
+            BOOL clips = [page isEqualToString:@"album"] || [page isEqualToString:@"playlist"];
             for (NSNumber *d in @[@0, @190, @400, @-40]) {
                 place(d.doubleValue);
                 HARNESS_CHECK(!hero.layer.filters.count && !veilDim(hero));
+                HARNESS_CHECK(!drawnOn.layer.filters.count && !veilDim(drawnOn));
                 HARNESS_CHECK(CGAffineTransformIsIdentity(art.affineTransform));
-                if (album && [title convertPoint:CGPointZero toView:nil].y < veilBarLine(info)) {
-                    CALayer *mask = info.layer.mask;
-                    CGFloat line = [info convertPoint:CGPointMake(0, veilBarLine(info)) fromView:nil].y;
-                    if (![mask isKindOfClass:CAGradientLayer.class] || !veilNear(CGRectGetMinY(mask.frame), line))
-                        HARNESS_FAIL(@"at d=%@ expected the album header clip at %.2f, got %@", d, line, mask);
-                } else {
-                    HARNESS_CHECK(!info.layer.mask);
-                }
+                if (clips) veilCheckBarClip(info);
+                else HARNESS_CHECK(!info.layer.mask);
             }
             place(0);
-            if (album) HARNESS_CHECK(!info.layer.mask);
+            HARNESS_CHECK(!info.layer.mask);
             NSLog(@"[harness] PASS %@ veil off: no blur, no dim, the picture unmoved and the header %@",
-                  page, album ? @"clipped only under the bar" : @"unclipped");
+                  page, clips ? @"clipped only under the bar" : @"unclipped");
             exit(0);
         }
         // The blur's radius and the dim's alpha at the spec's distances, on the surface.
@@ -208,6 +258,11 @@ static void veilRun(UIView *root, NSString *page, NSString *mode, BOOL zooms, BO
         CGRect rest = art.frame;
         place(190);
         if (moves) {
+            HARNESS_CHECK(CGAffineTransformIsIdentity(drawnOn.layer.affineTransform));
+            if ([page isEqualToString:@"artist"]) {
+                UIView *motion = [hero valueForKey:@"motion"];
+                HARNESS_CHECK(veilNear(motion.layer.affineTransform.ty, 47.5));
+            }
             if (!veilNear(CGRectGetMinY(art.frame) - CGRectGetMinY(rest), 47.5))
                 HARNESS_FAIL(@"picture at d=190 moved %.2f, not 47.5", CGRectGetMinY(art.frame) - CGRectGetMinY(rest));
         } else if (!CGAffineTransformIsIdentity(art.affineTransform) || !CGAffineTransformIsIdentity(drawnOn.layer.affineTransform)) {

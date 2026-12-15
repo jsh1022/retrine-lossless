@@ -3,3 +3,4 @@
 #import "Shared/LyricsMeanings/Meanings.h"
 
 void SGRShowMeanings(NSString *lineText, NSArray<SGLyricsMeaning *> *meanings);
+void SGRShowMeaningsRedactingQuote(NSString *lineText, NSArray<SGLyricsMeaning *> *meanings, BOOL redactQuote);

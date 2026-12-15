@@ -10,6 +10,7 @@ mkdir -p "$out/gen" "$out/clip-home" "$out/clip-temp"
 for f in Shared/AnimatedArtwork/LockScreenMotion.x Shared/ArtistBlock/ArtistSkip.x Shared/LockScreenLyrics/LockScreenLyrics.x Shared/LockScreenLyrics/LyricsArtwork.x Shared/Player/NowPlayingExtras.x Shared/LiveActivity/LiveActivity.x; do
     "${THEOS:-$HOME/theos}/bin/logos.pl" -c generator=internal "$src/$f" > "$out/gen/$(basename "$f" .x).m"
 done
+python3 "$np/extract-repeat.py" "$src" "$out/gen"
 sdk=$(xcrun --sdk macosx --show-sdk-path)
 xcrun clang -target $(uname -m)-apple-ios26.0-macabi -isysroot "$sdk" -iframework "$sdk/System/iOSSupport/System/Library/Frameworks" \
     -fobjc-arc -I"$out/gen" -I"$src" -I"$src/Shared/ArtistBlock" -I"$src/Shared/LockScreenLyrics" \

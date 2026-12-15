@@ -16,8 +16,30 @@
 
 static NSInteger sg_cover = -1;   // 0xRRGGBB while a cover gives one, else -1
 static __weak UIView *sg_stack;   // the bottom stack last painted
+static BOOL sg_coverInactive;
+static BOOL sg_coverDirty;
 static char kOriginalKey, kTintedKey, kTintedCoverKey, kInkKey, kOriginalFillKey, kOriginalStrokeKey;
 static char kPaintedFillKey, kPaintedStrokeKey;
+
+static BOOL coverAppIsActive(void) {
+    return !sg_coverInactive && SGRArtworkAppIsActive();
+}
+
+static void ensureCoverActivityObserver(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        for (NSString *name in @[UIApplicationWillResignActiveNotification, UIApplicationDidEnterBackgroundNotification, UIApplicationDidBecomeActiveNotification]) {
+            [NSNotificationCenter.defaultCenter addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+                BOOL active = [note.name isEqual:UIApplicationDidBecomeActiveNotification];
+                sg_coverInactive = !active;
+                if (active && sg_coverDirty) {
+                    sg_coverDirty = NO;
+                    SGRPlayerPaintCover(sg_stack);
+                }
+            }];
+        }
+    });
+}
 
 BOOL SGRPlayerFollowsCover(void) {
     static BOOL on;
@@ -174,7 +196,12 @@ static void paintLayers(CALayer *layer) {
 
 void SGRPlayerPaintCover(UIView *stack) {
     if (!SGRPlayerFollowsCover() || !stack) return;
+    ensureCoverActivityObserver();
     if (stack.superview && [stack isKindOfClass:UIStackView.class]) sg_stack = stack;
+    if (!coverAppIsActive()) {
+        sg_coverDirty = YES;
+        return;
+    }
     static Class lottie;
     if (!lottie) lottie = NSClassFromString(@"Lottie.LottieAnimationView");
     [CATransaction begin];
@@ -189,6 +216,7 @@ void SGRPlayerPaintCover(UIView *stack) {
 }
 
 void SGRPlayerSetCoverAccent(UIColor *cover) {
+    ensureCoverActivityObserver();
     NSInteger rgb = -1;
     CGFloat h, s, v, a;
     if ([cover getHue:&h saturation:&s brightness:&v alpha:&a] && s >= 0.15) {
@@ -210,8 +238,13 @@ void SGRPlayerSetCoverAccent(UIColor *cover) {
 - (void)setImage:(UIImage *)image {
     %orig;
     if (sg_cover >= 0 && sg_stack && SGRAccentImageSource(image)
-        && image != objc_getAssociatedObject(self, &kTintedKey) && [self isDescendantOfView:sg_stack])
+        && image != objc_getAssociatedObject(self, &kTintedKey) && [self isDescendantOfView:sg_stack]) {
+        if (!coverAppIsActive()) {
+            sg_coverDirty = YES;
+            return;
+        }
         paintImageView(self);
+    }
 }
 %end
 
@@ -221,6 +254,10 @@ void SGRPlayerSetCoverAccent(UIColor *cover) {
     %orig;
     UIView *stack = sg_stack;
     if (stack && sg_cover >= 0 && [(UIView *)self isDescendantOfView:stack]) {
+        if (!coverAppIsActive()) {
+            sg_coverDirty = YES;
+            return;
+        }
         SGRPlayerPaintCover((UIView *)self);
     }
 }
@@ -229,9 +266,16 @@ void SGRPlayerSetCoverAccent(UIColor *cover) {
 %ctor {
     if (!SGRedesignedUI() || !SGRPlayerFollowsCover()) return;
     %init;
+    ensureCoverActivityObserver();
     [NSNotificationCenter.defaultCenter addObserverForName:SGRAccentDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
         // The Kit first refreshes its global tokens. Follow the cover then overrides the player's stack,
         // even if Spotify hands it a new baked icon or Lottie animation without another layout pass.
-        dispatch_async(dispatch_get_main_queue(), ^{ SGRPlayerPaintCover(sg_stack); });
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!coverAppIsActive()) {
+                sg_coverDirty = YES;
+                return;
+            }
+            SGRPlayerPaintCover(sg_stack);
+        });
     }];
 }

@@ -60,7 +60,11 @@ static SGModPage *searchHarnessPage(void) {
     SGModRow *under = SGModRow.new;
     under.title = @"Second row";
     under.key = @"spotifyglass.harness.search.second";
-    SGModRow *page = SGPageRow(@"Live Activity", ^UIViewController *{ return nil; });
+    under.markedNewAs = @"fixtureChild";
+    SGModRow *page = SGWithNew(SGPageRow(@"Live Activity", ^UIViewController *{
+        return [[SGModPage alloc] initWithTitle:@"Live Activity" intro:nil
+                                       sections:@[SGSection(nil, @[under])] footer:nil];
+    }), @"fixturePage");
     page.searchIdentifier = @"page.liveactivity";
     SGModRow *foreign = SGPageRow(@"Pixie Download Manager", ^UIViewController *{
         UIViewController *result=[UIViewController new];result.title=@"Unregistered page";return result;
@@ -139,6 +143,19 @@ static NSUInteger searchControllerChecks(void) {
         check(nav.topViewController==page && [((SGSearchFixturePage *)page).fallback.topViewController.title isEqual:@"Unregistered page"],
               @"nonconforming search destination is presented outside the host stack");
     }else check(NO,@"Pixie row is indexed");
+
+    NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
+    NSDictionary *saved = [store dictionaryForKey:SGKeySeenNew];
+    [store removeObjectForKey:SGKeySeenNew];
+    search.active = YES;
+    search.searchBar.text = @"Live Activity";
+    [updater updateSearchResultsForSearchController:search];
+    HARNESS_CHECK([table.dataSource tableView:table numberOfRowsInSection:1] > 0);
+    [table.delegate tableView:table didSelectRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:1]];
+    [search.delegate didDismissSearchController:search];
+    NSDictionary *seen = [store dictionaryForKey:SGKeySeenNew];
+    [store setObject:saved forKey:SGKeySeenNew];
+    HARNESS_CHECK([seen[@"fixturePage"] boolValue] && ![seen[@"fixtureChild"] boolValue]);
 
     SGSearchForgetRecents();
     window.hidden = YES;
@@ -462,6 +479,15 @@ static NSString *styleName(UIUserInterfaceStyle style) {
 @end
 
 static void pageStyleChecks(void) {
+    UIColor *dynamic = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+        return traits.userInterfaceStyle == UIUserInterfaceStyleDark ? UIColor.redColor : UIColor.blueColor;
+    }];
+    UIImage *tile = SGTileImageTinted(@"star", dynamic);
+    HARNESS_CHECK(tile && tile == SGTileImageTinted(@"star", UIColor.redColor));
+    HARNESS_CHECK(tile != SGTileImageTinted(@"heart", dynamic));
+    HARNESS_CHECK(tile != SGTileImageTinted(@"star", UIColor.blueColor));
+    HARNESS_CHECK(tile.renderingMode == UIImageRenderingModeAlwaysOriginal && CGSizeEqualToSize(tile.size, CGSizeMake(29, 29)));
+    HARNESS_CHECK(!SGTileImageTinted(nil, dynamic) && !SGTileImageTinted(@"star", nil));
     SGInformationPresenter *presenter = [SGInformationPresenter new];
     SGPresentInformation(presenter, @"Information", @"Details");
     UIAlertController *alert = presenter.information;

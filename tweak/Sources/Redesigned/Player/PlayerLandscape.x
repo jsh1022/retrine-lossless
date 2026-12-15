@@ -65,6 +65,8 @@ static __weak UIViewController *sg_player;
     UITapGestureRecognizer *_hide;   // only while the controls are up
     UIView *_shield;                 // only while they are not: the touch that brings them back
     BOOL _bare;                      // the track playing has no lines: the cover takes the screen
+    BOOL _inactive, _sceneBackgrounded;
+    NSString *_track;
 }
 
 // Portrait once the screen is on its way out, or the scene could not turn back while it fades.
@@ -114,9 +116,6 @@ static UIButton *controlButton(NSString *symbol, CGFloat size, NSString *label, 
     _field.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     _field.showsBackdrop = YES;
     _field.fluid = YES;
-    NSString *identity = nil;
-    UIImage *art = SGRNowPlayingArtwork(NULL, &identity);
-    if (art) [_field setArtwork:art identity:identity animated:NO];
     [self.view addSubview:_field];
 
     _cover = [UIImageView new];
@@ -125,8 +124,9 @@ static UIButton *controlButton(NSString *symbol, CGFloat size, NSString *label, 
     _cover.clipsToBounds = YES;
     _cover.layer.cornerRadius = SGRRadiusArtwork;
     _cover.layer.cornerCurve = kCACornerCurveContinuous;
-    _cover.image = art;
     [self.view addSubview:_cover];
+    _track = SGURIString(SGPlayerState().track.URI);
+    [self syncArtworkAnimated:NO];
 
     // A title or artist too long for the column scrolls, as the player's own do.
     _title = [SGMarqueeLabel new];
@@ -159,6 +159,9 @@ static UIButton *controlButton(NSString *symbol, CGFloat size, NSString *label, 
     _lyrics.browsingBegan = ^{ [weakSelf rest]; };
 
     _hide = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(rest)];
+    for (NSString *event in @[UIApplicationWillResignActiveNotification, UIApplicationDidEnterBackgroundNotification, UIApplicationDidBecomeActiveNotification,
+                              UISceneDidEnterBackgroundNotification, UISceneWillEnterForegroundNotification, UISceneDidActivateNotification])
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(restActivity:) name:event object:nil];
     [self.view addGestureRecognizer:_hide];
     _shield = [[UIView alloc] initWithFrame:self.view.bounds];
     _shield.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
@@ -255,20 +258,33 @@ static UIButton *controlButton(NSString *symbol, CGFloat size, NSString *label, 
     }];
 }
 
-- (void)artworkChanged {
-    NSString *identity = nil;
-    UIImage *art = SGRNowPlayingArtwork(NULL, &identity);
+- (void)syncArtworkAnimated:(BOOL)animated {
+    NSString *owner = nil, *identity = nil;
+    UIImage *art = SGRNowPlayingArtwork(&owner, &identity);
+    NSString *playing = SGURIString(SGPlayerState().track.URI);
+    if (playing && ![owner isEqualToString:playing]) {
+        art = nil;
+        identity = nil;
+    }
     _cd.artwork = art;
     if (!art) {
         _cover.image = nil;
         [_field clearArtwork];
         return;
     }
-    // On the field's clock, so the cover and the colors behind it change as one.
-    UIImageView *cover = _cover;
-    [UIView transitionWithView:cover duration:SGRCrossfade options:UIViewAnimationOptionTransitionCrossDissolve
-                    animations:^{ cover.image = art; } completion:nil];
-    [_field setArtwork:art identity:identity animated:YES];
+    if (animated && _cover.image != art) {
+        // On the field's clock, so the cover and the colors behind it change as one.
+        UIImageView *cover = _cover;
+        [UIView transitionWithView:cover duration:SGRCrossfade options:UIViewAnimationOptionTransitionCrossDissolve
+                        animations:^{ cover.image = art; } completion:nil];
+    } else {
+        _cover.image = art;
+    }
+    [_field setArtwork:art identity:identity animated:animated];
+}
+
+- (void)artworkChanged {
+    [self syncArtworkAnimated:YES];
 }
 
 // Lines in: the lines' layout at once. None (the player's own verdict, after its grace): the cover's.
@@ -324,6 +340,11 @@ static UIButton *controlButton(NSString *symbol, CGFloat size, NSString *label, 
 - (void)playerStateDidChange:(SPTPlayerState *)state {
     if (_cd) _cd.playbackVisible = SGFlag(SGRKeyPlayerCoverCD, NO) && state.isPlaying && !state.isPaused;
     if (!state) return;
+    NSString *track = SGURIString(state.track.URI);
+    if (track && ![track isEqualToString:_track]) {
+        _track = track;
+        [self syncArtworkAnimated:YES];
+    }
     [self updateBare:NO];
     [self updateTitleForState:state];
     [_play setImage:[UIImage systemImageNamed:state.isPaused ? @"play.fill" : @"pause.fill" withConfiguration:
@@ -401,17 +422,41 @@ static UIButton *controlButton(NSString *symbol, CGFloat size, NSString *label, 
     if (shown) [self restartRest];
 }
 
+- (BOOL)restHostActive {
+    if (_inactive || _sceneBackgrounded || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return NO;
+    UIWindow *window = self.viewIfLoaded.window;
+    id scene = [window respondsToSelector:@selector(windowScene)] ? window.windowScene : nil;
+    return !([scene respondsToSelector:@selector(activationState)] &&
+             [(UIWindowScene *)scene activationState] == UISceneActivationStateBackground);
+}
+
 - (void)restartRest {
     [_rest invalidate];
     _rest = nil;
-    if (_bare || SGRLyricsHideMode() == SGRLyricsHideOff || SGPlayerState().isPaused || UIAccessibilityIsVoiceOverRunning()) return;
+    if (![self restHostActive] || _shield.superview ||
+        _bare || SGRLyricsHideMode() == SGRLyricsHideOff || SGPlayerState().isPaused || UIAccessibilityIsVoiceOverRunning()) return;
     __weak SGRLandscapeLyricsController *weakSelf = self;
     _rest = [NSTimer scheduledTimerWithTimeInterval:kLandscapeRest repeats:NO block:^(NSTimer *timer) {
         // A sheet over the lines (a line's meanings) keeps them up, and the clock runs again behind it.
         SGRLandscapeLyricsController *strongSelf = weakSelf;
+        if (!strongSelf || ![strongSelf restHostActive]) return;
         if (strongSelf.presentedViewController) [strongSelf restartRest];
         else [strongSelf rest];
     }];
+}
+
+- (void)restActivity:(NSNotification *)note {
+    NSString *name = note.name;
+    if ([name isEqual:UISceneDidEnterBackgroundNotification] || [name isEqual:UISceneWillEnterForegroundNotification] ||
+        [name isEqual:UISceneDidActivateNotification]) {
+        UIWindow *window = self.viewIfLoaded.window;
+        id scene = [window respondsToSelector:@selector(windowScene)] ? window.windowScene : nil;
+        if (!scene || note.object != scene) return;
+        _sceneBackgrounded = [name isEqual:UISceneDidEnterBackgroundNotification];
+    } else {
+        _inactive = ![name isEqual:UIApplicationDidBecomeActiveNotification];
+    }
+    [self restartRest];
 }
 
 @end
@@ -509,6 +554,8 @@ void SGRPlayerShowLandscape(BOOL show) {
         SGRAnimate(SGRMotionFade, ^{ window.alpha = 0; }, ^(BOOL finished) {
             [(SGRLandscapeLyricsController *)window.rootViewController retireLyrics];
             window.hidden = YES;
+            // The screen goes with the window, and its lines' display link with it.
+            window.rootViewController = nil;
             [NSNotificationCenter.defaultCenter postNotificationName:SGRPlayerVisibilityDidChangeNotification object:nil];
             if (sg_window) return;
             for (UIWindow *other in scene.windows) {
@@ -523,15 +570,28 @@ void SGRPlayerShowLandscape(BOOL show) {
 }
 
 // The lyrics open as Landscape lyrics has it, or the player with them closed as Landscape player has it.
-static void orientationChanged(void) {
+static BOOL sg_generatingOrientation;
+
+static void orientationChanged(BOOL active) {
+    if (!active) return;
     UIDeviceOrientation orientation = UIDevice.currentDevice.orientation;
-    if (UIDeviceOrientationIsLandscape(orientation)) {
+    if (sg_generatingOrientation && UIDeviceOrientationIsLandscape(orientation)) {
         BOOL wanted = SGFlag(SGRKeyPlayerLandscape, NO) || (SGRPlayerLyricsOpen() && SGEnabled(SGRKeyLyricsLandscape));
         if (!sg_shut && wanted) SGRPlayerShowLandscape(YES);
     } else if (orientation == UIDeviceOrientationPortrait) {
         sg_shut = NO;
         SGRPlayerShowLandscape(NO);
     }
+}
+
+static void reconcileOrientation(BOOL active, BOOL lyrics, BOOL player) {
+    BOOL needed = active && (lyrics || player);
+    if (needed != sg_generatingOrientation) {
+        sg_generatingOrientation = needed;
+        if (needed) [UIDevice.currentDevice beginGeneratingDeviceOrientationNotifications];
+        else [UIDevice.currentDevice endGeneratingDeviceOrientationNotifications];
+    }
+    orientationChanged(active);
 }
 
 %hook _TtC19NowPlaying_ViewImpl24NowPlayingViewController
@@ -551,14 +611,39 @@ static void orientationChanged(void) {
     if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPhone) return;
     %init;
     dispatch_async(dispatch_get_main_queue(), ^{
-        [UIDevice.currentDevice beginGeneratingDeviceOrientationNotifications];
-        [NSNotificationCenter.defaultCenter addObserverForName:UIDeviceOrientationDidChangeNotification object:nil queue:nil
-                                                    usingBlock:^(NSNotification *note) { orientationChanged(); }];
+        UIApplication *app = UIApplication.sharedApplication;
+        __block BOOL active = app && app.applicationState == UIApplicationStateActive;
+        __block BOOL lyrics = SGEnabled(SGRKeyLyricsLandscape), player = SGFlag(SGRKeyPlayerLandscape, NO);
+        NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+        NSOperationQueue *main = NSOperationQueue.mainQueue;
+        for (NSNotificationName name in @[UIApplicationWillResignActiveNotification, UIApplicationDidEnterBackgroundNotification,
+                                           UIApplicationDidBecomeActiveNotification]) {
+            [center addObserverForName:name object:nil queue:main usingBlock:^(NSNotification *note) {
+                active = [note.name isEqual:UIApplicationDidBecomeActiveNotification];
+                reconcileOrientation(active, lyrics, player);
+            }];
+        }
+        [center addObserverForName:NSUserDefaultsDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+            dispatch_block_t changed = ^{
+                SGPrefsChanged();
+                BOOL newLyrics = SGEnabled(SGRKeyLyricsLandscape), newPlayer = SGFlag(SGRKeyPlayerLandscape, NO);
+                if (newLyrics == lyrics && newPlayer == player) return;
+                lyrics = newLyrics;
+                player = newPlayer;
+                reconcileOrientation(active, lyrics, player);
+                if (!lyrics && !player && sg_window) SGRPlayerShowLandscape(NO);
+            };
+            if (NSThread.isMainThread) changed();
+            else dispatch_async(dispatch_get_main_queue(), changed);
+        }];
+        [center addObserverForName:UIDeviceOrientationDidChangeNotification object:nil queue:main
+                                                    usingBlock:^(NSNotification *note) { orientationChanged(active); }];
         // A player opened on a phone already on its side turns once it is up.
         [NSNotificationCenter.defaultCenter addObserverForName:SGPlayerTransitionEndedNotification object:nil queue:nil
                                                     usingBlock:^(NSNotification *note) {
-            dispatch_async(dispatch_get_main_queue(), ^{ orientationChanged(); });
+            dispatch_async(dispatch_get_main_queue(), ^{ orientationChanged(active); });
         }];
+        reconcileOrientation(active, lyrics, player);
     });
     SGRequireClasses(@[@"_TtC19NowPlaying_ViewImpl24NowPlayingViewController"]);
 }

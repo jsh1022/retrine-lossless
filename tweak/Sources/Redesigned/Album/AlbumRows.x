@@ -66,7 +66,11 @@
 static const CGFloat kHairline = 0.5;
 // Between the end of the title's text and the badge drawn after it.
 static const CGFloat kBadgeGap = 4;
-static const CGFloat kCountTextGap = 8, kAlbumCountActionInset = 5, kAlbumCountMenuInset = 3;
+<<<<<<< HEAD
+static const CGFloat kCountTextGap = 8, kAlbumCountActionInset = 3, kAlbumCountMenuInset = 2;
+=======
+static const CGFloat kCountTextGap = 8, kAlbumCountActionInset = 8.3, kAlbumCountMenuInset = 5.3;
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
 
 static char kRowKey, kSubtitleKey, kLineKey, kTitleKey, kBadgeKey, kAgeBadgeKey, kArtistKey, kChangeKey, kRowSizeKey;
 static char kAlbumKey, kMenuKey, kCountKey, kCountChangeKey;
@@ -929,6 +933,12 @@ static void settleCountActions(UIView *cell, SGRCountChange *change) {
 }
 %end
 
+<<<<<<< HEAD
+=======
+static void drawTrackCount(UIView *cell, UIView *row, UILabel *title, UIView *subtitle, UIView *menu, NSString *text,
+                           CGFloat columnWidth, CGFloat menuInset, CGFloat actionInset);
+
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
 static void applyCount(UIView *cell, UIView *row, UIView *page) {
     if (!cell.window) return;
     NSString *album = objc_getAssociatedObject(page, &kAlbumKey);
@@ -945,7 +955,11 @@ static void applyCount(UIView *cell, UIView *row, UIView *page) {
     NSNumber *cached = objc_getAssociatedObject(page, &kAlbumCountWidthKey);
     CGFloat width = cached.doubleValue;
     if (!cached) {
+<<<<<<< HEAD
         NSArray<NSNumber *> *counts = spotify ? state.counts.allValues : SGRLocalCountsForAlbum(album);
+=======
+        NSArray<NSNumber *> *counts = spotify ? state.counts.allValues : @[@(SGRAlbumPlayCount(album, originalListTitle(title)))];
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
         for (NSNumber *count in counts) {
             NSString *formatted = spotify ? SGRAlbumSpotifyPlaysText(count) : SGRAlbumPlaysText(count.unsignedIntegerValue);
             width = MAX(width, SGRTrackCountTextWidth(formatted));
@@ -953,7 +967,11 @@ static void applyCount(UIView *cell, UIView *row, UIView *page) {
         objc_setAssociatedObject(page, &kAlbumCountWidthKey, @(width), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     [UIView performWithoutAnimation:^{
+<<<<<<< HEAD
         SGRDrawTrackCount(cell, row, title, subtitleOf(row), menu, text, width);
+=======
+        drawTrackCount(cell, row, title, subtitleOf(row), menu, text, width, kAlbumCountMenuInset, kAlbumCountActionInset);
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     }];
 }
 
@@ -978,7 +996,9 @@ static void drawTrackCount(UIView *cell, UIView *row, UILabel *title, UIView *su
     CGRect menuFrame = [row convertRect:menu.bounds fromView:menu];
     CGFloat height = ceil(trackCountFont().lineHeight);
     CGFloat scale = row.window.screen.scale ?: UIScreen.mainScreen.scale;
-    CGFloat y = round((CGRectGetMidY(row.bounds) - height / 2) * scale) / scale;
+    // Anchor the count to the row's ⋯ button. Some playlist rows grow to hold a note card;
+    // centering in the expanded row puts the count over that note instead of beside the track.
+    CGFloat y = round((CGRectGetMidY(menuFrame) - height / 2) * scale) / scale;
     CGFloat x = rtl ? CGRectGetMaxX(menuFrame) - menuInset : CGRectGetMinX(menuFrame) + menuInset - width;
     CGRect frame = CGRectMake(x, y, width, height);
     NSArray<UIView *> *actions = countActions(menu, row, menuFrame, rtl);
@@ -1059,7 +1079,11 @@ void SGRDrawTrackCount(UIView *cell, UIView *row, UILabel *title, UIView *subtit
 }
 
 void SGRDrawPlaylistTrackCount(UIView *cell, UIView *row, UILabel *title, UIView *subtitle, UIView *menu, NSString *text, CGFloat columnWidth) {
+<<<<<<< HEAD
     drawTrackCount(cell, row, title, subtitle, menu, text, columnWidth, 0, 0);
+=======
+    drawTrackCount(cell, row, title, subtitle, menu, text, columnWidth, 0, 1);
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
 }
 
 #pragma mark - the ⋯

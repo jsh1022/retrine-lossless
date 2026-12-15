@@ -1,6 +1,6 @@
 typedef _TtCO17NowPlaying_ECMKit11ProgressBar6Slider TailSlider;
 
-// The field names and offsets in the 9.2.0 receiver's 64-byte Optional<Model> and Float?.
+// The verified receivers share this 64-byte Optional<Model> and Float? layout.
 static void incoming(TailSlider *slider, double position, double duration, float speed, BOOL buffering) {
     uintptr_t segments = 1;
     memset(slider->model, 0, sizeof(slider->model));
@@ -25,14 +25,37 @@ static UIView *restingRail(UISlider *slider) {
     return nil;
 }
 
+- (void)finishRailTailChecks {
+    NSLog(@"[harness] rail-tail checks: %lu of %lu right -- %@", (unsigned long)(_checks-_failures),
+          (unsigned long)_checks,_failures ? @"FAIL" : @"PASS");
+    exit(_failures ? 1 : 0);
+}
+
 - (void)runRailTailChecks {
     extern void SGRHarnessSetMediaTime(CFTimeInterval time);
+    extern void SGRHarnessReport(SPTPlayerState *);
+    SPTPlayerState *playing = SGPlayerState();
+    UIView *controls = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 64, 64)];
+    UIView *play = box(controls, NSClassFromString(@"_TtC28EncoreConsumerMobile_BaseKit14PlayButtonView"),
+                       controls.bounds, @"SPTNowPlayingPlayButton");
+    UIButton *button = (id)box(play, UIButton.class, play.bounds, nil);
+    box(button, UIImageView.class, button.bounds, nil);
+    SGRPlayerPlayGlyphIn(controls);
+    SGRGlyphView *glyph = (id)firstOfClass(button, @"SGRGlyphView");
+    HARNESS_CHECK([glyph.symbol isEqual:@"pause.fill"]);
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillResignActiveNotification object:nil];
+    SGRHarnessSetTrack(@"spotify:track:locked", nil, YES);
+    HARNESS_CHECK([glyph.symbol isEqual:@"pause.fill"]);
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+    HARNESS_CHECK([glyph.symbol isEqual:@"play.fill"]);
+    SGRHarnessReport(playing);
     __block CFTimeInterval now = 100;
     SGRHarnessSetMediaTime(now);
     driveTailLinks();
     UIViewController *unit = _units[2];
     __block TailSlider *slider;
     __block UIView *rail, *retired;
+    __block __weak UIView *releasedRail;
     __block UIScrollView *viewport;
     __block UIViewController *newHost;
     __block NSUInteger writes, events, layouts, maxima, paints;
@@ -61,6 +84,37 @@ static UIView *restingRail(UISlider *slider) {
         double expected = position*300/306, actual = rail.layer.sublayers.firstObject.bounds.size.width;
         [self expect:fabs(expected-actual) < .001 step:why detail:[NSString stringWithFormat:@"%.6f pt vs %.6f",actual,expected]];
     };
+    NSString *expectation = NSProcessInfo.processInfo.environment[@"HARNESS_RAIL_EXPECT"];
+    if (expectation) {
+        BOOL admit = [expectation isEqual:@"advance"];
+        HARNESS_CHECK(admit || [expectation isEqual:@"native"]);
+        NSBundle *app = NSBundle.mainBundle;
+        NSString *step = [NSString stringWithFormat:@"%@/%@ %@",
+            [app objectForInfoDictionaryKey:@"CFBundleShortVersionString"],
+            [app objectForInfoDictionaryKey:@"CFBundleVersion"], expectation];
+        mount(NO,0);
+        cut(303.9,@"native cut before mounted sample");
+        incoming(slider,304.3,306,1,NO);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            SGRHarnessSetMediaTime(now += .5);
+            [tailLinks.lastObject fire];
+            cut(admit ? 304.8 : 303.9,step);
+            HARNESS_CHECK(admit ? tailLinks.count == 1 && !tailLinks.lastObject.invalid : tailLinks.count == 0);
+            if (!admit) {
+                for (NSString *name in @[@"playerStateDidReport:", @"tailVisibility:"]) {
+                    Method m = class_getInstanceMethod(rail.class, NSSelectorFromString(name));
+                    method_setImplementation(m, imp_implementationWithBlock(^(id target, id event) {
+                        HARNESS_FAIL(@"rejected rail received %@", name);
+                    }));
+                }
+                extern void SGRHarnessReport(SPTPlayerState *);
+                SGRHarnessReport([TailItem new]);
+                [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
+            }
+            [self finishRailTailChecks];
+        });
+        return;
+    }
     NSMutableArray *turns = [NSMutableArray array];
     for (NSNumber *rev in @[@NO,@YES]) {
         BOOL rtl = rev.boolValue;
@@ -145,6 +199,24 @@ static UIView *restingRail(UISlider *slider) {
         state.playbackId = state == replay ? @"repeat" : @"first";
     }
     [turns addObjectsFromArray:@[
+        ^{
+            SGRHarnessReport(item);
+            [slider removeFromSuperview]; mount(NO,0);
+            incoming(slider,304.6,306,1,NO);
+        },
+        ^{
+            HarnessTailLink *old = tailLinks.lastObject;
+            HARNESS_CHECK(old && !old.invalid);
+            NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+            [center postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
+            NSUInteger walks = slider.ancestorQueries;
+            [(id<SGPlayerStateObserver>)rail playerStateDidReport:replacement];
+            [(id<SGPlayerStateObserver>)rail playerStateDidReport:item];
+            HARNESS_CHECK(slider.ancestorQueries == walks);
+            [center postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+            cut(slider.value,@"a track change and return while locked retire the old tail");
+            HARNESS_CHECK(tailLinks.lastObject.invalid);
+        },
         ^{
             SGRHarnessReport([TailItem new]);
             NSUInteger issued = tailLinks.count;
@@ -286,6 +358,7 @@ static UIView *restingRail(UISlider *slider) {
             SGRHarnessSetMediaTime(now+=.25); [link fire];
             cut(305,@"receiver rate applied once");
             incoming(slider,304.7,306,2,YES);
+            HARNESS_CHECK(link.invalid);
         },
         ^{
             SGRHarnessSetMediaTime(now+=2); [tailLinks.lastObject fire];
@@ -302,8 +375,11 @@ static UIView *restingRail(UISlider *slider) {
             HarnessTailLink *link = tailLinks.lastObject;
             NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
             [center postNotificationName:UIApplicationWillResignActiveNotification object:UIApplication.sharedApplication];
+            HARNESS_CHECK(link.invalid);
             SGRHarnessSetMediaTime(now+=.375); [link fire];
-            cut(305.25,@"inactive visible rail keeps advancing");
+            cut(304.5,@"inactive visible rail holds its last displayed sample");
+            [center postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+            link = tailLinks.lastObject; HARNESS_CHECK(!link.invalid);
             UIWindowScene *scene = slider.window.windowScene;
             [center postNotificationName:UISceneDidEnterBackgroundNotification object:scene];
             HARNESS_CHECK(link.invalid);
@@ -316,6 +392,8 @@ static UIView *restingRail(UISlider *slider) {
             HARNESS_CHECK(link.invalid);
             SGRHarnessSetMediaTime(now+=10); [link fire];
             [center postNotificationName:UIApplicationWillEnterForegroundNotification object:nil];
+            HARNESS_CHECK(tailLinks.lastObject.invalid);
+            [center postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
             cut(304.5,@"foreground reanchors without hidden time");
             link = tailLinks.lastObject; HARNESS_CHECK(!link.invalid);
             slider.hidden=YES;
@@ -358,7 +436,7 @@ static UIView *restingRail(UISlider *slider) {
             NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
             [center postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
             [[SPTEsperantoPlayer new] seekTo:19 relative:0 options:nil creatorTimestampPositionMs:0];
-            [center postNotificationName:UIApplicationWillEnterForegroundNotification object:nil];
+            [center postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
             cut(slider.value,@"foreground cannot reanchor the sample from before a hidden seek");
             HARNESS_CHECK(tailLinks.lastObject.invalid);
             incoming(slider,305.7,306,1,NO);
@@ -367,18 +445,28 @@ static UIView *restingRail(UISlider *slider) {
             HarnessTailLink *link = tailLinks.lastObject;
             HARNESS_CHECK(!link.invalid);
             retired=rail;
-            incoming(slider,306,306,1,NO);
-            if (!link.invalid) HARNESS_FAIL(@"old link survived a receiver model reset");
+            slider.hidden = YES;
+            HARNESS_CHECK(link.invalid);
+            SGRHarnessReport(replacement);
             [slider removeFromSuperview];mount(NO,304.2);
             newHost=[unit.class new];newHost.view.frame=unit.view.bounds;
             [unit.view addSubview:newHost.view];[newHost.view addSubview:slider];
             [newHost viewDidLayoutSubviews];
+            SGRHarnessSetMediaTime(now+=2); [link fire];
+            cut(303.9,@"retired tick cannot repaint replacement before its first mounted sample");
+            releasedRail = retired;
+            retired = nil;
             incoming(slider,305,306,1,NO);
             [unit viewDidLayoutSubviews];
         },
         ^{
             cut(305,@"stale nested host cannot steal pending paint");
-            HARNESS_CHECK(fabs(retired.layer.sublayers.firstObject.bounds.size.width-305.7*300/306)<.001);
+            HARNESS_CHECK(!releasedRail);
+            HarnessTailLink *fresh = tailLinks.lastObject;
+            HARNESS_CHECK(fresh && !fresh.invalid);
+            SGRHarnessSetMediaTime(now+=2); [fresh fire];
+            cut(306,@"replacement clock clamps an overshooting tick to the endpoint");
+            HARNESS_CHECK(fresh.invalid);
             slider.value = 305;
             [slider beginTrackingWithTouch:nil withEvent:nil];
             [slider setValue:305.04 animated:YES];
@@ -400,9 +488,7 @@ static UIView *restingRail(UISlider *slider) {
                 slider.maximumValue = 306;
                 dispatch_async(dispatch_get_main_queue(), ^{
                     cut(slider.value,@"release supersedes old near-end sample");
-                    NSLog(@"[harness] rail-tail checks: %lu of %lu right -- %@", (unsigned long)(_checks-_failures),
-                          (unsigned long)_checks,_failures ? @"FAIL" : @"PASS");
-                    exit(_failures ? 1 : 0);
+                    [self finishRailTailChecks];
                 });
             });
         }

@@ -6,8 +6,7 @@
 // method between it and the unit, and it can run two such chains at once, one per sample rate. Shared/Player
 // keeps them apart and names the music's output (SGPlayerMusicOutput), and that one gets a render notify:
 // after each render, the buffer bound for the speaker is mixed to mono and handed to the analyzer
-// (SGMusicAnalyzer.h) on the render thread, which puts what it hears into a ring of events. A notify stays on
-// a unit that was the music's once and does nothing there, so the one analyzer never hears two outputs. That
+// (SGMusicAnalyzer.h) on the render thread, which puts what it hears into a ring of events. That
 // buffer is in the unit's output format, the hardware's, not the one Spotify hands the unit (in the simulator
 // 48 kHz float with a buffer per channel, whatever the client: harness/audio-effects/sim, harness/haptics/sim),
 // so the analyzer runs at the hardware's rate, and Shared/Player says when it changes. The render timestamp says when
@@ -20,8 +19,7 @@
 // The Vibrations page's preview asks for one kick, which the same thread plays at once through the same
 // engine and strength, and while the page shows, each tap played is handed back to it for its rings.
 //
-// The rebinding and the notify are in place under either look, so the switch works at once; with it
-// off the notify returns straight away. Nothing listens while Spotify is not the active app, since iOS
+// The notify follows the running music output only while listening. Nothing listens while Spotify is not the active app, since iOS
 // plays no haptics for an app in the background. Sound that is not Spotify's own output (Connect,
 // AirPlay to another device, video) never passes the unit, and plays no haptics.
 // Nothing listens either while In the Background (SystemMusicHaptics.x) is finding out whether iOS has a
@@ -226,15 +224,16 @@ static void readFormat(AudioUnit unit) {
     atomic_store(&sg_layout, (uint64_t)format.mFormatFlags | (uint64_t)(format.mChannelsPerFrame & 0xffff) << 32 | (uint64_t)bytes << 48);
 }
 
-// A running output started, changed or changed format: read its format and restart the analyzer.
-// A stopped output keeps its notify untouched until the next start notification.
 static void listenTo(AudioUnit unit) {
+    static AudioUnit attached;
+    if (attached) AudioUnitRemoveRenderNotify(attached, rendered, attached);
+    attached = NULL;
     if (!unit || !SGPlayerMusicOutputRunning()) return;
-    AudioUnitRemoveRenderNotify(unit, rendered, unit);
     readFormat(unit);
     atomic_fetch_add(&sg_generation, 1);
     OSStatus status = AudioUnitAddRenderNotify(unit, rendered, unit);
     if (status != noErr) SGLog(@"music haptics: the render notify could not be added (%d)", (int)status);
+    else attached = unit;
 }
 
 #pragma mark - the player thread
@@ -669,9 +668,12 @@ static void readLatency(void) {
 
 static void updateListening(void) {
     BOOL listening = SGMusicHapticsOn() && atomic_load(&sg_active) && !atomic_load(&sg_systemCovers) && !atomic_load(&sg_interrupted);
-    if (atomic_exchange(&sg_listening, listening) == listening) return;
+    if (atomic_load(&sg_listening) == listening) return;
     if (listening) {
-        atomic_fetch_add(&sg_generation, 1);
+        if (!SGPlayerSetDemandWatcher(listenTo, YES)) {
+            SGLog(@"music haptics: disposal-safe output watcher unavailable");
+            return;
+        }
         readLatency();
         static dispatch_once_t once;
         dispatch_once(&once, ^{
@@ -683,6 +685,8 @@ static void updateListening(void) {
             pthread_attr_destroy(&attributes);
         });
     }
+    atomic_store(&sg_listening, listening);
+    if (!listening) SGPlayerSetDemandWatcher(listenTo, NO);
     dispatch_semaphore_signal(sg_wake);
 }
 
@@ -726,10 +730,6 @@ void SGMusicHapticsWatchTaps(void (^watcher)(float intensity)) {
     mach_timebase_info_data_t timebase;
     mach_timebase_info(&timebase);
     sg_secondsPerTick = (double)timebase.numer / timebase.denom / 1e9;
-    if (!SGPlayerWatchMusicOutput(listenTo)) {
-        SGLog(@"music haptics: Spotify's output cannot be reached, Music Haptics is inactive");
-        return;
-    }
     sg_wake = dispatch_semaphore_create(0);
     readSettings();
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;

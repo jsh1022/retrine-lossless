@@ -202,13 +202,15 @@ static BOOL validAdjustments(SGArtistLogoAdjustments a) {
 }
 static SGArtistLogoAdjustments adjustments(NSDictionary *row) {
     return (SGArtistLogoAdjustments){[row[@"trim"] boolValue], [row[@"scale"] doubleValue],
-        [row[@"offsetY"] doubleValue], [row[@"tint"] integerValue]};
+        [row[@"offsetY"] doubleValue], [row[@"tint"] integerValue], [row[@"removeBackground"] boolValue]};
 }
 static CGRect rectangle(NSArray *r) {
     return CGRectMake([r[0] doubleValue], [r[1] doubleValue], [r[2] doubleValue], [r[3] doubleValue]);
 }
 static BOOL validRow(id row) {
-    if (![row isKindOfClass:NSDictionary.class] || [row count] != 6 || !uuid(row[@"revision"])) return NO;
+    if (![row isKindOfClass:NSDictionary.class] || !uuid(row[@"revision"])) return NO;
+    id remove = row[@"removeBackground"];
+    if ([row count] != (remove ? 7 : 6) || (remove && CFGetTypeID((__bridge CFTypeRef)remove) != CFBooleanGetTypeID())) return NO;
     NSArray *r = row[@"rect"];
     if (![r isKindOfClass:NSArray.class] || r.count != 4) return NO;
     for (id n in r) if (!number(n) || !inRange([n doubleValue], 0, 1)) return NO;
@@ -221,8 +223,10 @@ static BOOL validRow(id row) {
         number(row[@"scale"]) && number(row[@"offsetY"]) && validAdjustments(adjustments(row));
 }
 static NSDictionary *adjusted(NSDictionary *row, SGArtistLogoAdjustments a) {
-    return @{@"revision":row[@"revision"], @"rect":row[@"rect"], @"trim":@(a.trim), @"scale":@(a.scale),
-             @"offsetY":@(a.offsetY), @"tint":@(a.tint)};
+    NSMutableDictionary *result = [@{@"revision":row[@"revision"], @"rect":row[@"rect"], @"trim":@(a.trim),
+        @"scale":@(a.scale), @"offsetY":@(a.offsetY), @"tint":@(a.tint)} mutableCopy];
+    if (a.removeBackground) result[@"removeBackground"] = @YES;
+    return result;
 }
 static uint64_t bigEndian(const uint8_t *p, size_t width) {
     uint64_t value = 0;
@@ -340,6 +344,8 @@ static BOOL transaction(NSError **error, BOOL (^action)(NSError **)) {
     return ok;
 }
 @interface SGArtistLogoEdit ()
+@property (nonatomic, readonly) CGRect originalInk;
+@property (nonatomic, readwrite) CGRect trimRect;
 - (BOOL)current:(NSError **)error;
 @end
 @implementation SGArtistLogoEdit {
@@ -354,7 +360,7 @@ static BOOL transaction(NSError **error, BOOL (^action)(NSError **)) {
         NSDictionary *row = records[uri];
         _revisionID = row[@"revision"];
         _adjustments = row ? adjustments(row) : defaults;
-        if (row) _trimRect = rectangle(row[@"rect"]);
+        if (row) _originalInk = _trimRect = rectangle(row[@"rect"]);
     }
     return self;
 }
@@ -434,7 +440,7 @@ static BOOL transaction(NSError **error, BOOL (^action)(NSError **)) {
 }
 @end
 
-void SGArtistLogoRead(SGArtistLogoEdit *edit, void (^done)(UIImage *, NSError *)) {
+static void readLogo(SGArtistLogoEdit *edit, BOOL foreground, void (^done)(UIImage *, CGRect, NSError *)) {
     SGArtistLogoPerformMedia(^{
         NSError *error = nil;
         __block int fd = -1;
@@ -444,7 +450,21 @@ void SGArtistLogoRead(SGArtistLogoEdit *edit, void (^done)(UIImage *, NSError *)
             return [edit current:why] && (!edit.revisionID || openRegular(master(edit.revisionID), O_RDONLY, NO, &fd, &st, why));
         });
         UIImage *image = admitted && fd >= 0 ? SGArtistLogoReadMaster(fd, nil, &error) : nil;
-        dispatch_async(dispatch_get_main_queue(), ^{ done(image, error); });
+        CGRect ink = edit.originalInk;
+        if (foreground && image && !edit.superseded) image = SGArtistLogoForeground(image, &ink);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if ((foreground || !admitted) && edit.superseded) done(nil, CGRectZero, problem(NSUserCancelledError));
+            else done(image, ink, error);
+        });
+    });
+}
+void SGArtistLogoReadOriginal(SGArtistLogoEdit *edit, void (^done)(UIImage *, CGRect, NSError *)) {
+    readLogo(edit, NO, done);
+}
+void SGArtistLogoRead(SGArtistLogoEdit *edit, void (^done)(UIImage *, NSError *)) {
+    readLogo(edit, edit.adjustments.removeBackground, ^(UIImage *image, CGRect ink, NSError *error) {
+        if (image && edit.adjustments.removeBackground) edit.trimRect = ink;
+        done(image, error);
     });
 }
 uint64_t SGArtistLogoChoiceGeneration(NSError **error) {

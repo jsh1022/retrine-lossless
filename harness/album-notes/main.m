@@ -185,8 +185,17 @@ static void showDeviceTrack(NotesCell *cell) {
     [cell layoutSubviews];
 }
 
+@interface NSLocale (NotesFixtureLocale)
++ (NSLocale *)notesFixtureCurrentLocale;
+@end
+@implementation NSLocale (NotesFixtureLocale)
++ (NSLocale *)notesFixtureCurrentLocale { return [NSLocale localeWithLocaleIdentifier:@"en_US"]; }
+@end
+
 int main(int argc, const char **argv) {
     @autoreleasepool {
+        method_exchangeImplementations(class_getClassMethod(NSLocale.class, @selector(currentLocale)),
+                                       class_getClassMethod(NSLocale.class, @selector(notesFixtureCurrentLocale)));
         CHECK(argc == 2);
         CatalogStart(@(argv[1]));
         CHECK(([@{@"album\n4\nthe weeknd\nafter hours":
@@ -460,7 +469,9 @@ int main(int argc, const char **argv) {
         CatalogWait(^BOOL { return done == 5; });
         CatalogWait(^BOOL {
             NSDictionary *saved = [NSDictionary dictionaryWithContentsOfURL:SGMotionTestAlbumAnswersFile()];
-            return saved[@"album-records\nfixture echo\nquiet"] != nil;
+            for (NSString *key in saved)
+                if ([key hasPrefix:@"album-records\n"] && [key hasSuffix:@"\nfixture echo\nquiet"]) return YES;
+            return NO;
         });
         CatalogFinish();
         puts("album notes: insertion shifts, multi-disc gaps, same-count reload/batch and changed-title snapshot invalidation passed");

@@ -167,12 +167,18 @@ static BOOL alignsRight(SGKaraokeLine *line) {
     return (line.align == SGKaraokeAlignTrailing) != readsRightToLeft(SGKaraokeLineText(line));
 }
 
-// A line's text as holding it offers it, nil for a line there is nothing to offer for: an empty one, or one
-// holding only a break's mark, as an instrumental break's does.
-static NSString *heldLineText(SGKaraokeLine *line) {
-    NSString *text = SGKaraokeLineText(line);
+// A text as holding a line offers it, nil for one there is nothing to offer for: an empty one, or one holding only a
+// break's mark, as an instrumental break's does.
+static NSString *holdableText(NSString *text) {
     return [text rangeOfCharacterFromSet:NSCharacterSet.alphanumericCharacterSet].location == NSNotFound ? nil : text;
 }
+
+static NSString *heldLineText(SGKaraokeLine *line) {
+    return holdableText(SGKaraokeLineText(line));
+}
+
+// Posted on main, with the track, as a song's line corrections change: every page showing that song shows them.
+static NSNotificationName const SGRLineCorrectionsDidChangeNotification = @"SGRLineCorrectionsDidChange";
 
 static UILabel *wordLabel(NSString *text, UIFont *font, UIColor *color, CGRect frame, BOOL rightToLeft) {
     UILabel *label = [[UILabel alloc] initWithFrame:frame];
@@ -354,7 +360,7 @@ static void colorGlyphs(UIView *view, UIColor *color, BOOL outline) {
     glyphs.hidden = NO;
     _lit = [[UIView alloc] initWithFrame:self.bounds];
     _lit.hidden = YES;
-    _lit.layer.mask = _fill;
+    _lit.layer.mask = _filled >= self.bounds.size.width + kGlowReach + kFillEdge / 2 ? nil : _fill;
     [self addSubview:_lit];
     CGFloat pad = _font.pointSize * 0.3;
     _ink = [CAGradientLayer layer];
@@ -388,14 +394,20 @@ static void colorGlyphs(UIView *view, UIColor *color, BOOL outline) {
 // word's glow is cut only where the sweep has not reached yet.
 - (void)fillTo:(CGFloat)cursor {
     CGFloat width = self.bounds.size.width, height = self.bounds.size.height;
-    CGFloat local = MAX(-kFillEdge / 2, MIN(width + kGlowReach + kFillEdge / 2, cursor - _offset));
+    CGFloat full = width + kGlowReach + kFillEdge / 2;
+    CGFloat local = MAX(-kFillEdge / 2, MIN(full, cursor - _offset));
     if (local == _filled) return;
     _filled = local;
-    CGFloat lit = width + 2 * kGlowReach;
-    CGFloat left = _rightToLeft ? width - local - kFillEdge / 2 : local - kFillEdge / 2 - lit;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    _fill.frame = CGRectMake(left, -kGlowReach, lit + kFillEdge, height + 2 * kGlowReach);
+    if (local >= full) {
+        if (_lit.layer.mask == _fill) _lit.layer.mask = nil;
+    } else {
+        CGFloat lit = width + 2 * kGlowReach;
+        CGFloat left = _rightToLeft ? width - local - kFillEdge / 2 : local - kFillEdge / 2 - lit;
+        _fill.frame = CGRectMake(left, -kGlowReach, lit + kFillEdge, height + 2 * kGlowReach);
+        if (_lit.layer.mask != _fill) _lit.layer.mask = _fill;
+    }
     [CATransaction commit];
 }
 
@@ -405,7 +417,12 @@ static void colorGlyphs(UIView *view, UIColor *color, BOOL outline) {
     _lit.hidden = NO;
     _lit.alpha = 1;
     [self fillTo:CGFLOAT_MAX];
-    _lit.layer.mask = nil;
+    if (_lit.layer.mask == _fill) {
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        _lit.layer.mask = nil;
+        [CATransaction commit];
+    }
 }
 
 // Rises like a critically damped spring let go as the word starts: no jolt, a long soft landing.
@@ -1076,24 +1093,32 @@ static BOOL translationsDiffer(NSArray<SGKaraokeLine *> *before, NSArray<SGKarao
     return NO;
 }
 
-static BOOL samePresentedLine(SGKaraokeLine *a, SGKaraokeLine *b) {
+static BOOL sameLineContent(SGKaraokeLine *a, SGKaraokeLine *b, BOOL includeExtras) {
     if (a == b) return YES;
     if (!a || !b || a.start != b.start || a.end != b.end || a.timing != b.timing ||
-        a.align != b.align || a.translationMade != b.translationMade || a.pronunciationMade != b.pronunciationMade ||
+        a.align != b.align || a.words.count != b.words.count) return NO;
+    if (includeExtras && (a.translationMade != b.translationMade || a.pronunciationMade != b.pronunciationMade ||
         ![(a.translation ?: @"") isEqualToString:b.translation ?: @""] ||
         ![(a.translationLanguage ?: @"") isEqualToString:b.translationLanguage ?: @""] ||
-        ![(a.note ?: @"") isEqualToString:b.note ?: @""] || a.words.count != b.words.count) return NO;
+        ![(a.note ?: @"") isEqualToString:b.note ?: @""])) return NO;
     for (NSUInteger i = 0; i < a.words.count; i++) {
         SGKaraokeWord *left = a.words[i], *right = b.words[i];
         if (left.start != right.start || left.end != right.end || left.joined != right.joined ||
             ![(left.text ?: @"") isEqualToString:right.text ?: @""]) return NO;
     }
-    return samePresentedLine(a.backing, b.backing) && samePresentedLine(a.pronunciation, b.pronunciation);
+    return sameLineContent(a.backing, b.backing, includeExtras)
+        && (!includeExtras || sameLineContent(a.pronunciation, b.pronunciation, YES));
 }
 
 static BOOL samePresentedLines(NSArray<SGKaraokeLine *> *a, NSArray<SGKaraokeLine *> *b) {
     if (a.count != b.count) return NO;
-    for (NSUInteger i = 0; i < a.count; i++) if (!samePresentedLine(a[i], b[i])) return NO;
+    for (NSUInteger i = 0; i < a.count; i++) if (!sameLineContent(a[i], b[i], YES)) return NO;
+    return YES;
+}
+
+static BOOL sameSourceLines(NSArray<SGKaraokeLine *> *a, NSArray<SGKaraokeLine *> *b) {
+    if (a.count != b.count) return NO;
+    for (NSUInteger i = 0; i < a.count; i++) if (!sameLineContent(a[i], b[i], NO)) return NO;
     return YES;
 }
 
@@ -1236,11 +1261,17 @@ static double secant(SGSweepKnot *knots, NSUInteger i) {
 @property (nonatomic, readonly) BOOL right;
 @property (nonatomic) BOOL active;
 @property (nonatomic, copy) BOOL (^activate)(void);
-// What holding the line offers, as VoiceOver's own actions: Copy line, Share line and Share as card, and Meaning
-// where the page found one. Nil until the page hands them over; a backing row, and a preview, get none.
+// What holding the line offers, as VoiceOver's own actions: Copy line, Share line, Share as card and Edit line, and
+// Meaning where the page found one. Nil until the page hands them over; a backing row, and a preview, get none.
 @property (nonatomic, copy) BOOL (^copyText)(void);
 @property (nonatomic, copy) BOOL (^shareText)(void);
 @property (nonatomic, copy) BOOL (^shareCard)(void);
+@property (nonatomic, copy) BOOL (^editText)(void);
+// Source identity captured when this row was built, so editing never re-indexes into a newer sheet.
+@property (nonatomic, copy) NSString *sourceTrack;
+@property (nonatomic, copy) NSString *correctionKey;
+@property (nonatomic, copy) NSString *sourceText;
+@property (nonatomic) BOOL corrected;
 @property (nonatomic) CGFloat blur;
 // under: the line a backing row hangs under, nil for a line of its own. sweepsEstimates: the words of a
 // line timed only by the line are swept on their estimated times, rather than lit whole.
@@ -1272,8 +1303,8 @@ static double secant(SGSweepKnot *knots, NSUInteger i) {
     NSUInteger _blurTurn;     // counts the blur's changes, so a sharpening cut short leaves the filter on
 }
 
-// VoiceOver's actions on the line: Meaning first where it has one, then Copy line, Share line and Share as card,
-// each the menu's own item. A line with nothing to copy, and a backing row, offer none.
+// VoiceOver's actions on the line: Meaning first where it has one, then Copy line, Share line, Share as card and Edit
+// line, each the menu's own item. A line with nothing to copy, and a backing row, offer none.
 - (void)buildActions {
     NSString *text = heldLineText(self.line);
     if (!text.length || !self.copyText || !self.isAccessibilityElement) {
@@ -1297,6 +1328,11 @@ static double secant(SGSweepKnot *knots, NSUInteger i) {
         initWithName:SGL(@"settings.lyrics.hold.card.line", @"Share as card") actionHandler:^BOOL(UIAccessibilityCustomAction *action) {
             SGRKaraokeLineView *line = weakSelf;
             return line.shareCard ? line.shareCard() : NO;
+        }]];
+    [actions addObject:[[UIAccessibilityCustomAction alloc]
+        initWithName:SGL(@"settings.lyrics.hold.edit.line", @"Edit line") actionHandler:^BOOL(UIAccessibilityCustomAction *action) {
+            SGRKaraokeLineView *line = weakSelf;
+            return line.editText ? line.editText() : NO;
         }]];
     self.accessibilityCustomActions = actions;
 }
@@ -1592,9 +1628,10 @@ static const NSUInteger kLinesPerFrame = 4;
 - (void)markMeaning:(NSArray<SGLyricsMeaning *> *)meanings {
     // VoiceOver's Meaning comes before Copy and Share, as it does in the menu; without one the line offers the two.
     NSString *text = heldLineText(self.line);
+    BOOL redact = self.corrected;
     _meaningActions = meanings.count && text.length ? @[[[UIAccessibilityCustomAction alloc]
         initWithName:SGL(@"settings.lyrics.hold.meaning", @"Meaning") actionHandler:^BOOL(UIAccessibilityCustomAction *action) {
-            SGRShowMeanings(text, meanings);
+            SGRShowMeaningsRedactingQuote(text, meanings, redact);
             return YES;
         }]] : nil;
     [self buildActions];
@@ -1888,7 +1925,6 @@ typedef struct {
 @implementation SGRKaraokeView {
     UIScrollView *_scroll;
     BOOL _browsing;
-    BOOL _inactive;
     // The anchor and the open break as they were when the page was taken by hand, which the stack keeps to
     // until it follows the song again (topOfLine:).
     CGFloat _browseAnchor;
@@ -1898,6 +1934,7 @@ typedef struct {
     NSTimer *_boundaryWake;      // instead of polling when an advancing clock has a known static interval
     NSTimer *_plainRelease;      // the one screen-awake deadline of a paused plain sheet
     BOOL _holdingAwake;
+    BOOL _pendingLayout, _pendingRestyle, _pendingLook, _pendingTranslations, _pendingExtras, _pendingCreditStyle;
     CFTimeInterval _stirredAt;   // when something last set the page moving
     NSString *_track;
     NSArray<SGKaraokeLine *> *_lines;
@@ -1920,6 +1957,8 @@ typedef struct {
     NSUInteger _breakCount;
     NSInteger _sung[kMostSung];
     NSUInteger _sungCount;
+    NSMutableIndexSet *_staleSung;
+    BOOL _syncingSung;
     NSInteger _focus;       // the line the stack is arranged around, -1 before the first
     NSInteger _openBreak;   // the line the open break comes before, -1 while no break is open
     NSUInteger _arrangement;   // counts the changes to the three above, for the views in sight
@@ -1976,6 +2015,14 @@ typedef struct {
     NSString *_coverKey;
     SGRKaraokeLineView *_heldLine;   // the line the menu that is up was opened on
     id<NSCopying> _heldKey;   // that menu's configuration's identifier: its dismissal is the one that lets the line go
+    // The stored corrections of _correctionsTrack's lines, by line, read for _correctionsOf (corrections).
+    NSArray<SGKaraokeLine *> *_correctionsOf;
+    NSString *_correctionsTrack;
+    NSArray<NSString *> *_correctionKeys;
+    NSDictionary<NSNumber *, NSString *> *_corrections;
+    // The words made for each corrected line, by line and correction, so every copy of it shares the words the
+    // layout's extras are kept under (line:correctedTo:).
+    NSMapTable<SGKaraokeLine *, NSDictionary<NSString *, SGKaraokeLine *> *> *_correctedRuns;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -1986,9 +2033,12 @@ typedef struct {
     _margin = kMargin;
     [self takeLook];
     _shown = [NSMutableDictionary dictionary];
+    _staleSung = [NSMutableIndexSet indexSet];
     _sightArrangement = NSUIntegerMax;
     SGAddPlayerStateObserver(self);
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(sheetChanged:) name:SGKaraokeLinesKeptNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(correctionsChanged:) name:SGRLineCorrectionsDidChangeNotification object:nil];
+    _correctedRuns = [NSMapTable weakToStrongObjectsMapTable];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(awakeSettingChanged) name:SGRKeyLyricsKeepAwake object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(frameRateChanged) name:SGRKeyLyricsFullRate object:nil];
     _fade = [CAGradientLayer layer];
@@ -2073,10 +2123,9 @@ typedef struct {
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(pinChanged:) name:SGLyricsPinDidChangeNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(pinChanged:) name:SGLyricsDidReloadNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(translationsChanged) name:SGLyricsLanguageDidChangeNotification object:nil];
-    // A locked phone leaves the card in its window, so the link has to be put down by the app going
-    // away rather than by the view going: see scheduleLink.
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(becomeActive) name:UIApplicationDidBecomeActiveNotification object:nil];
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(resignActive) name:UIApplicationWillResignActiveNotification object:nil];
+    // A locked phone or inactive scene leaves the card in its window, so the link and layout gate
+    // on the host view's own foreground-active scene and app activity.
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(sceneActivityChanged:) name:SGSceneActivityDidChangeNotification object:nil];
     return self;
 }
 
@@ -2090,6 +2139,10 @@ typedef struct {
 // Karaoke's settings switched the mic off or on: hidden at once, Karaoke itself as it was.
 - (void)singButtonChanged {
     _sing.hidden = !SGSingButtonShown();
+    if (!SGViewForegroundActive(self)) {
+        _pendingLayout = YES;
+        return;
+    }
     [self setNeedsLayout];   // the translation note takes the mic's room while it is gone
 }
 
@@ -2101,6 +2154,11 @@ typedef struct {
 
 - (void)creditStyleChanged {
     dispatch_async(dispatch_get_main_queue(), ^{
+        if (!SGViewForegroundActive(self)) {
+            self->_pendingCreditStyle = YES;
+            self->_pendingLayout = YES;
+            return;
+        }
         [self refreshCreditStyle];
         [self setNeedsLayout];
     });
@@ -2158,7 +2216,22 @@ typedef struct {
     else [self takeLook];
 }
 
+- (void)applyPendingLook {
+    if (!_pendingLook) return;
+    _pendingLook = NO;
+    [self takeLook];
+    _font = [UIFont systemFontOfSize:_fontSize weight:UIFontWeightBold];
+    [_dots removeFromSuperview];   // made again in the new font, at the next frame with a break open
+    _dots = nil;
+}
+
 - (void)lookChanged {
+    if (!SGViewForegroundActive(self)) {
+        _pendingLook = YES;
+        _pendingRestyle = YES;
+        return;
+    }
+    _pendingLook = NO;
     [self takeLook];
     _font = [UIFont systemFontOfSize:_fontSize weight:UIFontWeightBold];
     [_dots removeFromSuperview];   // made again in the new font, at the next frame with a break open
@@ -2321,7 +2394,7 @@ static BOOL cornerControlShown(UIView *view) {
     NSArray<SGLyricsMeaning *> *meanings = [self meaningsOf:view];
     if (!meanings.count) return;
     SGPlayFeedback(SGFeedbackSkip);
-    SGRShowMeanings(SGKaraokeLineText(view.line), meanings);
+    SGRShowMeaningsRedactingQuote(SGKaraokeLineText(view.line), meanings, view.corrected);
 }
 
 #pragma mark - the held line's menu
@@ -2338,8 +2411,8 @@ NSString *SGRLyricsShareText(NSString *line, NSString *title, NSString *artist, 
     return [lines componentsJoinedByString:@"\n"];
 }
 
-// Copy, Share, Share as Card and, where the line has one already, Meaning: the system's edit menu on the held line,
-// and the same as VoiceOver's actions on the line (markMeaning:). Nothing here asks any source for anything.
+// Copy, Share, Share as Card, Edit and, where the line has one already, Meaning: the system's edit menu on the held
+// line, and the same as VoiceOver's actions on the line (markMeaning:). Nothing here asks any source for anything.
 - (UIMenu *)editMenuInteraction:(UIEditMenuInteraction *)interaction menuForConfiguration:(UIEditMenuConfiguration *)configuration
                 suggestedActions:(NSArray<UIMenuElement *> *)suggestedActions {
     SGRKaraokeLineView *view = [self lineOfConfiguration:configuration];
@@ -2348,17 +2421,19 @@ NSString *SGRLyricsShareText(NSString *line, NSString *title, NSString *artist, 
     NSMutableArray<UIMenuElement *> *items = [NSMutableArray array];
     NSArray<SGLyricsMeaning *> *meanings = [self meaningsOf:view];
     if (meanings.count) {
+        BOOL redact = view.corrected;
         [items addObject:[UIAction actionWithTitle:SGL(@"settings.lyrics.hold.meaning", @"Meaning") image:nil identifier:nil
-                                           handler:^(UIAction *action) { SGRShowMeanings(text, meanings); }]];
+                                           handler:^(UIAction *action) { SGRShowMeaningsRedactingQuote(text, meanings, redact); }]];
     }
     [items addObject:[UIAction actionWithTitle:SGL(@"settings.lyrics.hold.copy", @"Copy") image:nil identifier:nil
                                        handler:^(UIAction *action) { [self copyLine:text]; }]];
     __weak SGRKaraokeView *weakSelf = self;
     [items addObject:[UIAction actionWithTitle:SGL(@"settings.lyrics.hold.share", @"Share") image:nil identifier:nil
                                        handler:^(UIAction *action) { [weakSelf shareLine:text from:view]; }]];
-    SGKaraokeLine *line = view.line;
     [items addObject:[UIAction actionWithTitle:SGL(@"settings.lyrics.hold.card", @"Share as Card") image:nil identifier:nil
-                                       handler:^(UIAction *action) { [weakSelf shareCardFrom:line]; }]];
+                                       handler:^(UIAction *action) { [weakSelf shareCardFrom:view]; }]];
+    [items addObject:[UIAction actionWithTitle:SGL(@"settings.lyrics.hold.edit", @"Edit") image:nil identifier:nil
+                                       handler:^(UIAction *action) { [weakSelf editLine:view]; }]];
     return [UIMenu menuWithChildren:items];
 }
 
@@ -2421,10 +2496,12 @@ NSString *SGRLyricsShareText(NSString *line, NSString *title, NSString *artist, 
 // (LyricCardPicker.h) with the side it reads from and its pronunciation, the source's or else the reading in the
 // alphabet the Lyrics page chose, whether or not the page shows it now. Readings are made off the main thread, as
 // the layout's are; the card starts with them shown while the page shows them.
-- (void)shareCardFrom:(SGKaraokeLine *)held {
-    if (!_lines.count || !heldLineText(held).length) return;
-    NSUInteger heldIndex = [_lines indexOfObjectIdenticalTo:held];
-    NSArray<SGKaraokeLine *> *lines = layoutSnapshots(_lines);
+- (void)shareCardFrom:(SGRKaraokeLineView *)view {
+    NSNumber *index = view ? [_shown allKeysForObject:view].firstObject : nil;
+    if (!index || !heldLineText(view.line).length) return;
+    NSUInteger heldIndex = index.unsignedIntegerValue;
+    NSDictionary<NSNumber *, NSString *> *corrections = [[self corrections] copy];
+    NSArray<SGKaraokeLine *> *lines = layoutSnapshots([self shownLines]);
     NSString *track = _track;
     BOOL japanese = [[self songLanguage] isEqual:@"ja"];
     BOOL hangul = SGFlag(SGKeyLyricsPronunciationHangul, NO), hiragana = SGFlag(SGKeyLyricsJapaneseKana, NO);
@@ -2443,6 +2520,7 @@ NSString *SGRLyricsShareText(NSString *line, NSString *title, NSString *artist, 
             card.text = text;
             card.pronunciation = reading.length && ![SGLyricsBareText(reading) isEqualToString:SGLyricsBareText(text)] ? reading : nil;
             card.rightToLeft = readsRightToLeft(text);
+            card.redactsDiagnosticText = corrections[@(i)] != nil;
             [cards addObject:card];
         }
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -2451,6 +2529,160 @@ NSString *SGRLyricsShareText(NSString *line, NSString *title, NSString *artist, 
         });
     });
 }
+
+#pragma mark - lines corrected by hand
+
+// Which line of a song a correction is for: its start, its words as the source has them, and how many lines before it
+// share both, so a line repeated in lyrics with no timing, where every start is 0, is told apart from its repeats.
+static NSArray<NSString *> *correctionKeys(NSArray<SGKaraokeLine *> *lines) {
+    NSCountedSet<NSString *> *seen = [NSCountedSet set];
+    NSMutableArray<NSString *> *keys = [NSMutableArray arrayWithCapacity:lines.count];
+    for (SGKaraokeLine *line in lines) {
+        NSString *said = [NSString stringWithFormat:@"%ld|%@", (long)line.start, SGKaraokeLineText(line) ?: @""];
+        [keys addObject:[NSString stringWithFormat:@"%@|%lu", said, (unsigned long)[seen countForObject:said]]];
+        [seen addObject:said];
+    }
+    return keys;
+}
+
+static NSDictionary<NSString *, NSString *> *storedCorrections(NSString *track) {
+    if (!track.length) return nil;
+    id stored = [NSUserDefaults.standardUserDefaults dictionaryForKey:SGRKeyLyricsLineCorrections][track];
+    return [stored isKindOfClass:NSDictionary.class] ? stored : nil;
+}
+
+// What a typed correction keeps: the text without the space around it; nil where nothing in it could be held, as an
+// empty line or a break's mark cannot, since a line showing that would offer no Edit to take it back.
+static NSString *correctionText(NSString *typed) {
+    return holdableText([typed stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]);
+}
+
+// Shows `text` in place of the words of the line `key` names in `track`'s lyrics; nil, or the line's own words, takes
+// the correction away.
+static void storeCorrection(NSString *track, NSString *key, NSString *original, NSString *text) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSMutableDictionary *all = [[defaults dictionaryForKey:SGRKeyLyricsLineCorrections] mutableCopy] ?: [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString *, NSString *> *song = [storedCorrections(track) mutableCopy] ?: [NSMutableDictionary dictionary];
+    if (text && ![text isEqualToString:original]) song[key] = text;
+    else [song removeObjectForKey:key];
+    if (song.count) all[track] = song;
+    else [all removeObjectForKey:track];
+    if (all.count) [defaults setObject:all forKey:SGRKeyLyricsLineCorrections];
+    else [defaults removeObjectForKey:SGRKeyLyricsLineCorrections];
+    [NSNotificationCenter.defaultCenter postNotificationName:SGRLineCorrectionsDidChangeNotification object:track];
+}
+
+// A correction's words at the line's own times: estimated across the line where it is timed, as a line timed only by
+// its start is (KaraokeTiming.m), and untimed where it is not.
+static SGKaraokeLine *correctedRun(SGKaraokeLine *line, NSString *text) {
+    if (line.timing == SGKaraokeTimingNone) return SGKaraokeStaticLines(@[text]).firstObject;
+    return SGKaraokeEstimatedLines(@[@(line.start), @(MAX(line.end, line.start))], @[text, @""]).firstObject;
+}
+
+// The stored corrections of the song's lines, by line; nil without any, and for a preview.
+- (NSDictionary<NSNumber *, NSString *> *)corrections {
+    if (_sample || !_lines) return nil;
+    if (_correctionsOf != _lines || !(_correctionsTrack == _track || [_correctionsTrack isEqualToString:_track])) {
+        _correctionsOf = _lines;
+        _correctionsTrack = _track;
+        _correctionKeys = nil;
+        NSDictionary<NSString *, NSString *> *stored = storedCorrections(_track);
+        NSMutableDictionary<NSNumber *, NSString *> *byLine = stored.count ? [NSMutableDictionary dictionary] : nil;
+        NSArray<NSString *> *keys = stored.count ? (_correctionKeys = correctionKeys(_lines)) : nil;
+        for (NSUInteger i = 0; i < keys.count; i++) {
+            NSString *text = stored[keys[i]];
+            if ([text isKindOfClass:NSString.class] && correctionText(text)) byLine[@(i)] = text;
+        }
+        _corrections = byLine;
+    }
+    return _corrections;
+}
+
+- (NSArray<NSString *> *)correctionKeys {
+    if (_sample || !_lines) return nil;
+    [self corrections];
+    if (!_correctionKeys) _correctionKeys = correctionKeys(_lines);
+    return _correctionKeys;
+}
+
+// A line as the page shows it: a copy in its correction's words at its own start and end, without the pronunciation
+// the source gave its own words; its translation, note and backing stay. A new copy each time, so a translation set
+// on the line since is in it, sharing the words made for the correction the first time.
+- (SGKaraokeLine *)line:(SGKaraokeLine *)line correctedTo:(NSString *)text {
+    SGKaraokeLine *run = [_correctedRuns objectForKey:line][text];
+    if (!run) {
+        run = correctedRun(line, text);
+        [_correctedRuns setObject:@{text: run} forKey:line];
+    }
+    SGKaraokeLine *copy = [line copy];
+    copy.words = run.words;
+    copy.timing = run.timing;
+    copy.pronunciation = nil;
+    copy.pronunciationMade = NO;
+    return copy;
+}
+
+- (SGKaraokeLine *)shownLine:(NSUInteger)index {
+    NSString *text = [self corrections][@(index)];
+    return text ? [self line:_lines[index] correctedTo:text] : _lines[index];
+}
+
+// _lines as the page lays them out and shows them, each corrected line in its correction's words. Everything that
+// leaves the page (translators, Genius, the lyrics kept) is given _lines.
+- (NSArray<SGKaraokeLine *> *)shownLines {
+    NSDictionary<NSNumber *, NSString *> *corrections = [self corrections];
+    if (!corrections.count) return _lines;
+    NSMutableArray<SGKaraokeLine *> *shown = [_lines mutableCopy];
+    for (NSNumber *index in corrections) shown[index.unsignedIntegerValue] = [self shownLine:index.unsignedIntegerValue];
+    return shown;
+}
+
+// The held line's words to correct, as the page shows them. The song and the line are settled as the editor opens, so
+// a save after the page has moved on still corrects that line of that song and no other.
+- (BOOL)editLine:(SGRKaraokeLineView *)view {
+    UIViewController *top = SGTopController();
+    if (_sample || !view || ![_shown.allValues containsObject:view] || !view.sourceTrack.length ||
+        !view.correctionKey.length || !heldLineText(view.line).length || !top) return NO;
+    NSString *track = view.sourceTrack, *key = view.correctionKey, *original = view.sourceText;
+    NSString *shown = SGKaraokeLineText(view.line);
+    BOOL corrected = view.corrected;
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:SGL(@"settings.lyrics.hold.edit.title", @"Edit Line")
+        message:SGL(@"settings.lyrics.hold.edit.message", @"Changes how this line shows here, for this song only. The lyrics and their files stay as they came.")
+        preferredStyle:UIAlertControllerStyleAlert];
+    SGPresentDark(alert);
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.text = shown;
+        field.clearButtonMode = UITextFieldViewModeWhileEditing;
+        SGViewSetRedactsDiagnosticText(field, YES);
+    }];
+    __weak UITextField *field = alert.textFields.firstObject;
+    UIAlertAction *save = [UIAlertAction actionWithTitle:SGL(@"common.save", @"Save") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+        NSString *text = correctionText(field.text);
+        if (text) storeCorrection(track, key, original, text);
+    }];
+    __weak UIAlertAction *weakSave = save;
+    [field addAction:[UIAction actionWithHandler:^(UIAction *action) { weakSave.enabled = correctionText(field.text) != nil; }]
+    forControlEvents:UIControlEventEditingChanged];
+    [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.cancel", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:save];
+    if (corrected) {
+        [alert addAction:[UIAlertAction actionWithTitle:SGL(@"settings.lyrics.hold.edit.restore", @"Restore Original")
+                                                  style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+            storeCorrection(track, key, original, nil);
+        }]];
+    }
+    alert.preferredAction = save;
+    [top presentViewController:alert animated:YES completion:nil];
+    return YES;
+}
+
+- (void)correctionsChanged:(NSNotification *)note {
+    if (_sample || ![note.object isEqual:_track]) return;
+    _correctionsOf = nil;
+    if (_lines) [self restyle];
+}
+
+#pragma mark - Genius's meanings
 
 // Genius is asked once the song's lines are in; lines that change under it are matched again.
 - (void)askMeanings {
@@ -2538,7 +2770,17 @@ NSString *SGRLyricsShareText(NSString *line, NSString *title, NSString *artist, 
     [UIView animateWithDuration:0.7 delay:0 usingSpringWithDamping:0.9 initialSpringVelocity:0
                         options:UIViewAnimationOptionAllowUserInteraction
                      animations:^{ self->_scroll.contentOffset = CGPointZero; } completion:nil];
+<<<<<<< HEAD
     [self placeLinesAnimated:YES];
+=======
+    NSUInteger arrangement = _arrangement;
+    double now = [self clockMs];
+    _syncingSung = YES;
+    if (_backingRooms) [self arrangeAt:now glide:YES];
+    if (arrangement == _arrangement) [self placeLinesAnimated:YES];
+    [self syncSungRowsAt:now];
+    _syncingSung = NO;
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     if (self.browsingEnded) self.browsingEnded();
 }
 
@@ -2559,50 +2801,108 @@ NSString *SGRLyricsShareText(NSString *line, NSString *title, NSString *artist, 
     }
     if (!_tops) return;
     NSUInteger arrangement = _arrangement;
-    [self arrangeAt:[self clockMs] glide:YES];
+    double now = [self clockMs];
+    _syncingSung = YES;
+    [self arrangeAt:now glide:YES];
     // The line sung tapped again, off a page scrolled by hand: nothing moved on, so the stack is put back.
     if (_arrangement == arrangement) [self placeLinesAnimated:YES];
+    [self syncSungRowsAt:now];
+    _syncingSung = NO;
+}
+
+- (void)reconcilePresentation {
+    if (!SGViewForegroundActive(self) || _renderingSuspended) return;
+    BOOL hadPendingRestyle = _pendingRestyle;
+    BOOL hadPendingTranslations = _pendingTranslations;
+    BOOL hadPendingExtras = _pendingExtras;
+    _pendingRestyle = NO;
+    _pendingTranslations = NO;
+    [self applyPendingLook];
+    if (_pendingCreditStyle) {
+        _pendingCreditStyle = NO;
+        [self refreshCreditStyle];
+    }
+    BOOL detached = _detached;
+    if (detached) {
+        _detached = NO;
+        _restoringRows = YES;
+        if (_browsing && _detachedAnchor && _tops) {
+            NSString *currentTrack = _sample ? @"sample" : SGKaraokePlayingTrack();
+            BOOL sameTrack = (currentTrack == _track || [currentTrack isEqualToString:_track]);
+            if (sameTrack) {
+                NSUInteger index = [_lines indexOfObjectIdenticalTo:_detachedAnchor];
+                if (index == NSNotFound) {
+                    // A provider translation can replace the line objects without replacing the lyrics.
+                    NSString *text = SGKaraokeLineText(_detachedAnchor);
+                    index = [_lines indexOfObjectPassingTest:^BOOL(SGKaraokeLine *line, NSUInteger i, BOOL *stop) {
+                        return line.start == self->_detachedAnchor.start && [SGKaraokeLineText(line) isEqual:text];
+                    }];
+                }
+                if (index != NSNotFound) [self restoreAnchor:index viewportY:_detachedAnchorY];
+            }
+        }
+        _detachedAnchor = nil;
+    }
+    BOOL widthChanged = _lines && _builtWidth > 0 && self.bounds.size.width > 0 && self.bounds.size.width != _builtWidth;
+    if (widthChanged) [self dropMeasuredLines];
+    NSArray<SGKaraokeLine *> *linesBefore = _lines;
+    _clockTime = CACurrentMediaTime();
+    _clock = [self positionMs];
+    [self tick];
+    BOOL trackReloaded = (_lines != linesBefore);
+    if (detached) {
+        if (_tops && !hadPendingRestyle && !widthChanged) {
+            [self showLinesInSight];
+            for (SGRKaraokeLineView *row in _shown.allValues) [row.layer removeAnimationForKey:@"blur"];
+        }
+        _restoringRows = NO;
+        _sightOffset = -CGFLOAT_MAX;
+    }
+    if (!trackReloaded) {
+        if (hadPendingRestyle) {
+            if (_lines) {
+                if (hadPendingTranslations) [self timeLines];
+                [self restyle];
+            } else {
+                [self offerExtras];
+            }
+        } else if (widthChanged && _lines) {
+            [self rebuild];
+        } else if (hadPendingExtras) {
+            [self offerExtras];
+        }
+    }
+    if (_pendingLayout) {
+        _pendingLayout = NO;
+        [self setNeedsLayout];
+    }
+    [self refreshTranslationStatus];
 }
 
 - (void)didMoveToWindow {
     [super didMoveToWindow];
     if (!self.window) {
         NSNumber *anchor = [self browseAnchorAt:&_detachedAnchorY];
-        _detachedAnchor = anchor ? _shown[anchor].line : nil;
+        _detachedAnchor = anchor ? _lines[anchor.unsignedIntegerValue] : nil;
         _detached = YES;
         [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(followSong) object:nil];
         [self leaveTranslationPage];
         [self dropLineViews];
-    } else if (_detached) {
-        _detached = NO;
-        // Place the viewport before UIKit presents it. Keep the measured stack,
-        // including a hand-scrolled anchor; offscreen padding can wait for ticks.
-        _restoringRows = YES;
-        if (_browsing && _detachedAnchor && _tops) {
-            NSUInteger index = [_lines indexOfObjectIdenticalTo:_detachedAnchor];
-            if (index == NSNotFound) {
-                // A provider translation can replace the line objects without replacing the lyrics.
-                NSString *text = SGKaraokeLineText(_detachedAnchor);
-                index = [_lines indexOfObjectPassingTest:^BOOL(SGKaraokeLine *line, NSUInteger i, BOOL *stop) {
-                    return line.start == self->_detachedAnchor.start && [SGKaraokeLineText(line) isEqual:text];
-                }];
-            }
-            if (index != NSNotFound) [self restoreAnchor:index viewportY:_detachedAnchorY];
-        }
-        _detachedAnchor = nil;
-        if (!_renderingSuspended) [self tick];
-        [self showLinesInSight];
-        for (SGRKaraokeLineView *row in _shown.allValues) [row.layer removeAnimationForKey:@"blur"];
-        _restoringRows = NO;
-        _sightOffset = -CGFLOAT_MAX;
-        if (_browsing && !_plain) [self performSelector:@selector(followSong) withObject:nil afterDelay:kBrowseHold];
+        [self scheduleLink];
+        [self refreshTranslationStatus];
+        return;
     }
+    if (!SGViewForegroundActive(self)) {
+        [self scheduleLink];
+        return;
+    }
+    [self reconcilePresentation];
+    [self resumeBrowseReturn];
     [self scheduleLink];
-    [self refreshTranslationStatus];
 }
 
 - (void)resumeBrowseReturn {
-    if (!_browsing || _plain || _renderingSuspended || !self.window || _scroll.isTracking || _scroll.isDecelerating) return;
+    if (!_browsing || _plain || _renderingSuspended || !SGViewForegroundActive(self) || _scroll.isTracking || _scroll.isDecelerating) return;
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(followSong) object:nil];
     [self performSelector:@selector(followSong) withObject:nil afterDelay:kBrowseHold];
 }
@@ -2611,12 +2911,10 @@ NSString *SGRLyricsShareText(NSString *line, NSString *title, NSString *artist, 
     if (_renderingSuspended == suspended) return;
     _renderingSuspended = suspended;
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(followSong) object:nil];
-    if (!suspended && self.window && !_inactive && UIApplication.sharedApplication.applicationState == UIApplicationStateActive) {
-        // The next link may be delayed by the transition. Paint the current song position
-        // before the reveal, without discarding measured rows or a hand-scrolled anchor.
-        _clockTime = CACurrentMediaTime();
-        _clock = [self positionMs];
-        [self tick];
+    if (!suspended && SGViewForegroundActive(self)) {
+        // The next link may be delayed by the transition. Reconcile the current song position
+        // and any deferred presentation work before the reveal.
+        [self reconcilePresentation];
         [self resumeBrowseReturn];
     }
     [self scheduleLink];
@@ -2650,14 +2948,18 @@ NSString *SGRLyricsShareText(NSString *line, NSString *title, NSString *artist, 
     else [self performSelector:@selector(startLink) withObject:nil afterDelay:wait + kTransitionSlack inModes:@[NSRunLoopCommonModes]];
 }
 
+- (void)sceneActivityChanged:(NSNotification *)note {
+    if (note.object && (!self.window || self.window.windowScene != note.object)) return;
+    if (SGViewForegroundActive(self)) [self becomeActive];
+    else [self resignActive];
+}
+
 - (void)resignActive {
-    // WillResignActive can arrive before UIApplication's state changes.
-    _inactive = YES;
     [self scheduleLink];
 }
 
 - (void)becomeActive {
-    _inactive = NO;
+    [self reconcilePresentation];
     [self resumeBrowseReturn];
     [self scheduleLink];
     [self presentPendingTranslationAlert];
@@ -2666,14 +2968,13 @@ NSString *SGRLyricsShareText(NSString *line, NSString *title, NSString *artist, 
 - (void)frameRateChanged {
     // Reinstall an open break's animations on the same timeline with the new range.
     _dotsLine = -1;
-    if (_dots.superview) [self placeBreak];
+    if (_dots.superview && SGViewForegroundActive(self)) [self placeBreak];
     [self scheduleLink];
 }
 
 // Smooth lyrics asks for 80–120 Hz by default; switching it off asks for 30–60 Hz, preferring 60.
 - (void)startLink {
-    if (_renderingSuspended || !self.window || _link) return;
-    if (_inactive || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+    if (_renderingSuspended || _link || !SGViewForegroundActive(self)) return;
     _link = [CADisplayLink displayLinkWithTarget:self selector:@selector(tick)];
     _link.preferredFrameRateRange = lyricsFrameRate();
     _stirredAt = CACurrentMediaTime();
@@ -2713,6 +3014,7 @@ NSString *SGRLyricsShareText(NSString *line, NSString *title, NSString *artist, 
 
 // Play, pause, a new track: the clock is about to move, or the page to change.
 - (void)playerStateDidChange:(SPTPlayerState *)state {
+    [self renewAwakeForPlayback:state];
     [self stir];
 }
 
@@ -2740,9 +3042,15 @@ static NSInteger plainRestPosition(SPTPlayerState *state) {
     return NSNotFound;
 }
 
+- (void)renewAwakeForPlayback:(SPTPlayerState *)state {
+    if (_holdingAwake && plainRestPosition(state) == NSNotFound)
+        SGRLyricsHoldAwake(self, YES);
+}
+
 // A seek while paused, from Spotify's own scrubber: a report that moves the position. A report that
 // leaves it where it was lets the link stay calm.
 - (void)playerStateDidReport:(SPTPlayerState *)state {
+    [self renewAwakeForPlayback:state];
     if (_plain) {
         if (_sample || !_link) return;
         NSInteger rest = plainRestPosition(state);
@@ -2784,6 +3092,16 @@ static NSInteger plainRestPosition(SPTPlayerState *state) {
 
 - (void)layoutSubviews {
     [super layoutSubviews];
+    if (!SGViewForegroundActive(self)) {
+        _pendingLayout = YES;
+        return;
+    }
+    _pendingLayout = NO;
+    [self applyPendingLook];
+    if (_pendingCreditStyle) {
+        _pendingCreditStyle = NO;
+        [self refreshCreditStyle];
+    }
     [self alignFade];
     CGFloat failureWidth = MAX(0, self.bounds.size.width - 2 * _margin);
     CGFloat failureHeight = MAX(44, [_loadFailure sizeThatFits:CGSizeMake(failureWidth, CGFLOAT_MAX)].height + 24);
@@ -2803,7 +3121,22 @@ static NSInteger plainRestPosition(SPTPlayerState *state) {
     }
     [self clearBottomRow];
     if (_lines && self.bounds.size.width != _builtWidth) {
+        BOOL hadTranslations = _pendingTranslations;
+        BOOL hadRestyle = _pendingRestyle;
+        _pendingTranslations = NO;
+        _pendingRestyle = NO;
+        if (hadTranslations) [self timeLines];
+        if (hadRestyle) {
+            _progressiveBacking = SGFlag(SGRKeyLyricsProgressiveBacking, NO);
+            [self queueAutomaticTranslation];
+            [self offerExtras];
+        }
         [self rebuild];
+    } else if (_pendingRestyle) {
+        BOOL hadTranslations = _pendingTranslations;
+        _pendingTranslations = NO;
+        if (hadTranslations && _lines) [self timeLines];
+        [self restyle];
     } else if (_tops && self.bounds.size.height != _placedHeight) {
         // A new height moves the anchor (the player's lines going alone and back): the stack is placed for it
         // here, inside whatever animation resized the page, so the sung line rides along with it rather than
@@ -2852,6 +3185,7 @@ static NSInteger plainRestPosition(SPTPlayerState *state) {
     for (UIView *view in _shown.allValues) [self letGoOfLineView:(SGRKaraokeLineView *)view];
     [self letGoOfHeldLine];
     [_shown removeAllObjects];
+    [_staleSung removeAllIndexes];
     _sightArrangement = NSUIntegerMax;
 }
 
@@ -2867,6 +3201,7 @@ static NSInteger plainRestPosition(SPTPlayerState *state) {
 // are made again for the next, in case it is laid out in another font.
 - (void)forgetSung {
     _sungCount = 0;
+    [_staleSung removeAllIndexes];
     _focus = _openBreak = -1;
     _arrangement++;
     [_dots removeFromSuperview];
@@ -2928,10 +3263,12 @@ static NSArray<SGKaraokeLine *> *withoutMade(NSArray<SGKaraokeLine *> *lines) {
         [self stir];
     }
     _plain = plain;
+    __block BOOL timing = YES;
     if (!_sample) [self loadSavedTranslationThen:^{
         [self countTranslations];
-        [self restyle];
+        if (!timing) [self restyle];
     }];
+    timing = NO;
     [self analyzeLanguage];
     if (!_sample) [self takeSavedAI];
     NSInteger sungTo = 0;   // the top of the song counts as where the singing before the first line ends
@@ -2962,6 +3299,10 @@ static NSArray<SGKaraokeLine *> *withoutMade(NSArray<SGKaraokeLine *> *lines) {
 // until then, since the page shows nothing of its own before it has lines to show.
 - (void)rebuild {
     if (!_languageReady) return;
+    if (!SGViewForegroundActive(self)) {
+        _pendingLayout = YES;
+        return;
+    }
     [self dropMeasuredLines];
     _browsing = NO;
     _scroll.contentOffset = CGPointZero;
@@ -2970,14 +3311,23 @@ static NSArray<SGKaraokeLine *> *withoutMade(NSArray<SGKaraokeLine *> *lines) {
     if (width <= 0) return;
     _font = [UIFont systemFontOfSize:_fontSize weight:UIFontWeightBold];
     SGRKaraokeStyle *style = _style = [self styleNow];
-    NSArray<SGKaraokeLine *> *lines = layoutSnapshots(_lines);
+    NSArray<SGKaraokeLine *> *lines = layoutSnapshots([self shownLines]);
     CGFloat gap = _lineGap;
     NSUInteger build = _build;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
         NSArray<NSNumber *> *tops = topsOf(lines, width, style, gap);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (build != self->_build) return;   // the song or the width moved on meanwhile
+<<<<<<< HEAD
             [self takeTops:tops];
+=======
+            if (!SGViewForegroundActive(self)) {
+                self->_builtWidth = 0;
+                self->_pendingLayout = YES;
+                return;
+            }
+            [self takeTops:tops rooms:rooms gap:gap];
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
             [self placeLinesAnimated:NO];
         });
     });
@@ -3007,22 +3357,41 @@ static NSArray<SGKaraokeLine *> *withoutMade(NSArray<SGKaraokeLine *> *lines) {
 // the main thread, as for a new width, but the lines on the page stay until it is in, and then the
 // new ones crossfade over them where they were, so nothing blinks and nothing is lost of the place.
 - (void)restyle {
+<<<<<<< HEAD
+=======
+    if (!SGViewForegroundActive(self)) {
+        _pendingRestyle = YES;
+        return;
+    }
+    _pendingRestyle = NO;
+    _progressiveBacking = SGFlag(SGRKeyLyricsProgressiveBacking, NO);
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     [self queueAutomaticTranslation];
     [self offerExtras];
     if (!_languageReady || !_lines || _builtWidth <= 0) return;
-    if (!_tops) {
-        [self rebuild];   // invalidate the pending measurement, which captured the previous style
+    if (!_tops || self.bounds.size.width != _builtWidth) {
+        [self rebuild];   // invalidate the pending measurement, which captured the previous style or width
         return;
     }
     SGRKaraokeStyle *style = [self styleNow];
-    NSArray<SGKaraokeLine *> *lines = layoutSnapshots(_lines);
+    NSArray<SGKaraokeLine *> *lines = layoutSnapshots([self shownLines]);
     CGFloat width = [self lineWidth], gap = _lineGap;
+    CGFloat builtWidth = self.bounds.size.width;
     NSUInteger build = ++_build;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{
         NSArray<NSNumber *> *tops = topsOf(lines, width, style, gap);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (build != self->_build) return;
+<<<<<<< HEAD
             [self showStyle:style tops:tops];
+=======
+            if (!SGViewForegroundActive(self)) {
+                self->_pendingRestyle = YES;
+                return;
+            }
+            self->_builtWidth = builtWidth;
+            [self showStyle:style tops:tops rooms:rooms gap:gap];
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
         });
     });
 }
@@ -3074,6 +3443,7 @@ static NSArray<SGKaraokeLine *> *withoutMade(NSArray<SGKaraokeLine *> *lines) {
     }
     for (UIView *view in _shown.allValues) [self letGoOfLineView:(SGRKaraokeLineView *)view];
     [_shown removeAllObjects];
+    [_staleSung removeAllIndexes];
     _style = style;
     [self takeTops:tops];
     _sightArrangement = NSUIntegerMax;
@@ -3087,6 +3457,11 @@ static NSArray<SGKaraokeLine *> *withoutMade(NSArray<SGKaraokeLine *> *lines) {
 // The button shows only for a song with a pronunciation or a translation to show, and its menu only
 // what the song has: a switch for each, reading what tapping it will do.
 - (void)offerExtras {
+    if (!SGViewForegroundActive(self)) {
+        _pendingExtras = YES;
+        return;
+    }
+    _pendingExtras = NO;
     NSString *language = SGLyricsGeminiLanguage();
     BOOL gemini = SGGeminiKeySet(), onDevice = SGFlag(SGKeyLyricsTranslateOnDevice, YES) && SGOnDeviceTranslation.translationAvailable;
     BOOL intelligence = SGFlag(SGKeyLyricsAppleIntelligence, YES) && [SGOnDeviceTranslation appleIntelligenceAvailable:language];
@@ -3361,7 +3736,7 @@ static NSArray<SGKaraokeLine *> *withoutMade(NSArray<SGKaraokeLine *> *lines) {
 }
 
 - (void)translationProgressChanged:(NSNotification *)note {
-    if (_sample || !_status) return;
+    if (_sample || !_status || !SGViewForegroundActive(self)) return;
     if (note.object && ![note.object isEqual:_track]) return;
     NSString *language = note.userInfo[@"language"];
     if (language && ![language isEqual:SGLyricsGeminiLanguage()]) return;
@@ -3377,7 +3752,7 @@ static NSArray<SGKaraokeLine *> *withoutMade(NSArray<SGKaraokeLine *> *lines) {
 
 // Settle source/rule updates before requesting. No work is scheduled by the display link's per-frame path.
 - (void)queueAutomaticTranslation {
-    if (_autoQueued || _sample || !self.window || !_lines.count || !SGRAutoTranslationEnabled()) return;
+    if (_autoQueued || _sample || !SGViewForegroundActive(self) || !_lines.count || !SGRAutoTranslationEnabled()) return;
     SGRAutoTranslationRevision(); // Install settings/store observers even while translation display is hidden.
     _autoQueued = YES;
     __weak SGRKaraokeView *weakSelf = self;
@@ -3398,8 +3773,7 @@ static NSArray<SGKaraokeLine *> *withoutMade(NSArray<SGKaraokeLine *> *lines) {
 }
 
 - (BOOL)visibleForTranslationOf:(NSString *)track {
-    if (!self.window || ![_track isEqual:track] || ![track isEqual:SGKaraokePlayingTrack()] ||
-        UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return NO;
+    if (!SGViewForegroundActive(self) || ![_track isEqual:track] || ![track isEqual:SGKaraokePlayingTrack()]) return NO;
     return ![self translationCover];
 }
 
@@ -3424,7 +3798,7 @@ static char kTranslationCoverContext;
         _translationAlert = nil;
         return;
     }
-    if (_inactive || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+    if (!SGViewForegroundActive(self)) return;
     UIView *cover = [self translationCover];
     if (cover) {
         // Only an outstanding error watches visibility; no display tick or retry timer.
@@ -3435,6 +3809,7 @@ static char kTranslationCoverContext;
     }
     UIAlertController *alert = _translationAlert;
     _translationAlert = nil;
+    SGPresentDark(alert);
     [SGTopController() presentViewController:alert animated:YES completion:nil];
 }
 
@@ -3503,8 +3878,6 @@ static char kTranslationCoverContext;
             NSString *title = needsDownload ? SGL(@"settings.translation.download.title", @"Language not downloaded") : (translations ? SGL(@"settings.translation.partial.title", @"Partly translated") : SGL(@"settings.translation.none.title", @"No translation"));
             UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
                                                                            message:message preferredStyle:UIAlertControllerStyleAlert];
-            // Over the player, which is dark whatever the system's appearance.
-            alert.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
             if (needsDownload) {
                 [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.cancel", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
                 UIAlertAction *open = [UIAlertAction actionWithTitle:SGL(@"settings.translation.download.open", @"Open Settings") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
@@ -3691,7 +4064,7 @@ static char kTranslationCoverContext;
         UIAlertController *alert = [UIAlertController alertControllerWithTitle:notes ? SGL(@"settings.lyricstools.notes.failed", @"No Notes")
                                                                                      : SGL(@"settings.lyricstools.pronounce.failed", @"No Pronunciation")
                                                                        message:error preferredStyle:UIAlertControllerStyleAlert];
-        alert.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+        SGPresentDark(alert);
         [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.ok", @"OK") style:UIAlertActionStyleCancel handler:nil]];
         [SGTopController() presentViewController:alert animated:YES completion:nil];
     };
@@ -3724,6 +4097,11 @@ static char kTranslationCoverContext;
 // Saved translations deleted, the target language changed, or Translate any song switched: sync and redraw.
 - (void)translationsChanged {
     if (!_lines) return;
+    if (!SGViewForegroundActive(self)) {
+        _pendingTranslations = YES;
+        _pendingRestyle = YES;
+        return;
+    }
     [self timeLines];
     [self restyle];
 }
@@ -3765,6 +4143,10 @@ static char kTranslationCoverContext;
 - (void)setAnchorTop:(CGFloat)anchorTop {
     if (_anchorTop == anchorTop) return;
     _anchorTop = anchorTop;
+    if (!SGViewForegroundActive(self)) {
+        _pendingLayout = YES;
+        return;
+    }
     [self setNeedsLayout];
 }
 
@@ -3802,13 +4184,22 @@ static char kTranslationCoverContext;
     if (view || _detached || !_tops || index < 0 || index >= (NSInteger)_tops.count) return view;
     // Made where it belongs even inside an animation of the page's (a new height), not flown in from the corner.
     [UIView performWithoutAnimation:^{
-        view = [[SGRKaraokeLineView alloc] initWithLine:self->_lines[index] width:[self lineWidth] style:self->_style under:nil
+        BOOL corrected = !self->_sample && [self corrections][@(index)] != nil;
+        view = [[SGRKaraokeLineView alloc] initWithLine:[self shownLine:(NSUInteger)index] width:[self lineWidth] style:self->_style under:nil
                                                 blurred:self->_maxBlur > 0 && !self->_plain sweepsEstimates:self->_sweepsEstimates];
         __weak SGRKaraokeView *page = self;
-        SGKaraokeLine *line = view.line;
+        __weak SGRKaraokeLineView *weakView = view;
+        SGKaraokeLine *line = view.line, *source = self->_lines[index];
+        if (!self->_sample) {
+            view.sourceTrack = self->_track;
+            view.correctionKey = [self correctionKeys][(NSUInteger)index];
+            view.sourceText = SGKaraokeLineText(source);
+            view.corrected = corrected;
+            if (corrected) SGViewSetRedactsDiagnosticText(view, YES);
+        }
         view.activate = ^BOOL {
             SGRKaraokeView *owner = page;
-            if (!owner || owner->_plain || ![owner->_lines containsObject:line]) return NO;
+            if (!owner || owner->_plain || ![owner->_lines containsObject:source]) return NO;
             [owner seekToLine:line];
             return YES;
         };
@@ -3831,8 +4222,11 @@ static char kTranslationCoverContext;
             view.shareCard = ^BOOL {
                 SGRKaraokeView *owner = page;
                 if (!owner || !heldLineText(line).length) return NO;
-                [owner shareCardFrom:line];
+                [owner shareCardFrom:weakView];
                 return YES;
+            };
+            view.editText = ^BOOL {
+                return [page editLine:weakView];
             };
         }
         if (self->_plain) [view showPlain];
@@ -3841,8 +4235,73 @@ static char kTranslationCoverContext;
         [self->_scroll addSubview:view];
         self->_shown[@(index)] = view;
         [self placeLine:view at:index animated:NO];
+        if (!self->_plain && [self isSung:index] && !self->_syncingSung) {
+            if ([self sungRowInPresentedViewport:view index:index]) {
+                [self->_staleSung removeIndex:(NSUInteger)index];
+                [view showTime:[self clockMs]];
+            } else {
+                [self->_staleSung addIndex:(NSUInteger)index];
+            }
+        }
     }];
     return view;
+}
+
+- (BOOL)sungRowInPresentedViewport:(SGRKaraokeLineView *)row index:(NSInteger)index {
+    if (!_browsing || _restoringRows || !row || row.superview != _scroll) return YES;
+    CALayer *scrollLayer = _scroll.layer;
+    CALayer *scrollShown = (CALayer *)scrollLayer.presentationLayer;
+    if (!scrollShown) {
+        if (scrollLayer.animationKeys.count) return YES;
+        scrollShown = scrollLayer;
+    }
+    CGRect viewport = scrollShown.bounds;
+    if (CGRectIsEmpty(viewport)) return YES;
+    CALayer *rowLayer = row.layer;
+    CALayer *rowShown = (CALayer *)rowLayer.presentationLayer;
+    if (!rowShown) {
+        if (rowLayer.animationKeys.count) return YES;
+        rowShown = rowLayer;
+    }
+    CGFloat marginY = kGlowReach + ceil(_font.lineHeight) + kLift + 16;
+    if (_backingRooms && index >= 0 && index < (NSInteger)_backingRooms.count) {
+        marginY += _backingRooms[(NSUInteger)index].doubleValue;
+    }
+    CGRect paddedViewport = CGRectInset(viewport, -kGlowReach, -marginY);
+    return CGRectIntersectsRect(paddedViewport, rowShown.frame) || CGRectIntersectsRect(paddedViewport, row.frame);
+}
+
+- (void)syncSungRowsAt:(double)now {
+    if (_plain) return;
+    for (NSUInteger i = 0; i < _sungCount; i++) {
+        NSInteger index = _sung[i];
+        SGRKaraokeLineView *row = _shown[@(index)];
+        if (!row) continue;
+        if ([self sungRowInPresentedViewport:row index:index]) {
+            [_staleSung removeIndex:(NSUInteger)index];
+            [row showTime:now];
+        } else {
+            [_staleSung addIndex:(NSUInteger)index];
+        }
+    }
+}
+
+- (void)syncReenteredSungRows {
+    if (_plain || _syncingSung || !_staleSung.count) return;
+    double now = NAN;
+    for (NSUInteger i = 0; i < _sungCount; i++) {
+        NSInteger index = _sung[i];
+        if (![_staleSung containsIndex:(NSUInteger)index]) continue;
+        SGRKaraokeLineView *row = _shown[@(index)];
+        if (!row) {
+            [_staleSung removeIndex:(NSUInteger)index];
+            continue;
+        }
+        if (![self sungRowInPresentedViewport:row index:index]) continue;
+        if (isnan(now)) now = [self clockMs];
+        [_staleSung removeIndex:(NSUInteger)index];
+        [row showTime:now];
+    }
 }
 
 // Views for the lines just outside the visible part as well as in it, wherever that is: around the
@@ -3857,6 +4316,7 @@ static char kTranslationCoverContext;
     CFTimeInterval started = [self lineCreationClock];
     const CFTimeInterval creationBudgetSeconds = 0.001;
     if (_detached || !_tops.count) return;
+    [self syncReenteredSungRows];
     CGFloat offset = ((CALayer *)_scroll.layer.presentationLayer ?: _scroll.layer).bounds.origin.y;
     if (_restoringRows) offset = _scroll.contentOffset.y;
     if (offset == _sightOffset && _focusTop == _sightFocus && _arrangement == _sightArrangement) return;
@@ -3943,6 +4403,7 @@ static char kTranslationCoverContext;
     if (_browsing) {
         [self placeCreditAnimated:NO];
         [self updateScrollExtent];
+        [self syncReenteredSungRows];
         return;
     }
     _focusTop = _tops[(NSUInteger)MAX(_focus, 0)].doubleValue;
@@ -4153,8 +4614,7 @@ static NSString *breakName(NSInteger line, NSArray<SGKaraokeLine *> *lines) {
             // Pending analysis, prepared extras and row actions belong to this snapshot's object identities.
             _reconciled = kept;
             [self creditTo:SGLyricsCreditFor(track)];
-        } else if (kept.count == _lines.count && SGKaraokeLinesTiming(kept) == SGKaraokeLinesTiming(_lines)
-            && translationsDiffer(_lines, kept)) {
+        } else if (sameSourceLines(_lines, kept) && translationsDiffer(_lines, kept)) {
             // The keeper replaces provider translations on a target change. Adopt removals and
             // replacements through the same in-place restyle as the first community reply.
             SGLog(@"karaoke: translations of %@ changed", track);
@@ -4207,8 +4667,14 @@ static NSString *breakName(NSInteger line, NSArray<SGKaraokeLine *> *lines) {
     [self alignFade];
 
     double now = [self clockMs];
+<<<<<<< HEAD
+=======
+    if (!_sample) [self updateAwakeDeadline:previousPause];
+    _syncingSung = YES;
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     [self arrangeAt:now glide:_sample != nil];   // the preview coming round glides back to its first line
-    for (NSUInteger i = 0; i < _sungCount; i++) [_shown[@(_sung[i])] showTime:now];
+    [self syncSungRowsAt:now];
+    _syncingSung = NO;
     CFTimeInterval frame = [self frameTime];
     if (_dots.superview) [_dots showTime:now running:!_stillSince || frame - _stillSince < kStillFor at:frame];
     if (!_link || _link.paused || frame - _stirredAt <= kCalmAfter || _sightOffset != _scroll.contentOffset.y) return;
@@ -4275,7 +4741,10 @@ static NSString *breakName(NSInteger line, NSArray<SGKaraokeLine *> *lines) {
         for (NSUInteger i = 0; i < _sungCount; i++) {
             BOOL still = NO;
             for (NSUInteger j = 0; j < count; j++) still = still || sung[j] == _sung[i];
-            if (!still) _shown[@(_sung[i])].active = NO;
+            if (!still) {
+                _shown[@(_sung[i])].active = NO;
+                [_staleSung removeIndex:(NSUInteger)_sung[i]];
+            }
         }
         for (NSUInteger j = 0; j < count; j++) {
             if (![self isSung:sung[j]]) [self viewForLine:sung[j]].active = YES;

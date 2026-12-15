@@ -8,7 +8,8 @@
 //     SearchPage.x      the header the way Home has it: a large title, the avatar at the trailing edge, Spotify's camera
 //                       only when asked for, no scrim; and the page's layout pass, which measures that spacing
 //     SearchCards.x     each category card as Liquid Glass tinted by its own color, at the card radius, giving under a press
-//     SearchSettings.m  the redesign's Search page, a switch for each of the four below
+//     SearchResultColor.x  the first result's cover colors the results list
+//     SearchSettings.m  the redesign's Search settings page
 //
 // Every hook installs only while Redesigned UI is on (SGRedesignedUI).
 // Threading: main thread only.
@@ -20,6 +21,7 @@
 #define SGRKeySearchHideOther @"spotifyglass.redesign.search.hide.other"
 // SearchCards.x: the category cards on tinted glass; off, they are Spotify's own.
 #define SGRKeySearchGlassCards @"spotifyglass.redesign.search.glassCards"
+#define SGRKeySearchResultColor @"spotifyglass.redesign.search.resultColor"
 // Off until switched on, read on every layout of the page (SearchPage.x): Spotify's camera, which scans a Spotify Code,
 // beside the avatar on one glass capsule with it, its action Spotify's.
 #define SGRKeySearchSpotifyCodes @"spotifyglass.redesign.search.spotifyCodes"

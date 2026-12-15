@@ -1,7 +1,8 @@
 # Alternate icons
 
-Each `NAME.png` here becomes an app icon that Appearance > App icon offers. `scripts/pipeline.sh`
-scales it for iPhone and iPad and adds it to Spotify's `Info.plist`.
+Each `NAME.png` here becomes an alternate icon in Appearance > App icon. Both the IPA and tweaked simulator
+builds run `scripts/add-icons.sh` to scale the images for iPhone and iPad and register them in Spotify's
+`Info.plist`. The default icon stays unchanged.
 
 - Square, 1024 × 1024, no transparency.
 - `NAME` is letters, digits, `_` and `-`. An `_` shows as a space in the list.
@@ -13,7 +14,7 @@ page to try other seeds and settings, or render one headless at 1024 × 1024:
       --window-size=1024,1024 --virtual-time-budget=60000 --screenshot=icons/Retrine.png \
       "file://$PWD/icons/source/reeded-light.html?render=1&seed=7"
 
-The other `Retrine_*.png` are the same glass over other light, rendered the same way with `&palette=` (three hex
+These `Retrine_*.png` variants are the same glass over other light, rendered the same way with `&palette=` (three hex
 colors, no `#`) and a seed:
 
 | Icon | Query |
@@ -23,5 +24,17 @@ colors, no `#`) and a seed:
 | `Retrine_Ember.png` | `seed=11&palette=ff6a1a,ff2d55,ffc93d` |
 | `Retrine_Twilight.png` | `seed=3&palette=b36bff,ff4fd8,4d7cff` |
 
-`Retrine_Smoke.png` is not drawn by that page: it was generated with OpenAI gpt-image-2 (a smoked-glass play
-triangle with three lyric lines on black) and scaled to 1024 × 1024.
+The following icons were not drawn by that page; they were generated with OpenAI gpt-image-2 and scaled to
+1024 × 1024 (opaque RGB, no alpha):
+
+| Icon | Description |
+|---|---|
+| `Retrine_Smoke.png` | Smoked-glass play triangle with three lyric lines on black |
+| `Retrine_Monochrome.png` | High-contrast monochrome silver/white frosted-glass play triangle with three lyric lines on black |
+| `Retrine_Ivory.png` | Light-mode warm ivory background with dark-graphite smoked-glass play triangle and three lyric lines |
+| `Retrine_Crimson.png` | Deep obsidian-burgundy background with ruby crimson liquid-glass play triangle and warm-white lyric lines |
+| `Retrine_Cobalt.png` | Deep midnight-blue background with sapphire cobalt-blue liquid-glass play triangle and ice-white lyric lines |
+| `Spotify_Monochrome.png` | Minimal matte white circle with black three-bar soundwave on pure black |
+| `Spotify_Liquid_Glass.png` | Translucent frosted liquid-glass orb with emerald-green refraction and etched soundwave on charcoal-black |
+| `Spotify_Midnight.png` | Deep midnight navy-black background with softly glowing mint-emerald soundwave disc |
+| `Spotify_Inverted.png` | Full-bleed Spotify green (`#1ED760`) background with matte black three-bar soundwave |

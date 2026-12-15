@@ -113,6 +113,7 @@ static UIView *firstOfClass(UIView *root, Class wanted) {
 @implementation SGRPlaylistHero {
     CAGradientLayer *_scrim, *_dissolve;   // the dissolve is the layer's mask
     __weak UIImageView *_cover;
+    UIView *_surface;
     UITapGestureRecognizer *_tap;
 }
 
@@ -124,11 +125,12 @@ static UIView *firstOfClass(UIView *root, Class wanted) {
     self.accessibilityLabel = SGL(@"settings.playlist.cover_viewer.cover", @"Playlist cover");
     self.clipsToBounds = YES;
 
-    _picture = [[UIImageView alloc] initWithFrame:self.bounds];
+    _surface = [[UIView alloc] initWithFrame:self.bounds];
+    [self addSubview:_surface];
+    _picture = [[UIImageView alloc] initWithFrame:_surface.bounds];
     _picture.contentMode = UIViewContentModeScaleAspectFill;
     _picture.clipsToBounds = YES;
-    _picture.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-    [self addSubview:_picture];
+    [_surface addSubview:_picture];
 
     // Above the picture's own layer whatever else is added to the view later.
     _scrim = [CAGradientLayer layer];
@@ -184,7 +186,7 @@ static UIView *firstOfClass(UIView *root, Class wanted) {
     _picture.hidden = squareOnly;
     _scrim.hidden = squareOnly;
     _veil.art = squareOnly ? @[] : @[_picture.layer];
-    _veil.surface = squareOnly ? _cover : nil;
+    _veil.surface = squareOnly ? _cover : _surface;
 }
 
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch {
@@ -219,9 +221,9 @@ static UIView *firstOfClass(UIView *root, Class wanted) {
     CGRect bounds = self.bounds;
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    // The picture is resized with the hero, which happened with the veil's placement on it: laid out again without.
     [_veil artWillLayOut];
-    if (_veil) _picture.frame = bounds;
+    _surface.frame = bounds;
+    _picture.frame = _surface.bounds;
     _scrim.frame = CGRectMake(0, 0, bounds.size.width, MIN(kTopScrim, bounds.size.height));
     CGFloat height = MAX(1, bounds.size.height), fade = round(height * kDissolve);
     _dissolve.frame = bounds;
@@ -295,6 +297,64 @@ static UIView *firstOfClass(UIView *root, Class wanted) {
 }
 - (void)dealloc { [self restore]; }
 @end
+
+@interface SGRPlaylistFootprint : NSObject
+@property (nonatomic) CGRect available;
+@property (nonatomic) CGSize pageSize;
+@property (nonatomic) CGFloat layoutWidth, containerWidth;
+@property (nonatomic, weak) UIWindowScene *scene;
+@end
+@implementation SGRPlaylistFootprint
+@end
+
+static CGRect besideAvailable(UIView *layout, UIView *page, UIView *plane, CGRect available, CGFloat scrolled) {
+    static char key;
+    SGRPlaylistFootprint *rest = objc_getAssociatedObject(layout, &key);
+    UIView *container = plane.superview;
+    BOOL sameViewport = rest && rest.scene == layout.window.windowScene &&
+        rest.layoutWidth == layout.bounds.size.width &&
+        CGSizeEqualToSize(rest.pageSize, page.bounds.size) &&
+        rest.containerWidth == container.bounds.size.width;
+    // Within one viewport a scroll can collapse both header heights. Neither
+    // the smaller heights nor the translated origins are a new resting size.
+    BOOL hasRest = rest && !CGRectIsEmpty(rest.available);
+    if (hasRest && sameViewport && fabs(scrolled) > 0.5) return rest.available;
+
+    BOOL refitWidth = hasRest && scrolled > 0.5;
+    if (refitWidth) {
+        // After a resize only horizontal bounds are measurable while collapsed.
+        available.origin.y = rest.available.origin.y;
+        available.size.height = rest.available.size.height;
+        if (page) available.size.height = MIN(available.size.height, MAX(0, page.bounds.size.height - available.origin.y));
+    }
+    UIView *limits[] = {layout, plane, container, page};
+    CGRect footprint = available;
+    for (NSUInteger i = 0; i < sizeof(limits) / sizeof(*limits); i++) {
+        UIView *view = limits[i];
+        if (!view) continue;
+        CGRect limit = [view convertRect:view.bounds toView:layout];
+        if (refitWidth) {
+            limit.origin.y = available.origin.y;
+            limit.size.height = available.size.height;
+        } else if (view.bounds.size.width < 1 || view.bounds.size.height < 1) {
+            return CGRectZero;
+        }
+        footprint = CGRectIntersection(footprint, limit);
+    }
+    if (CGRectIsEmpty(footprint)) footprint = CGRectZero;
+    if (fabs(scrolled) <= 0.5) {
+        if (!rest) {
+            rest = [SGRPlaylistFootprint new];
+            objc_setAssociatedObject(layout, &key, rest, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        rest.scene = layout.window.windowScene;
+        rest.layoutWidth = layout.bounds.size.width;
+        rest.pageSize = page.bounds.size;
+        rest.containerWidth = container.bounds.size.width;
+        rest.available = footprint;
+    }
+    return footprint;
+}
 
 static char kBesideCoverState;
 static void rememberBesideCover(UIView *layout, UIView *cover, BOOL beside) {
@@ -704,6 +764,13 @@ static void applyHeader(UIView *layout) {
     applyScrims(headerRoot);
     CGRect stacked;
     SGRHeaderInfo *info = applyInfo(block, headerRoot, headerVC, &stacked);
+    UIView *page = SGRPlaylistPageOf(layout);
+    UIScrollView *scroll = (UIScrollView *)SGFindRemembered(page, &kListKey, ^BOOL(UIView *v) {
+        return [v isKindOfClass:UIScrollView.class] &&
+            ([v.accessibilityIdentifier isEqualToString:SGRPlaylistListIdentifier] ||
+             [v.accessibilityIdentifier isEqualToString:SGRCollectionArtistListIdentifier]);
+    });
+    BOOL tabletCover = cover && plane && layout.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPad;
 
     // How far the page is pulled down past the top: the plane grows by that much and the block moves with it,
     // so nothing is measured then. Rest is the smallest the plane has been.
@@ -727,24 +794,21 @@ static void applyHeader(UIView *layout) {
     CGFloat top = cover ? CGRectGetMinY(cover.frame) : 0;
     CGRect available = CGRectMake(20, top, layout.bounds.size.width - 40,
         CGRectGetMaxY(block.frame) - top - SGRHeaderInfoBottom);
-    UIView *page = SGRPlaylistPageOf(layout);
-    // Artwork and metadata live in different planes. Fit both to their common
-    // header footprint in content coordinates; neither can use space outside it.
-    if (cover && plane && layout.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPad) {
-        CGRect footprint = CGRectIntersection(layout.bounds, [plane convertRect:plane.bounds toView:layout]);
-        // The controller's root does not clip its children; the wash's container
-        // does. They need not be the same height during a scene resize.
-        footprint = CGRectIntersection(footprint, [plane.superview convertRect:plane.superview.bounds toView:layout]);
-        if (page) footprint = CGRectIntersection(footprint, [page convertRect:page.bounds toView:layout]);
-        available = CGRectIntersection(available, footprint);
-        if (CGRectIsEmpty(available)) available = CGRectZero;
-    }
+    if (tabletCover) available = besideAvailable(layout, page, plane, available,
+        scroll.contentOffset.y + scroll.adjustedContentInset.top);
     __weak UIView *weakLayout = layout;
+    SGRMirrorButton *more = objc_getAssociatedObject(page, &kPinnedMoreKey);
+    SGRMirrorButton *download = objc_getAssociatedObject(page, &kPinnedDownloadKey);
+    BOOL wasBeside = info.sgr_coverBeside;
     CGRect beside = [info sgr_coverBesideIn:layout available:cover ? available : CGRectZero fitHeight:YES
         direction:page.effectiveUserInterfaceLayoutDirection
         stackedParent:block stackedFrame:stacked
-        more:objc_getAssociatedObject(page, &kPinnedMoreKey) download:objc_getAssociatedObject(page, &kPinnedDownloadKey)
+        more:more download:download
         refresh:^{ if (weakLayout) applyHeader(weakLayout); }];
+    if (wasBeside && !info.sgr_coverBeside) {
+        SGRPinnedMore(page, &kPinnedMoreKey, more.hidden ? nil : more.source);
+        SGRPinnedDownload(page, &kPinnedDownloadKey, download.hidden ? nil : download.source);
+    }
     rememberBesideCover(layout, cover, !CGRectIsEmpty(beside));
     CGFloat reach = rest - SGRHeaderInfoBottom - [info contentHeightForWidth:headerRoot.bounds.size.width] + SGRHeaderInfoTitleRise;
     if (cover) applyHero(layout, cover, plane, block, reach, stretch, beside);
@@ -755,11 +819,9 @@ static void applyHeader(UIView *layout) {
     SGRPlaylistHero *hero = objc_getAssociatedObject(plane, &kHeroKey);
     [hero setNeedsLayout];
     layout.accessibilityElements = hero && info.sgr_coverBeside ? @[hero, info] : nil;
+    [info clipUnderTopBarFollowing:scroll];
     SGRHeroVeil *veil = hero.veil;
     if (veil) {
-        UIView *list = SGRFindByIdentifier(SGRPlaylistPageOf(layout), SGRPlaylistListIdentifier, &kListKey);
-        UIScrollView *scroll = [list isKindOfClass:UIScrollView.class] ? (UIScrollView *)list : nil;
-        [info clipUnderTopBarFollowing:scroll];
         [veil followScroll:scroll];
         [veil update];
     }

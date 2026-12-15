@@ -378,6 +378,7 @@ static NSString *blendInto(SPTPlayerTrack *next) {
     // Its title is Headline and the line under it Footnote, both capped at XXXL.
     _title.font = SGCategoryCappedFont(UIFontTextStyleHeadline, UIFontWeightSemibold, UIContentSizeCategoryExtraExtraExtraLarge);
     _subtitle.font = SGCategoryCappedFont(UIFontTextStyleFootnote, UIFontWeightRegular, UIContentSizeCategoryExtraExtraExtraLarge);
+    [self setNeedsLayout];
 }
 
 - (void)traitCollectionDidChange:(UITraitCollection *)previous {
@@ -441,6 +442,8 @@ static NSArray<NSString *> *signatureOf(NSArray<SPTPlayerTrack *> *tracks) {
 #endif
 
 @interface SGRQueueCutMask : CAGradientLayer
+@property (nonatomic) BOOL hasCut;
+@property (nonatomic) CGFloat cutStart, cutEnd;
 @end
 @implementation SGRQueueCutMask
 @end
@@ -1100,7 +1103,7 @@ static NSUInteger lastIndexOf(NSArray<SPTPlayerTrack *> *tracks, SPTPlayerTrack 
         _snapshot = nil;
         [self releaseSubmission];
     }
-    [self noteHistory:statePast(state) current:state.track];
+    [self noteHistory:_carry ? statePast(state) : nil current:state.track];
     if (![self queueIsVisible]) {
         [self suspendQueue];
         return;
@@ -1627,14 +1630,22 @@ static void cutUnder(UIView *view, UITableView *table, CGFloat cut) {
     }
     CGFloat height = MAX(1, view.bounds.size.height);
     if (view.layer.mask && ![view.layer.mask isKindOfClass:SGRQueueCutMask.class]) return;
-    CAGradientLayer *mask = (CAGradientLayer *)view.layer.mask;
+    SGRQueueCutMask *mask = (SGRQueueCutMask *)view.layer.mask;
     if (!mask) {
         mask = [SGRQueueCutMask layer];
         mask.colors = @[(id)UIColor.clearColor.CGColor, (id)UIColor.blackColor.CGColor];
         view.layer.mask = mask;
     }
-    mask.frame = view.bounds;
-    mask.locations = @[@(MAX(0, MIN(1, (hidden - kPinFade) / height))), @(MAX(0, MIN(1, hidden / height)))];
+    CGRect bounds = view.bounds;
+    if (!CGRectEqualToRect(mask.frame, bounds)) mask.frame = bounds;
+    CGFloat start = MAX(0, MIN(1, (hidden - kPinFade) / height));
+    CGFloat end = MAX(0, MIN(1, hidden / height));
+    if (!mask.hasCut || mask.cutStart != start || mask.cutEnd != end) {
+        mask.cutStart = start;
+        mask.cutEnd = end;
+        mask.hasCut = YES;
+        mask.locations = @[@(start), @(end)];
+    }
 }
 
 // What is held at the top stands over the rows whatever order the list adds them in.
@@ -1700,18 +1711,29 @@ static const CGFloat kPinZ = 100;
     }
     // The held heading, set again only when it stands for another section or the list changed under it.
     if (held != NSNotFound) {
+        BOOL headingNeedsLayout = NO;
         if (!_pinnedHeading) {
             _pinnedHeading = [[SGRQueueMusicHeader alloc] initWithReuseIdentifier:nil];
             _pinnedHeading.layer.zPosition = kPinZ;
+            headingNeedsLayout = YES;
         }
         if (_pinnedSection != held) {
             _pinnedSection = held;
             [self configureHeading:_pinnedHeading section:held];
+            headingNeedsLayout = YES;
         }
-        if (_pinnedHeading.superview != table) [table addSubview:_pinnedHeading];
-        _pinnedHeading.hidden = NO;
-        _pinnedHeading.frame = CGRectMake(0, offset + heldY, width, heldHeight);
-        [_pinnedHeading layoutIfNeeded];
+        if (_pinnedHeading.superview != table) {
+            [table addSubview:_pinnedHeading];
+            headingNeedsLayout = YES;
+        }
+        if (_pinnedHeading.hidden) {
+            _pinnedHeading.hidden = NO;
+            headingNeedsLayout = YES;
+        }
+        CGRect frame = CGRectMake(0, offset + heldY, width, heldHeight);
+        BOOL sizeChanged = !CGSizeEqualToSize(_pinnedHeading.bounds.size, frame.size);
+        if (!CGRectEqualToRect(_pinnedHeading.frame, frame)) _pinnedHeading.frame = frame;
+        if (headingNeedsLayout || sizeChanged || [_pinnedHeading.layer needsLayout]) [_pinnedHeading layoutIfNeeded];
     } else {
         _pinnedHeading.hidden = YES;
     }

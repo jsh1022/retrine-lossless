@@ -25,6 +25,7 @@ static NSMutableArray<void (^)(void)> *pending;
 // During the inactive-track check the still field asks for a backdrop and the accent asks for flow.
 static NSMutableArray<UIImage *> *fieldRequests, *accentRequests;
 static BOOL active = YES;
+static BOOL sg_resigned = NO;
 BOOL SGRArtworkAppIsActive(void) { return active; }
 static NSUInteger accents;
 static BOOL SGRPlayerFollowsCover(void) { return YES; }
@@ -133,6 +134,144 @@ static void checkDrift(void) {
     flow.moving = NO;
 }
 
+@interface HarnessSceneStub : NSObject
+@property (nonatomic) UISceneActivationState activationState;
+@end
+@implementation HarnessSceneStub
+@end
+
+@interface HarnessSceneWindow : UIView
+@property (nonatomic, strong) HarnessSceneStub *windowScene;
+@end
+@implementation HarnessSceneWindow
+@end
+
+@interface HarnessAttachedField : SGRArtworkField
+@property (nonatomic) BOOL attached;
+@property (nonatomic, strong) HarnessSceneWindow *hostWindow;
+@end
+@implementation HarnessAttachedField
+- (UIWindow *)window { return _hostWindow ? (UIWindow *)_hostWindow : (self.attached ? (UIWindow *)self : nil); }
+- (UIWindowScene *)windowScene { return nil; }
+@end
+
+static void checkSceneOnlyBackgroundAndMove(UIImage *image, UIImage *second) {
+    active = YES;
+    sg_resigned = NO;
+    HarnessSceneStub *sceneA = [HarnessSceneStub new];
+    sceneA.activationState = UISceneActivationStateForegroundActive;
+    HarnessSceneStub *sceneB = [HarnessSceneStub new];
+    sceneB.activationState = UISceneActivationStateForegroundActive;
+    HarnessSceneWindow *windowA = [[HarnessSceneWindow alloc] initWithFrame:CGRectMake(0, 0, 300, 500)];
+    windowA.windowScene = sceneA;
+    HarnessSceneWindow *windowB = [[HarnessSceneWindow alloc] initWithFrame:CGRectMake(0, 0, 300, 500)];
+    windowB.windowScene = sceneB;
+
+    HarnessAttachedField *field = [[HarnessAttachedField alloc] initWithFrame:CGRectMake(0, 0, 300, 500)];
+    field.hostWindow = windowA;
+    field.flows = YES;
+    [field didMoveToWindow];
+    [field setArtwork:image identity:@"scene1" animated:NO];
+    deliver(takeReplies());
+    check(field.artworkMoving, "active scene starts flow motion");
+
+    __block NSUInteger backdropCalls = 0;
+    field.backdropChanged = ^(NSTimeInterval duration) { backdropCalls++; };
+    accentRequests = [NSMutableArray array];
+
+    // Scene A backgrounds while app stays active (another scene such as CarPlay keeps app active).
+    [NSNotificationCenter.defaultCenter postNotificationName:UISceneDidEnterBackgroundNotification object:sceneA];
+    check(!field.artworkMoving, "scene-only background stops flow while app stays active");
+    check(backdropCalls == 1, "scene-only background delivers backdropChanged(0) to stop ink sampler");
+
+    // Track change while in backgrounded scene defers palette work.
+    [field setArtwork:second identity:@"scene2" animated:NO];
+    check(accentRequests.count == 0, "backgrounded scene defers field palette work");
+
+    // Moving field to an active scene flushes deferred palette and resumes motion without app activation.
+    field.hostWindow = windowB;
+    [field didMoveToWindow];
+    check(accentRequests.count == 1 && accentRequests.firstObject == second,
+          "moving field from backgrounded scene to active scene flushes deferred palette");
+    check(field.artworkMoving, "moving field to active scene resumes flow motion");
+    deliver(takeReplies());
+
+    [NSNotificationCenter.defaultCenter postNotificationName:UISceneDidActivateNotification object:sceneA];
+    field.hostWindow = nil;
+    [field didMoveToWindow];
+}
+
+static SGRFlowLayer *flowLayerOf(SGRArtworkField *field) {
+    for (CALayer *layer in field.layer.sublayers) {
+        if ([layer isKindOfClass:SGRFlowLayer.class]) return (SGRFlowLayer *)layer;
+    }
+    return nil;
+}
+
+static void checkResignWhileAccessorActive(UIImage *image, UIImage *second) {
+    active = YES;
+    sg_resigned = NO;
+    HarnessAttachedField *field = [[HarnessAttachedField alloc] initWithFrame:CGRectMake(0, 0, 300, 500)];
+    field.attached = YES;
+    field.flows = YES;
+    [field setArtwork:image identity:@"flow1" animated:NO];
+    deliver(takeReplies());
+    [field layoutIfNeeded];
+    SGRFlowLayer *flow = flowLayerOf(field);
+    check(flow != nil && field.artworkMoving && flow.moving, "attached flow field starts moving while active");
+
+    NSArray<NSValue *> *start = nil, *drifted = nil, *held = nil;
+    moved(flow, nil, &start);
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:5];
+    while (moved(flow, start, NULL) <= 1 && deadline.timeIntervalSinceNow > 0) spin(.02);
+    check(moved(flow, start, &drifted) > 1, "attached flow timer advances discs while active");
+
+    // Resign while SGRArtworkAppIsActive() still reports YES: motion must stop synchronously on main and hold its frame.
+    [pending removeAllObjects];
+    [fieldRequests removeAllObjects];
+    [accentRequests removeAllObjects];
+    sg_resigned = YES;
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationWillResignActiveNotification object:nil];
+    check(!field.artworkMoving && !flow.moving, "resign stops flow synchronously even while accessor says active");
+    moved(flow, nil, &drifted);
+
+    // Queued power notification, layout pass, and cover accent update while resigned must not restart flow or fetch.
+    [NSNotificationCenter.defaultCenter postNotificationName:NSProcessInfoPowerStateDidChangeNotification object:nil];
+    [field setNeedsLayout];
+    [field layoutIfNeeded];
+    [field setArtwork:second identity:@"flow2" animated:YES];
+    followCover(second, @"flow2");
+    spin(0.3);
+    check(!field.artworkMoving && !flow.moving && moved(flow, drifted, &held) == 0 && !pending.count,
+          "queued power update, layout and artwork change keep flow stopped and frame held while resigned");
+
+    // Transitioning to background and delivering another power update keeps flow stopped.
+    active = NO;
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidEnterBackgroundNotification object:nil];
+    [NSNotificationCenter.defaultCenter postNotificationName:NSProcessInfoPowerStateDidChangeNotification object:nil];
+    spin(0.25);
+    check(!field.artworkMoving && !flow.moving && moved(flow, held, NULL) == 0,
+          "backgrounded flow stays stopped after queued power update");
+
+    // Reactivation resumes the real flow timer and resolves the deferred palette/accent once.
+    active = YES;
+    sg_resigned = NO;
+    [NSNotificationCenter.defaultCenter postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+    resumeCoverAccent();
+    __block BOOL resumed = NO;
+    dispatch_async(dispatch_get_main_queue(), ^{ resumed = YES; });
+    while (!resumed) spin(.01);
+    check(field.artworkMoving && flow.moving, "reactivation resumes eligible flow motion");
+    check(accentRequests.count == 2 && accentRequests.firstObject == second && accentRequests.lastObject == second,
+          "reactivation fetches deferred flow palette and cover accent once for latest cover");
+    deliver(takeReplies());
+    deadline = [NSDate dateWithTimeIntervalSinceNow:5];
+    while (moved(flow, held, NULL) <= 0.5 && deadline.timeIntervalSinceNow > 0) spin(.02);
+    check(moved(flow, held, NULL) > 0.5, "resumed flow timer advances discs again after activation");
+    field.attached = NO;
+    [field didMoveToWindow];
+}
+
 int main(void) {
     @autoreleasepool {
         pending = [NSMutableArray array];
@@ -220,6 +359,8 @@ int main(void) {
         deliver(takeReplies());
         deliver(late);
         check(showsBackdrop(still, latest) && accents == 1, "late field and accent replies cannot overwrite the last cover");
+        checkResignWhileAccessorActive(image, latest);
+        checkSceneOnlyBackgroundAndMove(image, latest);
         checkDrift();
         printf("%d failed\n", failures);
         return failures ? 1 : 0;

@@ -25,6 +25,7 @@ NSString *SGRAlbumTrackURIFromMenuIdentifier(NSString *identifier) {
     NSMutableOrderedSet *tracks = [NSMutableOrderedSet orderedSet];
     NSMutableDictionary *uris = [NSMutableDictionary dictionary], *names = [NSMutableDictionary dictionary];
     BOOL allTitlesKnown = YES;
+    NSUInteger highest = 0;
     for (id disc in album[@"disc"]) {
         if (![disc isKindOfClass:NSDictionary.class] || ![disc[@"track"] isKindOfClass:NSArray.class]) return nil;
         NSUInteger position = 0;
@@ -41,10 +42,12 @@ NSString *SGRAlbumTrackURIFromMenuIdentifier(NSString *identifier) {
             else allTitlesKnown = NO;
             if (tracks.count > kMaxTracksPerAlbum) return nil;
         }
+        highest = MAX(highest, position);
     }
     if (!tracks.count) return nil;
     SGRAlbumTrackIndex *index = [self new];
     index->_tracks = tracks.array;
+    index->_highestNumber = highest;
     index->_byURI = uris;
     index->_byTitle = allTitlesKnown ? names : nil;
     return index;

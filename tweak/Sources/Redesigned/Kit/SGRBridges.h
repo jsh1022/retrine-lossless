@@ -24,6 +24,8 @@ extern NSNotificationName const SGRNowPlayingArtworkDidChangeNotification;
 // A view read passes nil and must match a wanted Spotify digest. Only a delivery explicitly
 // requested for a track may pass its captured URI as evidence for a metadata-less source.
 void SGRSetNowPlayingArtwork(UIImage *image, NSString *trackURI, SGRArtworkQuality quality);
+// A native write tied by its host receipt to both the track URI and the written cover URL.
+void SGRSetNowPlayingVerifiedArtwork(UIImage *image, NSString *trackURI, NSURL *sourceURL, SGRArtworkQuality quality);
 // The last artwork published; `trackURI` and `identity` (for -[SGRArtworkField setArtwork:identity:
 // animated:]: the same identity is the same picture) are filled when asked for. Until the playing
 // track's own picture is in, this is the last one unless its owning album's choice was removed or replaced.

@@ -106,10 +106,59 @@ static NSTimeInterval retryAfterSeconds(NSHTTPURLResponse *response) {
 }
 @end
 
+static const NSTimeInterval kMetadataHeaderWaitSeconds = 3.0;
+
+@interface SGSpotifyMetadataWaiter : NSObject
+@property (nonatomic, strong) NSURL *url;
+@property (nonatomic, strong) NSData *body;
+@property (nonatomic) BOOL allowConstrained;
+@property (nonatomic, copy) SGSpotifyMetadataReply done;
+@property (nonatomic, strong) dispatch_source_t headerTimer;
+@property (nonatomic, strong) NSURLSessionDataTask *task;
+@property (nonatomic) BOOL cancelled;
+- (void)startWithHeaders:(NSDictionary<NSString *, NSString *> *)headers;
+@end
+
+@implementation SGSpotifyMetadataWaiter
+- (void)startWithHeaders:(NSDictionary<NSString *, NSString *> *)headers {
+    if (self.headerTimer) {
+        dispatch_source_cancel(self.headerTimer);
+        self.headerTimer = nil;
+    }
+    if (self.cancelled || !self.done) return;
+    SGSpotifyMetadataReply done = self.done;
+    self.done = nil;
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:self.url];
+    request.allowsConstrainedNetworkAccess = self.allowConstrained;
+    request.allHTTPHeaderFields = headers;
+    if (self.body) {
+        request.HTTPMethod = @"POST";
+        request.HTTPBody = self.body;
+        [request setValue:@"application/x-protobuf" forHTTPHeaderField:@"Content-Type"];
+    }
+    [request setValue:self.body ? @"application/x-protobuf" : @"application/json" forHTTPHeaderField:@"Accept"];
+    NSURLSessionConfiguration *configuration = NSURLSessionConfiguration.ephemeralSessionConfiguration;
+    configuration.URLCache = nil;
+    configuration.HTTPCookieStorage = nil;
+    configuration.URLCredentialStorage = nil;
+    SGSpotifyMetadataTransfer *transfer = [SGSpotifyMetadataTransfer new];
+    transfer.done = done;
+    transfer.session = [NSURLSession sessionWithConfiguration:configuration delegate:transfer delegateQueue:nil];
+    self.task = [transfer.session dataTaskWithRequest:request];
+    [self.task resume];
+}
+@end
+
+// Main queue only: shared provider subscription with removable per-request waiters so
+// cancelled or expired requests never stay retained by SGSpclientHeaders.
+static NSMutableDictionary<NSUUID *, SGSpotifyMetadataWaiter *> *sg_headerWaiters;
+static BOOL sg_waitingForHeaders;
+
 dispatch_block_t SGSpotifyMetadataRequest(NSString *path, NSData *body, SGSpotifyMetadataReply done) {
     return SGSpotifyMetadataRequestAllowConstrained(path, body, YES, done);
 }
 
+<<<<<<< HEAD
 static dispatch_block_t requestMetadata(NSString *path, NSData *body, BOOL allowConstrained, BOOL finishOnRateLimit,
                                         SGSpotifyMetadataRateReply done) {
     __block BOOL cancelled = NO;
@@ -146,14 +195,71 @@ static dispatch_block_t requestMetadata(NSString *path, NSData *body, BOOL allow
         task = [transfer.session dataTaskWithRequest:request];
         [task resume];
     });
+=======
+dispatch_block_t SGSpotifyMetadataRequestAllowConstrained(NSString *path, NSData *body, BOOL allowConstrained,
+                                                          SGSpotifyMetadataReply done) {
+    NSUUID *key = NSUUID.UUID;
+    SGSpotifyMetadataWaiter *waiter = [SGSpotifyMetadataWaiter new];
+    waiter.body = body;
+    waiter.allowConstrained = allowConstrained;
+    waiter.done = done;
+    void (^start)(void) = ^{
+        if (waiter.cancelled) return;
+        NSURL *url = metadataURL(path, body != nil);
+        if (!url) {
+            SGSpotifyMetadataReply reply = waiter.done;
+            waiter.done = nil;
+            if (reply) dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                reply(nil, 0, metadataError(1, @"Unsupported Spotify metadata endpoint."));
+            });
+            return;
+        }
+        waiter.url = url;
+        if (!sg_headerWaiters) sg_headerWaiters = [NSMutableDictionary dictionary];
+        sg_headerWaiters[key] = waiter;
+        __weak SGSpotifyMetadataWaiter *weakWaiter = waiter;
+        dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+        dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kMetadataHeaderWaitSeconds * NSEC_PER_SEC)),
+                                  DISPATCH_TIME_FOREVER, 0);
+        dispatch_source_set_event_handler(timer, ^{
+            SGSpotifyMetadataWaiter *pending = weakWaiter;
+            if (!pending || sg_headerWaiters[key] != pending) return;
+            [sg_headerWaiters removeObjectForKey:key];
+            if (pending.headerTimer) {
+                dispatch_source_cancel(pending.headerTimer);
+                pending.headerTimer = nil;
+            }
+            SGSpotifyMetadataReply reply = pending.done;
+            pending.done = nil;
+            if (reply) dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+                reply(nil, 0, metadataError(5, @"Spotify metadata headers unavailable within deadline."));
+            });
+        });
+        waiter.headerTimer = timer;
+        dispatch_resume(timer);
+        if (sg_waitingForHeaders) return;
+        sg_waitingForHeaders = YES;
+        SGSpclientHeaders(^(NSDictionary<NSString *, NSString *> *headers) {
+            sg_waitingForHeaders = NO;
+            NSArray<SGSpotifyMetadataWaiter *> *pending = sg_headerWaiters.allValues;
+            [sg_headerWaiters removeAllObjects];
+            for (SGSpotifyMetadataWaiter *entry in pending) [entry startWithHeaders:headers];
+        });
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     };
     if (NSThread.isMainThread) start();
     else dispatch_async(dispatch_get_main_queue(), start);
     return ^{
         void (^cancel)(void) = ^{
-            cancelled = YES;
-            [task cancel];
-            task = nil;
+            waiter.cancelled = YES;
+            [sg_headerWaiters removeObjectForKey:key];
+            if (waiter.headerTimer) {
+                dispatch_source_cancel(waiter.headerTimer);
+                waiter.headerTimer = nil;
+            }
+            waiter.done = nil;
+            [waiter.task cancel];
+            waiter.task = nil;
         };
         if (NSThread.isMainThread) cancel();
         else dispatch_async(dispatch_get_main_queue(), cancel);

@@ -22,3 +22,9 @@ SGOptionalWorkReason SGOptionalWorkReasonForInputs(BOOL lowPower, NSProcessInfoT
 
 // Any queue. Only for advance work, never a current-track or visible-page request.
 BOOL SGOptionalWorkMayRun(BOOL allowsExpensive);
+<<<<<<< HEAD
+=======
+// Any queue. YES only after the path monitor has reported an unsatisfied path.
+BOOL SGOptionalWorkPathKnownUnsatisfied(void);
+extern NSNotificationName const SGOptionalWorkPathChanged;
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3

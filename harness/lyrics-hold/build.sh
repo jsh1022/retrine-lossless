@@ -8,8 +8,10 @@ APP=$HERE/build/LyricsHoldHarness.app
 rm -rf "$HERE/build"; mkdir -p "$APP"
 
 SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
+sed -n '/^static NSString \*hexColor/,/^void SGDumpScreen/{ /^void SGDumpScreen/!p; }' "$SRC/Diagnostics/Diagnostics.x" > "$HERE/build/screen-tree.inc"
+sed '/^void SGRPresentLyricCardPicker/,$d' "$SRC/Redesigned/Lyrics/LyricCardPicker.m" > "$HERE/build/lyric-card-picker.inc"
 xcrun -sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fobjc-arc -g -O0 \
-    -I"$SRC" -I"$SRC/Redesigned/Lyrics" -isysroot "$SDK" -Wall -Wno-deprecated-declarations \
+    -I"$HERE/build" -I"$SRC" -I"$SRC/Redesigned/Lyrics" -isysroot "$SDK" -Wall -Wno-deprecated-declarations \
     "$HERE/main.m" "$HERE/../scene.m" "$HERE/../lyrics/stubs.m" "$HERE/../sing/button/sing-stubs.m" \
     "$SRC"/Redesigned/Lyrics/SGRKaraokeView.m "$SRC"/Redesigned/Lyrics/LyricsText.m "$SRC"/Redesigned/Lyrics/LyricsLook.m \
     "$SRC"/Redesigned/Lyrics/LyricsStyle.m "$SRC"/Redesigned/Lyrics/SGRSingButton.m "$SRC"/Redesigned/Lyrics/MeaningSheet.m \

@@ -157,5 +157,10 @@ NSArray<SGModSection *> *SGRSearchSections(void) {
                         SGL(@"settings.search_tab.spotify_codes.subtitle", @"Spotify's camera beside the avatar, to scan a Spotify Code"),
                         SGRKeySearchSpotifyCodes),
         ]),
+        SGSection(SGL(@"settings.search_tab.results.header", @"Search results"), @[
+            SGSwitchRow(SGL(@"settings.search_tab.result_color.title", @"Top result's color"),
+                        SGL(@"settings.search_tab.result_color.subtitle", @"Tint the results page with the first result's artwork"),
+                        SGRKeySearchResultColor),
+        ]),
     ];
 }

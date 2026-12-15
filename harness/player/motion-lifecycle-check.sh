@@ -10,14 +10,15 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 SRC=${SRC:-$(cd "$HERE/../../tweak/Sources" && pwd)}
 OUT=$(mktemp -d /tmp/retrine-motion-lifecycle.XXXXXXXX)
 trap 'rm -rf "$OUT"' EXIT
-python3 - "$SRC/Redesigned/Player/PlayerField.x" "$SRC/Redesigned/Player/PlayerMotion.x" "$OUT" <<'PY'
+python3 - "$SRC/Redesigned/Player/PlayerField.x" "$SRC/Redesigned/Player/PlayerMotion.x" "$SRC/Shared/Player/PlayerEvents.x" "$OUT" <<'PY'
 import pathlib
 import re
 import sys
 
 field = pathlib.Path(sys.argv[1]).read_text()
 motion = pathlib.Path(sys.argv[2]).read_text()
-out = pathlib.Path(sys.argv[3])
+events = pathlib.Path(sys.argv[3]).read_text()
+out = pathlib.Path(sys.argv[4])
 STATE = "UIApplication.sharedApplication.applicationState"
 
 def one(pattern, source, what):
@@ -47,9 +48,19 @@ for name in ("viewWillAppear", "viewDidAppear", "viewWillDisappear", "viewDidDis
     hooks.append(f"- (void){name}:(BOOL)animated {{\n{body}\n}}\n")
     calls.append(f"static void field_{name}(void) {{ [fieldController {name}:YES]; }}")
 hooks += ["@end\nstatic FixtureFieldController *fieldController;", *calls]
+<<<<<<< HEAD
 ended = one(r"^    \[NSNotificationCenter\.defaultCenter addObserverForName:SGPlayerTransitionEndedNotification .*?^    \}\];\n",
             field, "transition-end observer")
 hooks.append("static void field_observe(void) {\n" + ended + "}\n")
+=======
+observers = [one(r"^    \[NSNotificationCenter\.defaultCenter addObserverForName:" + name + r" .*?^    \}\];\n",
+                 field, name) for name in ("SGPlayerTransitionEndedNotification", "SGRPlayerVisibilityDidChangeNotification",
+                                          "UIApplicationDidBecomeActiveNotification")]
+observers.append(one(r"^    for \(NSNotificationName name in @\[UIApplicationWillResignActiveNotification, "
+                     r"UIApplicationDidEnterBackgroundNotification\]\) \{\n"
+                     r"        \[NSNotificationCenter\.defaultCenter addObserverForName:name .*?^    \}\n", field, "field resign observer loop"))
+hooks.append("static void field_observe(void) {\n" + "".join(observers) + "}\n")
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
 # What the field draws for a song without a clip, and the background kinds it is drawn from (Player.h).
 configure = one(r"^static SGRPlayerBackgroundKind noClipFieldKind\(void\) \{\n.*?^\}\n\nvoid SGRPlayerConfigureField\(.*?^\}\n",
                 field, "noClipFieldKind and SGRPlayerConfigureField")
@@ -65,6 +76,7 @@ for pattern, what in (
         (r"^static BOOL consumerVisible\(void\) \{\n.*?^\}\n", "consumerVisible"),
         (r"^static BOOL brieflyUnseen\(void\) \{\n.*?^\}\n", "brieflyUnseen"),
         (r"^static BOOL alreadyShowing\(NSString \*track, NSURL \*file\) \{\n.*?^\}\n", "alreadyShowing"),
+        (r"^static BOOL showStill\(void\) \{\n.*?^\}\n", "showStill"),
         (r"^static void show\(NSString \*track, NSURL \*file\) \{\n.*?^\}\n", "show"),
         (r"^static void lifecycleChanged\(NSNotificationName name\) \{\n.*?^\}\n", "lifecycleChanged"),
         (r"^BOOL SGRPlayerTrackHasNoClip\(void\) \{\n.*?^\}\n", "SGRPlayerTrackHasNoClip"),
@@ -81,10 +93,19 @@ for name in ("UIApplicationWillResignActiveNotification", "UIApplicationDidBecom
 parts.append("static void motion_observe(void) {\n" + loop + "}\n")
 (out / "motion.inc").write_text("\n".join(parts).replace(STATE, "harnessAppState")
                                .replace("SGURIString(SGPlayerState().track.URI)", "harnessPlayingURI"))
+
+events_start = events.index("NSString *const SGPlayerTransitionNotification")
+events_end = events.index("\n%hook ", events_start)
+events_code = events[events_start:events_end]
+if re.search(r"%(hook|orig|group|end|init)", events_code):
+    raise SystemExit("PlayerEvents.x: Logos left in the transition producer")
+events_code = events_code.replace("NSString *const SGPlayerTransitionEndedNotification", "// defined above: SGPlayerTransitionEndedNotification")
+events_code = events_code.replace('SGLog(@"player: %@ (%@)", what, unit.class);', "(void)what; (void)unit;")
+(out / "events.inc").write_text(events_code)
 PY
 SDK=$(xcrun --sdk macosx --show-sdk-path)
 xcrun clang -target "$(uname -m)-apple-ios17.0-macabi" -isysroot "$SDK" \
     -iframework "$SDK/System/iOSSupport/System/Library/Frameworks" -fobjc-arc -Wall -Wno-unused-variable \
     -Wno-unused-function -I"$SRC" -I"$OUT" -I"$HERE/.." "$HERE/motion-lifecycle-check.m" \
-    -framework UIKit -framework Foundation -framework CoreGraphics -o "$OUT/motion-lifecycle"
+    -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore -o "$OUT/motion-lifecycle"
 "$OUT/motion-lifecycle"

@@ -61,7 +61,8 @@ enum { kSaveRow, kImportRow, kActionRows };
 @end
 
 @implementation SGDSPPresetList {
-    NSArray<NSString *> *_builtIn, *_mine;
+    NSArray<SGDSPFactoryPreset *> *_builtIn;
+    NSArray<NSString *> *_mine;
     NSIndexPath *_picked;
     UIView *_footer;
     BOOL _kept;   // the settings from before this page's first pick are saved
@@ -70,7 +71,7 @@ enum { kSaveRow, kImportRow, kActionRows };
 - (instancetype)init {
     if (!(self = [super initWithStyle:UITableViewStyleInsetGrouped])) return nil;
     self.title = SGL(@"settings.audioeffects.presets.title", @"Presets");
-    _builtIn = SGDSPBuiltInPresetNames();
+    _builtIn = SGDSPFactoryPresets();
     return self;
 }
 
@@ -145,7 +146,8 @@ enum { kSaveRow, kImportRow, kActionRows };
         return cell;
     }
     BOOL builtIn = path.section == 0;
-    SGFillCell(cell, builtIn ? _builtIn[(NSUInteger)path.row] : userPresetTitle(_mine[(NSUInteger)path.row]), builtIn ? SGDSPBuiltInPresetDetail(path.row) : nil, nil, nil);
+    SGDSPFactoryPreset *factory = builtIn ? _builtIn[(NSUInteger)path.row] : nil;
+    SGFillCell(cell, factory ? factory.title : userPresetTitle(_mine[(NSUInteger)path.row]), factory.detail, nil, nil);
     cell.selectionStyle = UITableViewCellSelectionStyleDefault;
     tick(cell, [path isEqual:_picked]);
     return cell;
@@ -179,8 +181,11 @@ enum { kSaveRow, kImportRow, kActionRows };
 - (UISwipeActionsConfiguration *)tableView:(UITableView *)table trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)path {
     if (path.section != 1 || !_mine.count) return nil;
     NSString *name = _mine[(NSUInteger)path.row];
+    __weak typeof(self) weak = self;
     UIContextualAction *delete = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive title:SGL(@"common.delete", @"Delete")
         handler:^(UIContextualAction *action, UIView *view, void (^done)(BOOL)) {
+            SGDSPPresetList *self = weak;
+            if (!self) { done(NO); return; }
             SGDSPDeleteUserPreset(name);
             self->_mine = userPresetNames();
             NSIndexPath *picked = self->_picked;
@@ -194,7 +199,7 @@ enum { kSaveRow, kImportRow, kActionRows };
     delete.image = [UIImage systemImageNamed:@"trash"];
     UIContextualAction *share = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleNormal title:SGL(@"settings.audioeffects.presets.action.share", @"Share")
         handler:^(UIContextualAction *action, UIView *view, void (^done)(BOOL)) {
-            [self share:name from:[self.tableView cellForRowAtIndexPath:path] ?: view];
+            [weak share:name from:[weak.tableView cellForRowAtIndexPath:path] ?: view];
             done(YES);
         }];
     share.image = [UIImage systemImageNamed:@"square.and.arrow.up"];
@@ -364,7 +369,7 @@ enum { kUseRow, kPresetRow, kOutputRows };
     NSString *_message;          // loading, or why the list did not come
     BOOL _failed;
     NSString *_applying;         // the path being downloaded
-    NSArray<NSDictionary<NSString *, NSString *> *> *_remembered;
+    NSArray<NSDictionary<NSString *, id> *> *_remembered;
     UISearchBar *_search;
     UISegmentedControl *_formControl;
     SGAutoEqForm _form;          // All each time the page opens: it is not kept
@@ -544,28 +549,33 @@ static NSString *correctionName(NSString *path) {
     return path.length ? SGAutoEqNameOf(path) : SGL(@"settings.audioeffects.headphones.none", @"None");
 }
 
-// The name of the user's preset an output plays; empty for None, which a preset since deleted is too.
-static NSString *outputPresetName(NSString *uid) {
-    NSString *name = SGAutoEqOutputPreset(uid);
-    return SGDSPUserPresetExists(name) ? name : @"";
+static NSString *outputPresetTitle(id selection) {
+    if ([selection isKindOfClass:NSString.class]) return userPresetTitle(selection);
+    return selection ? SGDSPFactoryPresetWithID(selection[@"factory"]).title : nil;
 }
 
-// The Preset row's choice: None and the user's presets in a menu, the one in use ticked.
+static UIAction *presetAction(id selection, NSString *title, id current) {
+    UIAction *action = [UIAction actionWithTitle:title image:nil identifier:nil handler:^(UIAction *sender) {
+        SGAutoEqSetOutputPreset(selection);
+    }];
+    action.state = SGAutoEqSamePreset(selection, current) ? UIMenuElementStateOn : UIMenuElementStateOff;
+    return action;
+}
+
 - (UIButton *)presetButton {
-    NSString *current = outputPresetName(SGAutoEqOutputUID());
-    NSMutableArray<UIMenuElement *> *items = [NSMutableArray array];
-    UIAction *none = [UIAction actionWithTitle:SGL(@"settings.audioeffects.headphones.none", @"None") image:nil identifier:nil
-        handler:^(UIAction *action) { SGAutoEqSetOutputPreset(nil); }];
-    none.state = current.length ? UIMenuElementStateOff : UIMenuElementStateOn;
-    [items addObject:none];
-    for (NSString *name in userPresetNames()) {
-        UIAction *item = [UIAction actionWithTitle:userPresetTitle(name) image:nil identifier:nil
-            handler:^(UIAction *action) { SGAutoEqSetOutputPreset(name); }];
-        item.state = [name isEqualToString:current] ? UIMenuElementStateOn : UIMenuElementStateOff;
-        [items addObject:item];
-    }
+    id current = SGAutoEqOutputPreset(SGAutoEqOutputUID());
+    NSString *none = SGL(@"settings.audioeffects.headphones.none", @"None");
+    NSMutableArray *items = [NSMutableArray arrayWithObject:presetAction(nil, none, current)];
+    NSMutableArray *factory = [NSMutableArray array], *mine = [NSMutableArray array];
+    for (SGDSPFactoryPreset *preset in SGDSPFactoryPresets())
+        [factory addObject:presetAction(@{@"factory": preset.identifier}, preset.title, current)];
+    for (NSString *name in userPresetNames())
+        [mine addObject:presetAction(name, userPresetTitle(name), current)];
+    [items addObject:[UIMenu menuWithTitle:SGL(@"settings.audioeffects.output.factory", @"Factory") image:nil identifier:nil options:UIMenuOptionsDisplayInline children:factory]];
+    if (mine.count)
+        [items addObject:[UIMenu menuWithTitle:SGL(@"settings.audioeffects.output.yours", @"Your presets") image:nil identifier:nil options:UIMenuOptionsDisplayInline children:mine]];
     UIButtonConfiguration *configuration = [UIButtonConfiguration plainButtonConfiguration];
-    configuration.title = current.length ? userPresetTitle(current) : SGL(@"settings.audioeffects.headphones.none", @"None");
+    configuration.title = outputPresetTitle(current) ?: none;
     configuration.baseForegroundColor = SGGrey();
     configuration.image = [UIImage systemImageNamed:@"chevron.up.chevron.down"];
     configuration.imagePlacement = NSDirectionalRectEdgeTrailing;
@@ -605,10 +615,10 @@ static NSString *outputPresetName(NSString *uid) {
         return cell;
     }
     if (path.section == SGDSPHeadphoneRemembered) {
-        NSDictionary<NSString *, NSString *> *output = _remembered[(NSUInteger)path.row];
+        NSDictionary *output = _remembered[(NSUInteger)path.row];
         BOOL now = [output[@"uid"] isEqualToString:SGAutoEqOutputUID()];
-        NSString *detail = correctionName(output[@"path"]), *preset = outputPresetName(output[@"uid"]);
-        if (preset.length) detail = [NSString stringWithFormat:SGL(@"settings.audioeffects.headphones.withpreset.format", @"%@ · preset %@"), detail, userPresetTitle(preset)];
+        NSString *detail = correctionName(output[@"path"]), *preset = outputPresetTitle(output[@"preset"]);
+        if (preset.length) detail = [NSString stringWithFormat:SGL(@"settings.audioeffects.headphones.withpreset.format", @"%@ · preset %@"), detail, preset];
         SGFillCell(cell, output[@"name"], now ? [NSString stringWithFormat:SGL(@"settings.audioeffects.headphones.playingnow.format", @"%@ · playing now"), detail] : detail, nil, nil);
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
         cell.accessibilityTraits = UIAccessibilityTraitNone;

@@ -21,5 +21,8 @@ UIViewController *SGPlaybackSettingsPage(void);
 UIViewController *SGPlayerSettingsPage(void);
 UIViewController *SGLyricsSettingsPage(void);   // with Sing (Shared/Sing) on it
 UIViewController *SGNavbarPage(void);       // the tab editor of whichever look is stored
+<<<<<<< HEAD
 
+=======
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
 UIViewController *SGLosslessSettingsPage(void);

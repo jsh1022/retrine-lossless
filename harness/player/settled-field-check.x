@@ -5,12 +5,36 @@
 #import "Redesigned/Kit/SGRBackdropInk.h"
 #import "harness-fail.h"
 
+<<<<<<< HEAD
 void SGRBackdropInkSetSource(UIView *source) {}
+=======
+static UIView *lastInkSource;
+static BOOL lastInkMoving;
+void SGRBackdropInkSetSource(UIView *source, BOOL moving) {
+    lastInkSource = source;
+    lastInkMoving = moving;
+}
+void SGRBackdropInkFollow(CFTimeInterval duration) {}
+static BOOL SGRPlayerMotionMoving(void) { return NO; }
+static BOOL SGRPlayerVisualiserMoving(void) { return NO; }
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
 
 static BOOL landscapeCovers;
 static BOOL SGRPlayerLandscapeCovers(UIWindow *window) { return landscapeCovers; }
 
-static UIView *screen;
+@interface SettledSceneStub : NSObject
+@property (nonatomic) UISceneActivationState activationState;
+@end
+@implementation SettledSceneStub
+@end
+
+@interface SettledScreen : UIView
+@property (nonatomic, strong) SettledSceneStub *windowScene;
+@end
+@implementation SettledScreen
+@end
+
+static SettledScreen *screen;
 static CGRect drawn;
 @interface SGRArtworkField : UIView
 @property (nonatomic) BOOL offscreen;
@@ -34,7 +58,10 @@ FIELD_GEOMETRY
 
 int main(void) { @autoreleasepool {
     FIELD_INIT
-    screen = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 402, 874)];
+    SettledSceneStub *scene = [SettledSceneStub new];
+    scene.activationState = UISceneActivationStateForegroundActive;
+    screen = [[SettledScreen alloc] initWithFrame:CGRectMake(0, 0, 402, 874)];
+    screen.windowScene = scene;
     SGRArtworkField *field = [[SGRArtworkField alloc] initWithFrame:screen.bounds];
     sg_field = field;
     CGRect mini = CGRectMake(27, 781, 348, 2);
@@ -56,6 +83,15 @@ int main(void) { @autoreleasepool {
     landscapeCovers = NO;
     visibilityChanged();
     HARNESS_CHECK(!field.offscreen);
-    puts("settled field: covered mini notified after the late opening morph");
+    field.artworkMoving = YES;
+    visibilityChanged();
+    HARNESS_CHECK(lastInkSource == field && lastInkMoving);
+    scene.activationState = UISceneActivationStateBackground;
+    visibilityChanged();
+    HARNESS_CHECK(lastInkSource == nil && !lastInkMoving);
+    scene.activationState = UISceneActivationStateForegroundActive;
+    visibilityChanged();
+    HARNESS_CHECK(lastInkSource == field && lastInkMoving);
+    puts("settled field: covered mini notified after the late opening morph; scene-only background clears ink sampler");
     return 0;
 } }

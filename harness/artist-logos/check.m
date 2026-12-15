@@ -23,6 +23,8 @@ static BOOL matchingClock, checkingCopy;
 static struct stat manifestClock;
 static dispatch_semaphore_t decodeEntered, decodeResume, coordinateEntered, coordinateCancelled;
 static dispatch_semaphore_t publishing, allowPublish;
+static NSUInteger masterDecodes, extractions;
+static UIImage *(^extract)(UIImage *, CGRect *);
 static void awaitSignal(dispatch_semaphore_t signal);
 
 static NSURL *file(NSString *name) { return [base URLByAppendingPathComponent:name]; }
@@ -96,9 +98,14 @@ static void awaitSignal(dispatch_semaphore_t signal) {
     HARNESS_CHECK(!dispatch_semaphore_wait(signal, dispatch_time(DISPATCH_TIME_NOW, 10*NSEC_PER_SEC)));
 }
 CGImageRef fixtureMasterDecode(CGImageSourceRef src, size_t index, CFDictionaryRef options) {
+    masterDecodes++;
     if ([interruption isEqual:@"before-rename"]) _exit(77);
     if (decodeEntered) { dispatch_semaphore_signal(decodeEntered); awaitSignal(decodeResume); }
     return CGImageSourceCreateImageAtIndex(src, index, options);
+}
+UIImage *fixtureForeground(UIImage *image, CGRect *ink) {
+    extractions++;
+    return extract ? extract(image, ink) : SGArtistLogoForeground(image, ink);
 }
 CGImageRef fixtureThumbnail(CGImageSourceRef src, size_t index, CFDictionaryRef options) {
     HARNESS_CHECK(!NSThread.isMainThread && !rejectThumbnail);
@@ -199,7 +206,7 @@ static BOOL holdRead;
 static dispatch_block_t deliverRead;
 void fixtureBindingRead(SGArtistLogoEdit *edit, void (^done)(UIImage *, NSError *)) {
     SGArtistLogoRead(edit, ^(UIImage *image, NSError *error) {
-        if (holdRead) { holdRead = NO; deliverRead = ^{ done(image,error); }; }
+        if (holdRead) { HARNESS_CHECK(image && !error); holdRead = NO; deliverRead = ^{ done(image,error); }; }
         else done(image,error);
     });
 }
@@ -268,7 +275,7 @@ static void bindings(void) {
     HARNESS_CHECK(!display.image && !begin(b).revisionID && [begin(a).revisionID length] && SGArtistLogoChoiceGeneration(nil) == 1);
     uri = a;
     [binding bindURI:a name:name];
-    HARNESS_AWAIT(display.image);
+    HARNESS_AWAIT(display.image && mirror.image);
     HARNESS_CHECK(display.draft.trim && display.draft.scale == 1.5 && display.draft.offsetY == -7 && display.draft.tint == SGArtistLogoTintAccent);
     lateB(apple, YES); lateA(apple, YES);
     if (display.image == apple) HARNESS_FAIL(@"late Apple replaced saved logo");
@@ -281,7 +288,14 @@ static void bindings(void) {
     struct timeval times[2] = {{100000,0},{100000,0}};
     HARNESS_CHECK(!utimes(url.fileSystemRepresentation, times));
     SGArtistLogoAdjustments next = {NO, 0.5, 32, SGArtistLogoTintWhite};
+    [binding detach]; holdRead = YES;
+    [binding bindURI:a name:name]; HARNESS_AWAIT(deliverRead != nil);
+    heldNotifications = [NSMutableArray array];
     HARNESS_CHECK([edit saveAdjustments:next error:nil]);
+    deliverRead(); deliverRead = nil;
+    HARNESS_CHECK(!display.image);
+    HARNESS_AWAIT(display.draft.tint == SGArtistLogoTintWhite && heldNotifications.count);
+    releaseNotes();
     HARNESS_AWAIT(display.draft.tint == SGArtistLogoTintWhite && mirror.draft.tint == SGArtistLogoTintWhite);
     struct stat st;
     HARNESS_CHECK(display.draft.scale == 0.5 && display.draft.offsetY == 32 && [masterURL(begin(a)) isEqual:url] &&
@@ -680,6 +694,151 @@ ssize_t fixtureRead(int fd, void *bytes, size_t length) {
     }
     return read(fd, bytes, length);
 }
+// Main does not pump deliveries until every preceding media job has enqueued its callback.
+static void finishMedia(void) {
+    dispatch_semaphore_t finished = dispatch_semaphore_create(0);
+    SGArtistLogoPerformMedia(^{ dispatch_semaphore_signal(finished); });
+    awaitSignal(finished);
+}
+static void finishDeliveries(void) {
+    __block BOOL finished = NO;
+    dispatch_async(dispatch_get_main_queue(), ^{ finished = YES; });
+    HARNESS_AWAIT(finished);
+}
+static SGArtistLogoEdit *backgroundEdit(void) {
+    SGArtistLogoEdit *edit = begin(a);
+    SGArtistLogoAdjustments choice = edit.adjustments;
+    choice.removeBackground = YES;
+    HARNESS_CHECK([edit saveAdjustments:choice error:nil]);
+    return begin(a);
+}
+static void admittedOriginal(void) {
+    HARNESS_CHECK(!save(begin(a)));
+    SGArtistLogoEdit *edit = backgroundEdit();
+    CGRect cutInk = CGRectMake(.5,.25,.25,.25);
+    extract = ^UIImage *(UIImage *image, CGRect *ink) { *ink = cutInk; return image; };
+    SGArtistLogoRead(edit, ^(UIImage *image, NSError *error) {
+        HARNESS_CHECK(image && !error && CGRectEqualToRect(edit.trimRect, cutInk));
+    });
+    finishMedia(); finishDeliveries();
+    decodeEntered = dispatch_semaphore_create(0); decodeResume = dispatch_semaphore_create(0);
+    __block NSUInteger calls = 0;
+    SGArtistLogoReadOriginal(edit, ^(UIImage *image, CGRect ink, NSError *error) {
+        HARNESS_CHECK(NSThread.isMainThread);
+        if (!image || error) HARNESS_FAIL(@"admitted original lost its master");
+        HARNESS_CHECK(CGImageGetWidth(image.CGImage) == 8 && CGRectEqualToRect(ink, CGRectMake(.25,.25,.5,.25)));
+        calls++;
+    });
+    awaitSignal(decodeEntered);
+    HARNESS_CHECK([edit remove:nil]);
+    dispatch_semaphore_signal(decodeResume);
+    finishMedia(); finishDeliveries();
+    HARNESS_CHECK(calls == 1 && extractions == 1);
+}
+static void admittedEmptyResults(void) {
+    HARNESS_CHECK(!save(begin(a)));
+    SGArtistLogoEdit *damaged = begin(a), *automatic = begin(b);
+    HARNESS_CHECK([@"broken" writeToURL:masterURL(damaged) atomically:YES encoding:NSUTF8StringEncoding error:nil]);
+    __block NSUInteger errors = 0, empty = 0;
+    SGArtistLogoRead(damaged, ^(UIImage *image, NSError *error) {
+        HARNESS_CHECK(NSThread.isMainThread && !image && [error.domain isEqual:NSCocoaErrorDomain] &&
+                      error.code == NSFileReadCorruptFileError); errors++;
+    });
+    SGArtistLogoRead(automatic, ^(UIImage *image, NSError *error) {
+        HARNESS_CHECK(NSThread.isMainThread && !image && !error); empty++;
+    });
+    finishMedia();
+    HARNESS_CHECK(SGArtistLogosRemoveAll(nil) == SGArtistLogoClearComplete);
+    finishDeliveries();
+    HARNESS_CHECK(errors == 1 && empty == 1);
+}
+static void queuedReads(void) {
+    HARNESS_CHECK(!save(begin(a)) && !save(begin(b)));
+    SGArtistLogoEdit *foreground = backgroundEdit(), *plain = begin(b);
+    for (NSNumber *bulk in @[@NO, @YES]) {
+        dispatch_semaphore_t release = dispatch_semaphore_create(0);
+        SGArtistLogoPerformMedia(^{ awaitSignal(release); });
+        NSUInteger before = masterDecodes;
+        __block NSUInteger plainCalls = 0, foregroundCalls = 0, originals = 0;
+        SGArtistLogoRead(plain, ^(UIImage *image, NSError *error) {
+            HARNESS_CHECK(NSThread.isMainThread && (bulk.boolValue ? !image && error.code == NSUserCancelledError : image && !error));
+            plainCalls++;
+        });
+        SGArtistLogoRead(foreground, ^(UIImage *image, NSError *error) {
+            HARNESS_CHECK(NSThread.isMainThread && !image && error.code == NSUserCancelledError); foregroundCalls++;
+        });
+        SGArtistLogoReadOriginal(foreground, ^(UIImage *image, CGRect ink, NSError *error) {
+            HARNESS_CHECK(NSThread.isMainThread && !image && error.code == NSUserCancelledError); originals++;
+        });
+        if (bulk.boolValue) HARNESS_CHECK(SGArtistLogosRemoveAll(nil) == SGArtistLogoClearComplete);
+        else HARNESS_CHECK([foreground saveAdjustments:foreground.adjustments error:nil]);
+        dispatch_semaphore_signal(release);
+        finishMedia(); finishDeliveries();
+        HARNESS_CHECK(plainCalls == 1 && foregroundCalls == 1 && originals == 1);
+        HARNESS_CHECK(masterDecodes - before == (bulk.boolValue ? 0 : 1) && !extractions);
+        foreground = begin(a);
+    }
+}
+static void queuedReadsAfterStatFailure(void) {
+    HARNESS_CHECK(!save(begin(a)));
+    SGArtistLogoEdit *retired = begin(a), *current = begin(b);
+    dispatch_semaphore_t release = dispatch_semaphore_create(0);
+    SGArtistLogoPerformMedia(^{ awaitSignal(release); });
+    NSUInteger before = masterDecodes;
+    __block NSUInteger plain = 0, original = 0, unaffected = 0;
+    void (^cancelled)(UIImage *, NSError *) = ^(UIImage *image, NSError *error) {
+        HARNESS_CHECK(NSThread.isMainThread && !image);
+        if (![error.domain isEqual:NSCocoaErrorDomain] || error.code != NSUserCancelledError)
+            HARNESS_FAIL(@"retired queued read did not cancel after post-rename stat failure: %@", error);
+    };
+    SGArtistLogoRead(retired, ^(UIImage *image, NSError *error) { cancelled(image, error); plain++; });
+    SGArtistLogoReadOriginal(retired, ^(UIImage *image, CGRect ink, NSError *error) { cancelled(image, error); original++; });
+    SGArtistLogoRead(current, ^(UIImage *image, NSError *error) {
+        HARNESS_CHECK(NSThread.isMainThread && !image && [error.domain isEqual:NSPOSIXErrorDomain] && error.code == EIO);
+        unaffected++;
+    });
+    interruption = @"initial-stat";
+    HARNESS_CHECK([retired saveAdjustments:custom error:nil]);
+    interruption = nil;
+    dispatch_semaphore_signal(release);
+    finishMedia(); finishDeliveries();
+    HARNESS_CHECK(plain == 1 && original == 1 && unaffected == 1 && masterDecodes == before && !extractions);
+}
+static void foregroundOrdering(BOOL beforeVision) {
+    HARNESS_CHECK(!save(begin(a)));
+    SGArtistLogoEdit *edit = backgroundEdit();
+    CGRect originalInk = CGRectMake(.25,.25,.5,.25), cutInk = CGRectMake(.5,.25,.25,.25);
+    UIImage *cut = [UIImage imageWithContentsOfFile:file(@"blue.png").path];
+    for (NSNumber *retire in @[@NO,@YES]) {
+        extract = ^UIImage *(UIImage *image, CGRect *ink) {
+            if (beforeVision) return image;
+            *ink = cutInk; return cut;
+        };
+        if (retire.boolValue && beforeVision) {
+            decodeEntered = dispatch_semaphore_create(0); decodeResume = dispatch_semaphore_create(0);
+        }
+        __block NSUInteger calls = 0;
+        SGArtistLogoRead(edit, ^(UIImage *image, NSError *error) {
+            HARNESS_CHECK(NSThread.isMainThread);
+            if (retire.boolValue) {
+                if (!beforeVision && !CGRectEqualToRect(edit.trimRect, originalInk))
+                    HARNESS_FAIL(@"retired foreground changed trimRect");
+                if (image || error.code != NSUserCancelledError) HARNESS_FAIL(@"retired foreground delivered pixels");
+                HARNESS_CHECK(CGRectEqualToRect(edit.trimRect, originalInk));
+            } else {
+                HARNESS_CHECK(image && !error && (beforeVision ? CGImageGetWidth(image.CGImage) == 8 : image == cut));
+                HARNESS_CHECK(CGRectEqualToRect(edit.trimRect, beforeVision ? originalInk : cutInk));
+            }
+            calls++;
+        });
+        if (decodeEntered) awaitSignal(decodeEntered); else finishMedia();
+        if (retire.boolValue) HARNESS_CHECK([edit saveAdjustments:edit.adjustments error:nil]);
+        if (decodeEntered) { dispatch_semaphore_signal(decodeResume); finishMedia(); }
+        finishDeliveries();
+        HARNESS_CHECK(calls == 1 && extractions == (retire.boolValue && !beforeVision ? 2 : 1));
+        edit = begin(a);
+    }
+}
 static void decodeIsolation(void) {
     HARNESS_CHECK(!save(begin(a)));
     for (NSString *change in @[@"unrelated", @"same", @"bulk", @"read"]) {
@@ -691,7 +850,9 @@ static void decodeIsolation(void) {
         struct stat st; HARNESS_CHECK(!stat(masterURL(edit).fileSystemRepresentation,&st));
         measuring = reading;
         if (reading) SGArtistLogoRead(edit, ^(UIImage *image, NSError *error) {
-            HARNESS_CHECK(NSThread.isMainThread && !error && image && CGImageGetWidth(image.CGImage) == 8);
+            HARNESS_CHECK(NSThread.isMainThread);
+            if (error || !image) HARNESS_FAIL(@"admitted plain read lost its master");
+            HARNESS_CHECK(CGImageGetWidth(image.CGImage) == 8);
             uint8_t rgba[8*4*4] = {};
             CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
             CGContextRef ctx = CGBitmapContextCreate(rgba,8,4,8,32,rgb,kCGBitmapByteOrder32Big|(CGBitmapInfo)kCGImageAlphaPremultipliedLast);
@@ -880,6 +1041,11 @@ int main(int argc, const char **argv) {
         else if ([mode isEqual:@"directory-swap"] || [mode isEqual:@"directory-rename"]) directorySwap([mode isEqual:@"directory-swap"]);
         else if ([mode isEqual:@"retire-retry"]) retireRetry();
         else if ([mode isEqual:@"decode-isolation"]) decodeIsolation();
+        else if ([mode isEqual:@"admitted-original"]) admittedOriginal();
+        else if ([mode isEqual:@"admitted-empty"]) admittedEmptyResults();
+        else if ([mode isEqual:@"queued-reads"]) queuedReads();
+        else if ([mode isEqual:@"queued-stat-failure"]) queuedReadsAfterStatFailure();
+        else if ([mode isEqual:@"before-vision"] || [mode isEqual:@"after-vision"]) foregroundOrdering([mode isEqual:@"before-vision"]);
         else if ([mode isEqual:@"coordinated-copy"]) coordinatedCopy();
         else if ([mode isEqual:@"save"]) choices();
         else if ([mode isEqual:@"restart"]) restart();

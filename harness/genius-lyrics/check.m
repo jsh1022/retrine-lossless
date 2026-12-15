@@ -334,7 +334,17 @@ static void checkLive(void) {
     query.title = @"Hallelujah";
     query.artist = @"Jeff Buckley";
     __block SGLyricsResult *result = nil;
-    SGGeniusAsk(query, ^(SGLyricsResult *r) { result = r; });
+    __block BOOL answered = NO;
+    SGGeniusAsk(query, ^(SGLyricsResult *r) {
+        CHECK(NSThread.isMainThread && !answered);
+        result = r;
+        answered = YES;
+        CFRunLoopStop(CFRunLoopGetMain());
+    });
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:10];
+    while (!answered && deadline.timeIntervalSinceNow > 0)
+        [NSRunLoop.mainRunLoop runMode:NSDefaultRunLoopMode beforeDate:deadline];
+    CHECK(answered);
     printf("live ask: %lu lines, synced %d, timing %lu\n", (unsigned long)result.texts.count, result.synced,
            (unsigned long)SGKaraokeLinesTiming(result.karaokeLines));
     // The view's lines leave the ♪ out; Spotify's page keeps it.

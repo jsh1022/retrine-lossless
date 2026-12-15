@@ -113,7 +113,7 @@ static BOOL readsLyrics(SGRVisualiserStyleKind style) {
 
 // The two bands under 80 Hz stay out of the picture: sub-bass is quieter than the kick above it in most mixes,
 // so drawn at the middle it cut a notch into the crest right under the play button.
-enum { kBands = SGRSpectrumBands, kFirst = 2, kShown = kBands - kFirst, kPoints = 2 * kShown - 1 };
+enum { kBands = SGRSpectrumBands, kFirst = 2, kShown = kBands - kFirst, kPoints = 2 * kShown - 1, kHaloSpokes = kBands * 3 };
 // The kick: the four bands from kFirst, 80 to 205 Hz; beside it the next six, 205 to 840 Hz.
 enum { kKickBands = 4, kBesideBands = 6 };
 // The loudness a band is drawn against: the loudest band of late at the top, kRange dB under it at the floor,
@@ -228,6 +228,10 @@ static NSDictionary *noActions(void) {
     NSArray<UIColor *> *_colors;
     float _wave[SGRSpectrumWaveformSamples];
     double _phase;
+    BOOL _haloGeometryValid;
+    CGRect _haloBounds;
+    CGFloat _haloBaseline, _haloScreen, _haloRadius;
+    CGPoint _haloInner[kHaloSpokes];
     NSString *_trackURI;
     // Lyrics: the sung line in two labels, the one rising in and the one it replaces; the lines read from the
     // playing track (or the sample, in the settings card) and the line shown, so nothing is set while it stays.
@@ -342,11 +346,16 @@ static UIColor *lit(UIColor *color, CGFloat luminance, CGFloat saturationFloor) 
     [center addObserver:self selector:@selector(resignActive) name:UIApplicationWillResignActiveNotification object:nil];
     [center addObserver:self selector:@selector(tellCover) name:UIApplicationDidEnterBackgroundNotification object:nil];
     [center addObserver:self selector:@selector(becomeActive) name:UIApplicationDidBecomeActiveNotification object:nil];
+<<<<<<< HEAD
+=======
+    [center addObserver:self selector:@selector(updateMotion) name:SGRPlayerVisibilityDidChangeNotification object:nil];
+    [center addObserver:self selector:@selector(updateMotion) name:SGPlayerTransitionNotification object:nil];
+    [center addObserver:self selector:@selector(updateMotion) name:SGPlayerTransitionEndedNotification object:nil];
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     [center addObserver:self selector:@selector(artworkChanged) name:SGRNowPlayingArtworkDidChangeNotification object:nil];
     [center addObserver:self selector:@selector(styleChanged) name:SGRVisualiserStyleDidChangeNotification object:nil];
     [center addObserver:self selector:@selector(nebulaParamsChanged) name:SGRVisualiserParamsDidChangeNotification object:nil];
     [center addObserver:self selector:@selector(lyricsKept:) name:SGKaraokeLinesKeptNotification object:nil];
-    SGRObservePlayerTransition(self, ^(id owner) { [owner updateMotion]; });
     SGAddPlayerStateObserver(self);
     [self styleChanged];
     [self artworkChanged];
@@ -464,6 +473,7 @@ static UIColor *lit(UIColor *color, CGFloat luminance, CGFloat saturationFloor) 
     [_styleLayer removeFromSuperlayer];
     _styleLayer = nil; _record = nil; _styleFill = nil; _reflection = nil;
     _styleShape = nil; _reflectionShape = nil; _waveShape = nil; _clouds = nil;
+    _haloGeometryValid = NO;
     _phase = 0;
     memset(_wave, 0, sizeof _wave);
     _backFill.hidden = _frontFill.hidden = !hills;
@@ -832,7 +842,8 @@ static UIColor *lit(UIColor *color, CGFloat luminance, CGFloat saturationFloor) 
 
 // The power state is reported off the main thread.
 - (void)updateMotionSoon {
-    dispatch_async(dispatch_get_main_queue(), ^{ [self updateMotion]; });
+    __weak SGRVisualiserView *weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf updateMotion]; });
 }
 
 - (void)resignActive {
@@ -1105,13 +1116,33 @@ static void shape(CAShapeLayer *layer, const float *bands, CGFloat width, CGFloa
     [CATransaction commit];
 }
 
+static void haloDirections(const CGFloat **cosOut, const CGFloat **sinOut) {
+    static CGFloat cosTable[kHaloSpokes], sinTable[kHaloSpokes];
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        for (int i = 0; i < kHaloSpokes; i++) {
+            CGFloat angle = 2 * M_PI * i / kHaloSpokes - M_PI_2;
+            cosTable[i] = cos(angle);
+            sinTable[i] = sin(angle);
+        }
+    });
+    *cosOut = cosTable;
+    *sinOut = sinTable;
+}
+
+static void setLayerFrameIfNeeded(CALayer *layer, CGRect frame) {
+    if (layer && !CGRectEqualToRect(layer.frame, frame)) layer.frame = frame;
+}
+
 - (void)drawStyleWithBaseline:(CGFloat)baseline screen:(CGFloat)screen {
     CGRect bounds = self.bounds;
     CGFloat width = bounds.size.width, height = bounds.size.height;
-    _styleLayer.frame = bounds;
-    _styleFill.frame = _styleShape.frame = bounds;
-    _reflection.frame = _reflectionShape.frame = bounds;
-    _waveShape.frame = bounds;
+    setLayerFrameIfNeeded(_styleLayer, bounds);
+    setLayerFrameIfNeeded(_styleFill, bounds);
+    setLayerFrameIfNeeded(_styleShape, bounds);
+    setLayerFrameIfNeeded(_reflection, bounds);
+    setLayerFrameIfNeeded(_reflectionShape, bounds);
+    setLayerFrameIfNeeded(_waveShape, bounds);
     if (_style == SGRNebula) {
         for (NSUInteger i = 0; i < _clouds.count; i++) {
             CGFloat angle = _phase + i * 2 * M_PI / 3;
@@ -1146,25 +1177,36 @@ static void shape(CAShapeLayer *layer, const float *bands, CGFloat width, CGFloa
         _waveShape.path = waveform;
         CGPathRelease(waveform);
     } else if (_style == SGRHalo) {
-        CGFloat radius = MIN(width * 0.31, MIN(screen, height) * 0.27);
-        CGPoint center = CGPointMake(width / 2, MIN(baseline, height) * 0.52);
-        // Bounds/position rather than frame: the record already has a rotation transform.
-        _record.bounds = CGRectMake(0, 0, radius * 1.8, radius * 1.8);
-        _record.position = center;
-        _record.cornerRadius = radius * 0.9;
-        _record.transform = CATransform3DMakeRotation(_phase, 0, 0, 1);
-        for (int i = 0; i < kBands * 3; i++) {
-            CGFloat angle = 2 * M_PI * i / (kBands * 3) - M_PI_2;
-            CGFloat length = 1.5 + radius * 0.24 * _front[i % kBands];
-            CGPoint inner = CGPointMake(center.x + cos(angle) * radius, center.y + sin(angle) * radius);
-            CGPoint outer = CGPointMake(center.x + cos(angle) * (radius + length), center.y + sin(angle) * (radius + length));
-            CGPathMoveToPoint(path, NULL, inner.x, inner.y);
-            CGPathAddLineToPoint(path, NULL, outer.x, outer.y);
+        const CGFloat *cosTable, *sinTable;
+        haloDirections(&cosTable, &sinTable);
+        if (!_haloGeometryValid || !CGRectEqualToRect(_haloBounds, bounds) || _haloBaseline != baseline || _haloScreen != screen) {
+            CGFloat radius = MIN(width * 0.31, MIN(screen, height) * 0.27);
+            CGPoint center = CGPointMake(width / 2, MIN(baseline, height) * 0.52);
+            _haloBounds = bounds;
+            _haloBaseline = baseline;
+            _haloScreen = screen;
+            _haloRadius = radius;
+            for (int i = 0; i < kHaloSpokes; i++) {
+                _haloInner[i] = CGPointMake(center.x + cosTable[i] * radius, center.y + sinTable[i] * radius);
+            }
+            // Bounds/position rather than frame: the record already has a rotation transform.
+            _record.bounds = CGRectMake(0, 0, radius * 1.8, radius * 1.8);
+            _record.position = center;
+            _record.cornerRadius = radius * 0.9;
+            _styleShape.fillColor = nil;
+            _styleShape.strokeColor = UIColor.whiteColor.CGColor;
+            _styleShape.lineWidth = MAX(1, radius * 0.018);
+            _styleShape.lineCap = kCALineCapRound;
+            _haloGeometryValid = YES;
         }
-        _styleShape.fillColor = nil;
-        _styleShape.strokeColor = UIColor.whiteColor.CGColor;
-        _styleShape.lineWidth = MAX(1, radius * 0.018);
-        _styleShape.lineCap = kCALineCapRound;
+        _record.transform = CATransform3DMakeRotation(_phase, 0, 0, 1);
+        CGFloat spokeScale = _haloRadius * 0.24;
+        for (int i = 0; i < kHaloSpokes; i++) {
+            CGFloat length = 1.5 + spokeScale * _front[i % kBands];
+            CGPoint inner = _haloInner[i];
+            CGPathMoveToPoint(path, NULL, inner.x, inner.y);
+            CGPathAddLineToPoint(path, NULL, inner.x + cosTable[i] * length, inner.y + sinTable[i] * length);
+        }
     }
     _styleShape.path = path;
     CGPathRelease(path);

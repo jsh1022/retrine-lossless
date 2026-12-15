@@ -117,12 +117,15 @@ source = fixture + keys + "\n#define SGLog(...) ((void)0)\n" + body(control, "st
 source += "\nstatic void migrate(void) {\n" + migration + "}\n"
 source += helper + "\nSGModRow *makeRow(void) {\n" + row + "\nreturn button;\n}\n"
 source += r'''
+static BOOL SGViewForegroundActive(id view) { return YES; }
 @interface Lyrics : NSObject
 @property Mic *sing;
 - (void)singButtonChanged;
 - (void)setNeedsLayout;
 @end
-@implementation Lyrics
+@implementation Lyrics {
+    BOOL _pendingLayout;
+}
 - (instancetype)init {
     if ((self = [super init])) {
         _sing = [Mic new];

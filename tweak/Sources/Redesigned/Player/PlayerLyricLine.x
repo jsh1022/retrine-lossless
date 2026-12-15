@@ -25,8 +25,10 @@
 // not a display link (a CADisplayLink capped at 60 Hz drags the player's 120 Hz transitions down), and changes only
 // when the line does: the new line crosses over the old one. Seeks, rate changes, lyrics changes and coming back to
 // the foreground re-aim it.
+#import <objc/message.h>
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRKit.h"
+#import "Redesigned/ContextMenu/ContextMenu.h"
 #import "Shared/Lyrics/Lyrics.h"
 #import "Shared/LyricsTranslation/LyricsTranslation.h"
 #import "Shared/Player/PlayerState.h"
@@ -50,16 +52,29 @@ void SGRSetPlayerLineSmall(BOOL small) {
 }
 static void placeLine(void);
 
-static char kLineKey, kStackKey, kTitleKey;
+static char kLineKey, kStackKey, kTitleKey, kHostPlaceRefreshKey, kPreviewMarginRefreshKey;
 static __weak UIView *sg_host;              // SPTNowPlayingView
+static BOOL lineActiveFor(UIView *view) {
+    return SGViewForegroundActive(view);
+}
+static BOOL lineActive(void) {
+    return SGViewForegroundActive(sg_host);
+}
+static void deferHostPlace(UIView *host);
 static __weak UIViewController *sg_floating; // the chips over the title (FloatingElementsUnit)
 #if SG_DRIVER
 static void flushChip(BOOL leaving);
 #else
 #define flushChip(leaving) ((void)0)
 #endif
+static UIView *resolveLiveFloatingUnit(UIView *host);
 static CGFloat visibleChipTop(UIView *host, CGRect area);
 static void watchLineChip(CALayer *root);
+static CALayer *floatingWatchRootFor(UIView *host);
+static void watchVideoSurfaces(UIView *host, BOOL needed);
+static BOOL reconcileFloatingControls(UIView *host);
+static void refreshFloatingHost(void);
+static void scheduleFloatingHostRefresh(void);
 
 BOOL SGRPlayerLyricLineOn(void) {
     static BOOL on;
@@ -70,6 +85,7 @@ BOOL SGRPlayerLyricLineOn(void) {
 
 @interface SGRLyricLineView : UIView
 @property (nonatomic, readonly) BOOL running;
+@property (nonatomic, readonly) BOOL playerCovered;
 @property (nonatomic) BOOL obscured;
 @property (nonatomic) BOOL fits;   // set by the layout: there is room for it
 @property (nonatomic) BOOL overClip;
@@ -92,8 +108,8 @@ BOOL SGRPlayerLyricLineOn(void) {
 @implementation SGRLyricLineView {
     UILabel *_label;
     NSTimer *_timer;   // one-shot, armed again after every update
-    BOOL _running;     // in a window and Spotify in front: the timer runs
-    BOOL _inactive, _covered, _underQueue, _refreshAfterQueue;
+    BOOL _running;     // in a foreground-active window: the timer runs
+    BOOL _covered, _underQueue, _refreshAfterQueue, _pendingRestyle, _pendingLayout;
     UIView *_covers;
     NSArray<SGKaraokeLine *> *_source, *_ordered;
     BOOL _timed;
@@ -142,8 +158,7 @@ BOOL SGRPlayerLyricLineOn(void) {
     [self addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped)]];
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
     [center addObserver:self selector:@selector(queuePlaced:) name:SGRQueueSheetPlacedNotification object:nil];
-    [center addObserver:self selector:@selector(activity:) name:UIApplicationDidBecomeActiveNotification object:nil];
-    [center addObserver:self selector:@selector(activity:) name:UIApplicationWillResignActiveNotification object:nil];
+    [center addObserver:self selector:@selector(sceneActivityChanged:) name:SGSceneActivityDidChangeNotification object:nil];
     // Lyrics kept for the track, or the Lyrics page's Delay changed: the line and its portions are read again.
     [center addObserver:self selector:@selector(linesChanged) name:SGKaraokeLinesKeptNotification object:nil];
     [center addObserver:self selector:@selector(linesChanged) name:SGLyricsOffsetsDidChangeNotification object:nil];
@@ -178,6 +193,11 @@ BOOL SGRPlayerLyricLineOn(void) {
 
 // Changing translation settings immediately updates the reserved rows.
 - (void)lyricsTextChanged {
+    _restored = nil;
+    if (!SGViewForegroundActive(self)) {
+        _pendingRestyle = YES;
+        return;
+    }
     [self styleTranslation];
     placeLine();
     [self setNeedsLayout];
@@ -261,6 +281,11 @@ BOOL SGRPlayerLyricLineOn(void) {
 // Give UILabel exactly Spotify's text rectangle. The translation never pushes it upwards.
 - (void)layoutSubviews {
     [super layoutSubviews];
+    if (!SGViewForegroundActive(self)) {
+        _pendingLayout = YES;
+        return;
+    }
+    _pendingLayout = NO;
     CGRect bounds = self.bounds;
     _label.frame = CGRectMake(0, 0, bounds.size.width,
         bounds.size.height - (_translationShown ? [self translationHeight] : 0));
@@ -284,6 +309,11 @@ BOOL SGRPlayerLyricLineOn(void) {
 
 // The text size changed: the line is measured again for the room, and its portions for the new font.
 - (void)restyle {
+    if (!SGViewForegroundActive(self)) {
+        _pendingRestyle = YES;
+        return;
+    }
+    _pendingRestyle = NO;
     _label.font = [self font];
     [self styleTranslation];
     _portions = nil;
@@ -294,6 +324,10 @@ BOOL SGRPlayerLyricLineOn(void) {
 
 // A size change shows at once, rather than at the line's next portion.
 - (void)sizeChanged {
+    if (!SGViewForegroundActive(self)) {
+        _pendingRestyle = YES;
+        return;
+    }
     [self restyle];
     placeLine();
     if (_running) [self tick];
@@ -334,6 +368,11 @@ BOOL SGRPlayerLyricLineOn(void) {
     [super didMoveToWindow];
     if (!self.window && self.superview == sg_host) flushChip(YES);
     [self clock];
+    if (self.superview == sg_host) {
+        CALayer *root = floatingWatchRootFor(sg_host);
+        watchLineChip(root);
+        if (!root) watchVideoSurfaces(nil, NO);
+    }
 }
 
 - (void)dealloc {
@@ -355,14 +394,23 @@ BOOL SGRPlayerLyricLineOn(void) {
     else [super observeValueForKeyPath:key ofObject:object change:change context:context];
 }
 
-- (void)activity:(NSNotification *)note {
-    _inactive = [note.name isEqual:UIApplicationWillResignActiveNotification];
+- (void)sceneActivityChanged:(NSNotification *)note {
+    if (note.object && (!self.window || self.window.windowScene != note.object)) return;
     [self clock];
+}
+
+- (BOOL)playerCovered {
+    return _covered;
 }
 
 - (void)setPlayerCovered:(BOOL)covered {
     _covered = covered;
     [self clock];
+    if (self.superview == sg_host) {
+        CALayer *root = floatingWatchRootFor(sg_host);
+        watchLineChip(root);
+        if (!root) watchVideoSurfaces(nil, NO);
+    }
 }
 
 - (void)queuePlaced:(NSNotification *)note {
@@ -382,18 +430,39 @@ BOOL SGRPlayerLyricLineOn(void) {
 // Runs while the line is in a window and Spotify is in front; stopped otherwise. Coming back starts it over, which
 // catches up with where the song went while it was away.
 - (void)clock {
-    BOOL run = self.window && !_inactive && !_covered && !_underQueue && UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
-    if (run == _running) return;
-    _running = run;
+    BOOL run = SGViewForegroundActive(self) && !_covered && !_underQueue;
     if (!run) {
+        if (!_running) return;
+        _running = NO;
         [_timer invalidate];
         _timer = nil;
         _armed = NO;
         [self watchCovers:nil];
-        if (self.superview == sg_host) watchLineChip(nil);
+        if (self.superview == sg_host) watchLineChip(floatingWatchRootFor(sg_host));
         return;
     }
-    [self tick];
+    BOOL becameRunning = !_running;
+    _running = YES;
+    BOOL needsPlace = NO;
+    if (_pendingRestyle) {
+        _pendingRestyle = NO;
+        _label.font = [self font];
+        [self styleTranslation];
+        _portions = nil;
+        _pendingLayout = YES;
+        needsPlace = YES;
+    }
+    if (becameRunning) {
+        [self tick];
+    } else if (needsPlace) {
+        placeLine();
+        [self tick];
+    }
+    if (_pendingLayout) {
+        _pendingLayout = NO;
+        [self setNeedsLayout];
+        [self.superview setNeedsLayout];
+    }
 }
 
 // The next update, one shot, at the next portion or line the line being sung turns over at. Nothing nearer than
@@ -477,7 +546,7 @@ BOOL SGRPlayerLyricLineOn(void) {
 }
 
 - (void)tick {
-    if (!_running) return;
+    if (!_running || !SGViewForegroundActive(self)) return;
     [self watchCovers:SGRPlayerCoverList()];
     _obscured = SGRPlayerPageOpen() || (_covers && _covers.alpha <= 0.01);
     if (_obscured) {
@@ -592,10 +661,11 @@ BOOL SGRPlayerLyricLineOn(void) {
 
 #pragma mark - the room under the cover
 
-// Whether `view` shows: neither it nor any view above it up to `root` hidden or clear.
+// Whether `view` shows: neither it nor any view above it up to `root` hidden or clear
+// (ignoring alpha the lyrics overlay itself zeroed).
 static BOOL showsIn(UIView *view, UIView *root) {
     for (UIView *v = view; v && v != root.superview; v = v.superview) {
-        if (v.hidden || v.alpha < 0.01) return NO;
+        if (v.hidden || (!SGRPlayerOverlayFaded(v) && v.alpha < 0.01)) return NO;
     }
     return YES;
 }
@@ -637,8 +707,9 @@ static CGRect maskBox(UIView *v, UIView *host) {
     box = CGRectApplyAffineTransform(box, mask.affineTransform);
     return [host convertRect:CGRectOffset(box, mask.position.x, mask.position.y) fromView:v];
 }
-static BOOL chipVisibleThrough(UIView *v, UIView *host, CGRect *clip) {
-    if (v.hidden || v.layer.hidden || v.alpha < .01 || v.layer.opacity < .01 || CGRectIsEmpty(v.bounds)) return NO;
+static BOOL chipVisibleThrough(UIView *v, UIView *host, CGRect *clip, BOOL ignoreOverlayFade) {
+    BOOL overlayFaded = ignoreOverlayFade && SGRPlayerOverlayFaded(v);
+    if (v.hidden || v.layer.hidden || (!overlayFaded && (v.alpha < .01 || v.layer.opacity < .01)) || CGRectIsEmpty(v.bounds)) return NO;
     CGRect bounds = [host convertRect:v.bounds fromView:v];
     if (CGRectIsEmpty(bounds)) return NO;
     if (v.clipsToBounds) *clip = CGRectIntersection(*clip, bounds);
@@ -740,7 +811,7 @@ static void flushChip(BOOL leaving) {
 }
 static void reportChip(UIView *host, CGRect area, CGFloat top, CGFloat titleTop, CGRect stack, CGFloat normalSide) {
     if (!host.window) return;
-    UIView *unit = sg_floating.viewIfLoaded;
+    UIView *unit = resolveLiveFloatingUnit(host);
     BOOL attached = unit.window && unit.window == host.window;
     CGRect frame = attached ? [host convertRect:unit.bounds fromView:unit] : CGRectNull;
     chipMix(attached); chipMix((uintptr_t)(__bridge void *)sg_chip);
@@ -765,7 +836,11 @@ static void reportChip(UIView *host, CGRect area, CGFloat top, CGFloat titleTop,
     flushChip(NO);
 }
 #endif
-static CGFloat chipTopInBranch(UIView *view, UIView *host, CGRect clip, UIView **winner, BOOL placement) {
+static NSHashTable<UIView *> *sg_pageRestoredFloating;
+
+static CGFloat chipTopInBranch(UIView *view, UIView *host, CGRect clip, UIView **winner, BOOL placement, BOOL ignoreOverlayFade) {
+    if (ignoreOverlayFade && view != host && (SGRPlayerPageOpen() || SGRPlayerOverlayFaded(host)) &&
+        [sg_pageRestoredFloating containsObject:view]) return CGFLOAT_MAX;
     // Parent-local geometry preserves hierarchy and ignores a translation of the whole unit.
     BOOL identified = [view.accessibilityIdentifier isEqualToString:SGVideoSwitchIdentifier];
 #if SG_DRIVER
@@ -780,7 +855,7 @@ static CGFloat chipTopInBranch(UIView *view, UIView *host, CGRect clip, UIView *
 #else
     BOOL record = NO;
 #endif
-    if (!CGRectIsEmpty(clip) && !chipVisibleThrough(view, host, &clip)) clip = CGRectNull;
+    if (!CGRectIsEmpty(clip) && !chipVisibleThrough(view, host, &clip, ignoreOverlayFade)) clip = CGRectNull;
     CGRect visible = CGRectIsEmpty(clip) ? CGRectNull : CGRectIntersection(clip, [host convertRect:view.bounds fromView:view]);
     if (!record && CGRectIsEmpty(clip)) return CGFLOAT_MAX;
     BOOL control = !placement && ([view isKindOfClass:UIControl.class] || [view isKindOfClass:UIVisualEffectView.class]);
@@ -797,7 +872,7 @@ static CGFloat chipTopInBranch(UIView *view, UIView *host, CGRect clip, UIView *
     }
     for (UIView *child in view.subviews) {
         UIView *candidate = nil;
-        CGFloat other = chipTopInBranch(child, host, clip, &candidate, placement);
+        CGFloat other = chipTopInBranch(child, host, clip, &candidate, placement, ignoreOverlayFade);
         if (other < top) { top = other; *winner = candidate; }
     }
     if (owns) { *winner = view; return CGRectGetMinY(visible); }
@@ -805,7 +880,7 @@ static CGFloat chipTopInBranch(UIView *view, UIView *host, CGRect clip, UIView *
 }
 
 static CGFloat visibleChipTop(UIView *host, CGRect area) {
-    UIView *floating = sg_floating.viewIfLoaded;
+    UIView *floating = resolveLiveFloatingUnit(host);
 #if SG_DRIVER
     sg_chip = nil;
     sg_tree = UINT64_C(14695981039346656037);
@@ -816,17 +891,19 @@ static CGFloat visibleChipTop(UIView *host, CGRect area) {
         clip = CGRectIntersection(area, [host convertRect:host.window.bounds fromView:host.window]);
         clip = CGRectIntersection(clip, [host convertRect:floating.bounds fromView:floating]);
         for (UIView *v = floating.superview; v; v = v.superview)
-            if (!chipVisibleThrough(v, host, &clip)) { clip = CGRectNull; break; }
+            if (!chipVisibleThrough(v, host, &clip, NO)) { clip = CGRectNull; break; }
     }
     UIView *winner = nil;
-    CGFloat top = chipTopInBranch(floating, host, clip, &winner, YES);
+    CGFloat top = chipTopInBranch(floating, host, clip, &winner, YES, NO);
 #if SG_DRIVER
     sg_chip = winner;
 #endif
     return top;
 }
 
+static NSUInteger sg_writingFloatingMask;
 static void refreshEmptyStrip(UIView *host);
+static void keepRoomUnderCover(UIView *host);
 
 // With the lyric clock off, follow the inputs to the same chip measurement.
 // Watch only the floating unit (including its masks); sublayers changes catch
@@ -871,12 +948,13 @@ static NSArray<NSString *> *stripKeys(CALayer *layer) {
     _layers = next;
 }
 - (void)observeValueForKeyPath:(NSString *)key ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    if (sg_writingFloatingMask > 0) return;
     if (atomic_exchange(&_pending, true)) return;
     dispatch_async(dispatch_get_main_queue(), ^{
         atomic_store(&self->_pending, false);
+        if (!self->_root) return;
         self->_rescan = YES;
-        if (SGRPlayerLyricLineOn()) placeLine();
-        else refreshEmptyStrip(sg_host);
+        refreshFloatingHost();
     });
 }
 @end
@@ -888,26 +966,577 @@ static void watchLineChip(CALayer *root) {
     if (!root) watch = nil;
 }
 
-// The shared switch hook removes the button, not its allocated unit. Do
-// not change the stack: give just the artwork its ordinary square back.
-static void refreshEmptyStrip(UIView *host) {
+#pragma mark - FloatingElementsUnit suppression (Redesigned sole writer)
+
+static NSString *const kChaptersIdentifier = @"nowplaying-npv-entity-segments-navigation-button";
+static NSString *const kContentVideoSurfaceID = @"now-playing-view";
+static const CGFloat kVideoSwitchMinLiveAlpha = 0.5;
+static const CGFloat kFloatingMinVisibleAlpha = 0.01;
+static char kFloatingSuppressKey;
+
+static BOOL floatingControlAlphaLive(CGFloat alpha, NSString *identifier) {
+    if ([identifier isEqualToString:SGVideoSwitchIdentifier]) {
+        return alpha >= kVideoSwitchMinLiveAlpha;
+    }
+    return alpha > kFloatingMinVisibleAlpha;
+}
+
+static char kScrollOwnerVisibleKey;
+static __weak UIView *sg_coveredHost;
+static __weak UIWindow *sg_coveredWindow;
+static __weak UIView *sg_detachedHost;
+
+static Class scrollOwnerClass(void) {
+    static Class cls;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ cls = NSClassFromString(@"_TtC21NowPlaying_ScrollImpl23NPVScrollViewController"); });
+    return cls;
+}
+
+static BOOL hostHasVisibleScrollOwner(UIView *host) {
+    UIWindow *window = host.window;
+    Class ownerClass = scrollOwnerClass();
+    if (!host || !window || !ownerClass) return NO;
+    for (UIView *v = host.superview; v; v = v.superview) {
+        UIResponder *next = v.nextResponder;
+        if ([next isKindOfClass:ownerClass]) {
+            UIViewController *owner = (UIViewController *)next;
+            UIView *ownerView = owner.viewIfLoaded;
+            if (ownerView == v && ownerView.window == window && [host isDescendantOfView:ownerView]) {
+                NSNumber *visible = objc_getAssociatedObject(owner, &kScrollOwnerVisibleKey);
+                return visible != nil && visible.boolValue;
+            }
+        }
+    }
+    return NO;
+}
+
+static BOOL playerHostCovered(UIView *host) {
+    if (!host) return NO;
+    if (host == sg_coveredHost && host.window && host.window == sg_coveredWindow) return YES;
+    if (!SGRPlayerLyricLineOn()) return NO;
+    SGRLyricLineView *line = objc_getAssociatedObject(host, &kLineKey);
+    return line.playerCovered;
+}
+
+static void uncoverPlayerHost(UIView *host) {
+    if (!host) return;
+    if (host == sg_coveredHost) {
+        sg_coveredHost = nil;
+        sg_coveredWindow = nil;
+    }
+    if (host == sg_detachedHost) sg_detachedHost = nil;
+    [objc_getAssociatedObject(host, &kLineKey) setPlayerCovered:NO];
+    if (host.window) {
+        sg_host = host;
+        refreshFloatingHost();
+    }
+}
+
+static void reconcileCoveredDescendantInOwner(UIViewController *owner) {
+    UIView *ownerView = owner.viewIfLoaded;
+    UIWindow *window = ownerView.window;
+    if (!ownerView || !window) return;
+    UIView *candidates[3] = { sg_coveredHost, sg_host, sg_detachedHost };
+    for (size_t i = 0; i < 3; i++) {
+        UIView *host = candidates[i];
+        if (!host) continue;
+        BOOL seen = NO;
+        for (size_t j = 0; j < i; j++) {
+            if (candidates[j] == host) { seen = YES; break; }
+        }
+        if (seen) continue;
+        if (host.window != window || ![host isDescendantOfView:ownerView]) continue;
+        if (playerHostCovered(host) || (host == sg_detachedHost && !sg_host)) {
+            uncoverPlayerHost(host);
+            return;
+        }
+    }
+}
+
+@interface SGRFloatingSuppressedState : NSObject
+@property (nonatomic, strong) CALayer *emptyMask;
+@property (nonatomic, strong) CALayer *savedMask;
+@property (nonatomic) BOOL savedUserInteraction;
+@property (nonatomic) BOOL savedAccessibilityHidden;
+@property (nonatomic, copy) NSString *suppressedIdentifier;
+@property (nonatomic, weak) UIView *suppressedUnit;
+@end
+@implementation SGRFloatingSuppressedState @end
+
+static NSHashTable<UIView *> *sg_suppressedFloating;
+static BOOL sg_reconcilingFloating;
+static BOOL sg_placingLine;
+static atomic_bool sg_floatingRefreshQueued;
+static BOOL sg_floatingRefreshFollowUp;
+static NSUInteger sg_internalInteractionDepth;
+
+static void setFloatingUserInteractionInternal(UIView *view, BOOL enabled) {
+    if (!view || view.userInteractionEnabled == enabled) return;
+    sg_internalInteractionDepth++;
+    view.userInteractionEnabled = enabled;
+    sg_internalInteractionDepth--;
+}
+
+static void setFloatingMaskInternal(UIView *view, CALayer *mask) {
+    if (!view || view.layer.mask == mask) return;
+    sg_writingFloatingMask++;
+    view.layer.mask = mask;
+    sg_writingFloatingMask--;
+}
+
+static BOOL floatingUnitAttached(UIView *host, UIView *unit) {
+    return SGRedesignedUI() && host && unit && host.window && unit.window == host.window && [unit isDescendantOfView:host];
+}
+
+static UIViewController *findAttachedFloatingUnitIn(UIView *root, UIView *host, Class floatingClass) {
+    if (!root || !floatingClass) return nil;
+    UIResponder *next = root.nextResponder;
+    if ([next isKindOfClass:floatingClass] && ((UIViewController *)next).viewIfLoaded == root
+        && floatingUnitAttached(host, root)) {
+        return (UIViewController *)next;
+    }
+    for (UIView *child in root.subviews) {
+        UIViewController *found = findAttachedFloatingUnitIn(child, host, floatingClass);
+        if (found) return found;
+    }
+    return nil;
+}
+
+static UIView *resolveLiveFloatingUnit(UIView *host) {
     UIView *unit = sg_floating.viewIfLoaded;
-    CALayer *root = nil;
+    if (floatingUnitAttached(host, unit)) return unit;
+    if (!SGRedesignedUI() || !host || !host.window) return nil;
+    static Class floatingClass;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ floatingClass = NSClassFromString(@"_TtC20NowPlaying_ModesImpl20FloatingElementsUnit"); });
+    UIViewController *found = findAttachedFloatingUnitIn(host, host, floatingClass);
+    if (found) {
+        sg_floating = found;
+        return found.viewIfLoaded;
+    }
+    return nil;
+}
+
+static BOOL eligibleForFloatingSuppression(UIView *host, UIView *unit) {
+    if (playerHostCovered(host) || !floatingUnitAttached(host, unit) || SGRPlayerTwoColumns()
+        || SGRPlayerPageOpen() || SGRPlayerOverlayFaded(unit)) return NO;
+    UIUserInterfaceIdiom idiom = host.traitCollection.userInterfaceIdiom;
+    if (idiom == UIUserInterfaceIdiomUnspecified) idiom = UIDevice.currentDevice.userInterfaceIdiom;
+    if (idiom != UIUserInterfaceIdiomPhone) return NO;
+    if (host.bounds.size.height <= host.bounds.size.width) return NO;
+    return YES;
+}
+
+static BOOL floatingViewNativeUserInteraction(UIView *view) {
+    SGRFloatingSuppressedState *state = objc_getAssociatedObject(view, &kFloatingSuppressKey);
+    return state ? state.savedUserInteraction : view.userInteractionEnabled;
+}
+
+// Visually hides target pills with an empty 0x0 CALayer mask so Spotify's own alpha remains
+// untouched (alpha fades to 0 are observed immediately, and alpha fades to 1 never flash).
+static void suppressFloatingView(UIView *view, NSString *identifier, UIView *unit) {
+    if (!view) return;
+    SGRFloatingSuppressedState *state = objc_getAssociatedObject(view, &kFloatingSuppressKey);
+    if (!state) {
+        state = [SGRFloatingSuppressedState new];
+        state.emptyMask = [CALayer layer];
+        state.savedMask = view.layer.mask;
+        state.savedUserInteraction = view.userInteractionEnabled;
+        state.savedAccessibilityHidden = view.accessibilityElementsHidden;
+        objc_setAssociatedObject(view, &kFloatingSuppressKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    state.suppressedIdentifier = identifier;
+    state.suppressedUnit = unit;
+    if (!sg_suppressedFloating) sg_suppressedFloating = [NSHashTable weakObjectsHashTable];
+    [sg_suppressedFloating addObject:view];
+    if (view.layer.mask != state.emptyMask) {
+        state.savedMask = view.layer.mask;
+        setFloatingMaskInternal(view, state.emptyMask);
+    }
+    if (view.userInteractionEnabled) setFloatingUserInteractionInternal(view, NO);
+    if (!view.accessibilityElementsHidden) view.accessibilityElementsHidden = YES;
+}
+
+static void restoreFloatingView(UIView *view) {
+    if (!view) return;
+    SGRFloatingSuppressedState *state = objc_getAssociatedObject(view, &kFloatingSuppressKey);
+    if (!state) return;
+    objc_setAssociatedObject(view, &kFloatingSuppressKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [sg_suppressedFloating removeObject:view];
+    if (view.layer.mask == state.emptyMask) setFloatingMaskInternal(view, state.savedMask);
+    if (view.userInteractionEnabled != state.savedUserInteraction) setFloatingUserInteractionInternal(view, state.savedUserInteraction);
+    if (view.accessibilityElementsHidden != state.savedAccessibilityHidden) view.accessibilityElementsHidden = state.savedAccessibilityHidden;
+}
+
+static BOOL floatingControlNativelyLive(UIControl *control, UIView *unit, NSString *expectedID) {
+    if (![control isKindOfClass:UIControl.class]) return NO;
+    if (!unit || !unit.window || control.window != unit.window) return NO;
+    if (![control isDescendantOfView:unit]) return NO;
+    if (![control.accessibilityIdentifier isEqualToString:expectedID]) return NO;
+    if (control.hidden || !control.enabled || !floatingViewNativeUserInteraction(control)) return NO;
+    if (CGRectIsEmpty(control.bounds)) return NO;
+    if (!floatingControlAlphaLive(control.alpha, expectedID)) return NO;
+    for (UIView *v = control.superview; v; v = v.superview) {
+        if (v.hidden || v.alpha <= 0.01 || CGRectIsEmpty(v.bounds)) return NO;
+        if (v == unit) break;
+    }
+    return YES;
+}
+
+static BOOL videoSurfaceIsAttached(UIView *view) {
+    SEL sel = @selector(isAttached);
+    if (![view respondsToSelector:sel]) return NO;
+    IMP imp = [view methodForSelector:sel];
+    return imp ? ((BOOL (*)(id, SEL))imp)(view, sel) : NO;
+}
+
+static BOOL videoSurfaceHasContentCellID(UIView *view) {
+    SEL sel = @selector(identifier);
+    if (![view respondsToSelector:sel]) return NO;
+    IMP imp = [view methodForSelector:sel];
+    id ident = imp ? ((id (*)(id, SEL))imp)(view, sel) : nil;
+    return [ident isKindOfClass:NSString.class] && [(NSString *)ident isEqualToString:kContentVideoSurfaceID];
+}
+
+static BOOL videoSurfaceVisibleInWindow(UIView *surface, UIView *host) {
+    UIWindow *window = host.window;
+    if (!surface || !window || surface.window != window || CGRectIsEmpty(surface.bounds)) return NO;
+    CGRect visible = [surface convertRect:surface.bounds toView:window];
+    visible = CGRectIntersection(visible, window.bounds);
+    visible = CGRectIntersection(visible, [host convertRect:host.bounds toView:window]);
+    if (CGRectIsNull(visible) || visible.size.width < 1 || visible.size.height < 1) return NO;
+    for (UIView *v = surface; v; v = v.superview) {
+        if (v.hidden || v.alpha <= 0.01 || CGRectIsEmpty(v.bounds)) return NO;
+        if (v != surface && v.clipsToBounds) {
+            CGRect clip = [v convertRect:v.bounds toView:window];
+            visible = CGRectIntersection(visible, clip);
+            if (CGRectIsNull(visible) || visible.size.width < 1 || visible.size.height < 1) return NO;
+        }
+        if (v == window) break;
+    }
+    return YES;
+}
+
+static BOOL hasActivePlayerVideoSurface(UIView *root, UIView *host) {
+    if (!root || !host || root.hidden || root.alpha <= 0.01) return NO;
+    if ([NSStringFromClass(root.class) containsString:@"SPTVideoSurfaceImpl"]) {
+        return videoSurfaceHasContentCellID(root) && videoSurfaceIsAttached(root) && videoSurfaceVisibleInWindow(root, host);
+    }
+    for (UIView *child in root.subviews) {
+        if (hasActivePlayerVideoSurface(child, host)) return YES;
+    }
+    return NO;
+}
+
+static UIView *findFloatingByID(UIView *root, NSString *identifier, int depth) {
+    if (!root || depth > 12) return nil;
+    if ([root.accessibilityIdentifier isEqualToString:identifier]) return root;
+    for (UIView *child in root.subviews) {
+        UIView *found = findFloatingByID(child, identifier, depth + 1);
+        if (found) return found;
+    }
+    return nil;
+}
+
+static void scheduleFloatingHostRefresh(void) {
+    if (NSThread.isMainThread && (sg_reconcilingFloating || sg_placingLine)) {
+        sg_floatingRefreshFollowUp = YES;
+        return;
+    }
+    if (atomic_exchange(&sg_floatingRefreshQueued, true)) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        atomic_store(&sg_floatingRefreshQueued, false);
+        refreshFloatingHost();
+    });
+}
+
+static void deferHostPlace(UIView *host) {
+    if (!host) return;
+    SGViewDeferRefresh(host, &kHostPlaceRefreshKey, ^(UIView *h) {
+        if (h != sg_host) return;
+        refreshFloatingHost();
+    });
+}
+
+static void refreshFloatingHost(void) {
+    UIView *host = sg_host;
+    if (!host) return;
+    if (!lineActiveFor(host)) {
+        deferHostPlace(host);
+        return;
+    }
+    if (sg_reconcilingFloating || sg_placingLine) {
+        sg_floatingRefreshFollowUp = YES;
+        return;
+    }
+    if (playerHostCovered(host)) {
+        if (sg_suppressedFloating.count > 0) reconcileFloatingControls(host);
+        return;
+    }
+    if (SGRPlayerLyricLineOn()) placeLine();
+    else refreshEmptyStrip(host);
+}
+
+static BOOL fireLiveVideoSwitch(UIControl *control, UIView *unit) {
+    UIView *currentUnit = resolveLiveFloatingUnit(sg_host);
+    if (!SGVideoSwitchHidden() && unit && unit == currentUnit && eligibleForFloatingSuppression(sg_host, currentUnit)
+        && floatingControlNativelyLive(control, currentUnit, SGVideoSwitchIdentifier)) {
+        SGRFireControl(control);
+        return YES;
+    }
+    if (control) restoreFloatingView(control);
+    SGRPlayerTitleSetVideoSwitch(nil, NO, nil);
+    refreshFloatingHost();
+    return NO;
+}
+
+// Single source of truth for both Chapters pill suppression and ... menu availability:
+// suppressing and offering Chapters use the exact same criteria so a masked pill without a menu item cannot occur.
+static UIControl *liveChaptersControlIn(UIView *host) {
+    UIView *unit = resolveLiveFloatingUnit(host);
+    if (!eligibleForFloatingSuppression(host, unit)) return nil;
+    if (!SGRPlayerMenuAvailableIn(host.window)) return nil;
+    if (!SGURIString(SGPlayerState().track.URI).length) return nil;
+    UIView *chaptersView = findFloatingByID(unit, kChaptersIdentifier, 0);
+    if (![chaptersView isKindOfClass:UIControl.class]) return nil;
+    if (!floatingControlNativelyLive((UIControl *)chaptersView, unit, kChaptersIdentifier)) return nil;
+    return (UIControl *)chaptersView;
+}
+
+static UIControl *liveChaptersControl(void) {
+    return liveChaptersControlIn(sg_host);
+}
+
+static BOOL fireLiveChapters(void) {
+    UIControl *chapters = liveChaptersControl();
+    if (!chapters) {
+        refreshFloatingHost();
+        return NO;
+    }
+    SGRFireControl(chapters);
+    return YES;
+}
+
+@interface SGRVideoSurfaceWatch : NSObject
+- (void)followLayers:(NSSet<CALayer *> *)next;
+@end
+
+@implementation SGRVideoSurfaceWatch {
+    NSSet<CALayer *> *_layers;
+    BOOL _active;
+}
+static NSArray<NSString *> *videoSurfaceWatchKeys(void) {
+    static NSArray<NSString *> *keys;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        keys = @[@"hidden", @"opacity", @"bounds", @"position", @"transform", @"masksToBounds"];
+    });
+    return keys;
+}
+- (void)followLayers:(NSSet<CALayer *> *)next {
+    _active = next.count > 0;
+    if (!next.count && !_layers.count) return;
+    if ([_layers isEqualToSet:next]) return;
+    NSArray<NSString *> *keys = videoSurfaceWatchKeys();
+    for (CALayer *layer in _layers) if (![next containsObject:layer])
+        for (NSString *key in keys) [layer removeObserver:self forKeyPath:key];
+    for (CALayer *layer in next) if (![_layers containsObject:layer])
+        for (NSString *key in keys) [layer addObserver:self forKeyPath:key options:0 context:NULL];
+    _layers = next.count ? [next copy] : nil;
+}
+- (void)dealloc {
+    NSArray<NSString *> *keys = videoSurfaceWatchKeys();
+    for (CALayer *layer in _layers)
+        for (NSString *key in keys) [layer removeObserver:self forKeyPath:key];
+}
+- (void)observeValueForKeyPath:(NSString *)key ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    if (!_active) return;
+    scheduleFloatingHostRefresh();
+}
+@end
+
+static BOOL containsContentVideoSurface(UIView *root) {
+    if (!root) return NO;
+    if ([NSStringFromClass(root.class) containsString:@"SPTVideoSurfaceImpl"]) {
+        return videoSurfaceHasContentCellID(root) && videoSurfaceIsAttached(root);
+    }
+    for (UIView *child in root.subviews) {
+        if (containsContentVideoSurface(child)) return YES;
+    }
+    return NO;
+}
+
+static void collectVideoSurfaceAncestorLayers(UIView *root, UIView *host, NSMutableSet<CALayer *> *layers) {
+    if (!root) return;
+    if ([NSStringFromClass(root.class) containsString:@"SPTVideoSurfaceImpl"]) {
+        if (videoSurfaceHasContentCellID(root) && videoSurfaceIsAttached(root)) {
+            UIWindow *window = host.window;
+            for (UIView *v = root; v; v = v.superview) {
+                if (v.layer) [layers addObject:v.layer];
+                if (v == window) break;
+            }
+        }
+        return;
+    }
+    for (UIView *child in root.subviews) {
+        collectVideoSurfaceAncestorLayers(child, host, layers);
+    }
+}
+
+static void watchVideoSurfaces(UIView *host, BOOL needed) {
+    static SGRVideoSurfaceWatch *watch;
+    NSMutableSet<CALayer *> *layers = nil;
+    if (needed && host && host.window && lineActive() && !playerHostCovered(host)) {
+        layers = [NSMutableSet set];
+        collectVideoSurfaceAncestorLayers(host, host, layers);
+    }
+    if (layers.count) {
+        if (!watch) watch = [SGRVideoSurfaceWatch new];
+        [watch followLayers:layers];
+    } else {
+        [watch followLayers:nil];
+        watch = nil;
+    }
+}
+
+static BOOL reconcileFloatingControls(UIView *host) {
+    if (sg_reconcilingFloating) return sg_suppressedFloating.count > 0;
+    sg_reconcilingFloating = YES;
+    UIView *unit = resolveLiveFloatingUnit(host);
+    BOOL covered = playerHostCovered(host);
+    BOOL attached = !covered && floatingUnitAttached(host, unit);
+    BOOL eligible = !covered && eligibleForFloatingSuppression(host, unit);
+    BOOL hideSwitch = SGVideoSwitchHidden();
+    BOOL overlayHolding = SGRPlayerPageOpen() || SGRPlayerOverlayFaded(unit);
+    if (!overlayHolding) [sg_pageRestoredFloating removeAllObjects];
+
+    for (UIView *v in [sg_suppressedFloating.allObjects copy]) {
+        SGRFloatingSuppressedState *state = objc_getAssociatedObject(v, &kFloatingSuppressKey);
+        BOOL isHideSwitch = hideSwitch && [state.suppressedIdentifier isEqualToString:SGVideoSwitchIdentifier];
+        BOOL attachedTarget = state && attached && v.window == unit.window && [v isDescendantOfView:unit]
+            && [v.accessibilityIdentifier isEqualToString:state.suppressedIdentifier];
+        BOOL nativelyVisible = !v.hidden && floatingControlAlphaLive(v.alpha, state.suppressedIdentifier) && !CGRectIsEmpty(v.bounds);
+        if (!attachedTarget || (!eligible && !isHideSwitch)
+            || (!isHideSwitch && !nativelyVisible)) {
+            // Remember pills unmasked solely because the lyrics page took the title slot so
+            // cover-room occupancy keeps reflecting the state that returns when lyrics close.
+            if (overlayHolding && attachedTarget && !eligible && !isHideSwitch && nativelyVisible) {
+                if (!sg_pageRestoredFloating) sg_pageRestoredFloating = [NSHashTable weakObjectsHashTable];
+                [sg_pageRestoredFloating addObject:v];
+            }
+            restoreFloatingView(v);
+        }
+    }
+
+    if (!attached) {
+        SGRPlayerTitleSetVideoSwitch(nil, NO, nil);
+        watchVideoSurfaces(nil, NO);
+        sg_reconcilingFloating = NO;
+        if (sg_floatingRefreshFollowUp && !sg_placingLine) {
+            sg_floatingRefreshFollowUp = NO;
+            scheduleFloatingHostRefresh();
+        }
+        return NO;
+    }
+
+    BOOL suppressedAny = NO;
+    BOOL mountedVideoSwitch = NO;
+    UIView *switchView = findFloatingByID(unit, SGVideoSwitchIdentifier, 0);
+    UIView *chaptersView = findFloatingByID(unit, kChaptersIdentifier, 0);
+
+    // SGVideoSwitchHidden() applies in all Redesigned presentations (including iPad and landscape),
+    // keeping any attached switch control masked even if Spotify temporarily sets alpha=0 or hidden=YES.
+    if (hideSwitch) {
+        SGRPlayerTitleSetVideoSwitch(nil, NO, nil);
+        if (switchView) {
+            suppressFloatingView(switchView, SGVideoSwitchIdentifier, unit);
+            suppressedAny = YES;
+        }
+    } else if (eligible && [switchView isKindOfClass:UIControl.class]
+               && floatingControlNativelyLive((UIControl *)switchView, unit, SGVideoSwitchIdentifier)) {
+        BOOL videoActive = hasActivePlayerVideoSurface(host, host);
+        __weak UIControl *weakSwitch = (UIControl *)switchView;
+        __weak UIView *weakUnit = unit;
+        BOOL mounted = SGRPlayerTitleSetVideoSwitch((UIControl *)switchView, videoActive, ^BOOL {
+            return fireLiveVideoSwitch(weakSwitch, weakUnit);
+        });
+        mountedVideoSwitch = mounted;
+        if (mounted) {
+            suppressFloatingView(switchView, SGVideoSwitchIdentifier, unit);
+            suppressedAny = YES;
+        } else {
+            restoreFloatingView(switchView);
+        }
+    } else {
+        SGRPlayerTitleSetVideoSwitch(nil, NO, nil);
+        if (switchView) restoreFloatingView(switchView);
+    }
+
+    UIControl *chaptersCtrl = liveChaptersControlIn(host);
+    if (chaptersCtrl) {
+        suppressFloatingView(chaptersCtrl, kChaptersIdentifier, unit);
+        suppressedAny = YES;
+    } else if (chaptersView) {
+        restoreFloatingView(chaptersView);
+    }
+
+    for (UIView *v in [sg_suppressedFloating.allObjects copy]) {
+        if (v != switchView && v != chaptersCtrl) restoreFloatingView(v);
+    }
+
+    watchVideoSurfaces(host, mountedVideoSwitch);
+    sg_reconcilingFloating = NO;
+    if (sg_floatingRefreshFollowUp && !sg_placingLine) {
+        sg_floatingRefreshFollowUp = NO;
+        scheduleFloatingHostRefresh();
+    }
+    return suppressedAny;
+}
+
+static void refreshVideoSurfaceHost(void) {
+    if (NSThread.isMainThread) refreshFloatingHost();
+    else scheduleFloatingHostRefresh();
+}
+
+static void refreshVideoSurfaceFor(UIView *surface) {
+    if (!videoSurfaceHasContentCellID(surface)) return;
+    refreshVideoSurfaceHost();
+}
+
+static CALayer *floatingWatchRootFor(UIView *host) {
+    if (!host || !lineActiveFor(host) || playerHostCovered(host)) return nil;
+    UIView *unit = resolveLiveFloatingUnit(host);
+    if (!floatingUnitAttached(host, unit)) return nil;
+    SGRLyricLineView *line = SGRPlayerLyricLineOn() ? objc_getAssociatedObject(host, &kLineKey) : nil;
+    BOOL needsSuppressionWatch = eligibleForFloatingSuppression(host, unit) || SGVideoSwitchHidden();
+    BOOL needsLyricWatch = SGRPlayerLyricLineOn() && line.running;
+    return (needsSuppressionWatch || needsLyricWatch) ? unit.layer : nil;
+}
+
+// Reconciles target floating pills and restores the artwork's ordinary square whenever
+// nothing else paints in FloatingElementsUnit.
+static void refreshEmptyStrip(UIView *host) {
+    if (host && !lineActiveFor(host)) {
+        deferHostPlace(host);
+        return;
+    }
+    if (host) SGViewClearPendingRefresh(host, &kHostPlaceRefreshKey);
+    BOOL suppressed = reconcileFloatingControls(host);
+    UIView *unit = resolveLiveFloatingUnit(host);
     BOOL empty = NO;
-    if (host.window && unit.window == host.window && SGVideoSwitchHidden() &&
-        host.traitCollection.userInterfaceIdiom == UIUserInterfaceIdiomPhone && host.bounds.size.height > host.bounds.size.width) {
+    if (eligibleForFloatingSuppression(host, unit)) {
         UIView *stack = SGRFindByIdentifier(host, @"npv.bottomStackView", &kStackKey);
-        if (stack && [unit isDescendantOfView:stack]) {
-            root = unit.layer;
+        if (stack && [unit isDescendantOfView:stack] && (SGVideoSwitchHidden() || suppressed)) {
             CGRect strip = [host convertRect:unit.bounds fromView:unit];
             UIView *winner = nil;
             empty = !CGRectIsEmpty(strip) && CGRectContainsRect([host convertRect:stack.bounds fromView:stack], strip) &&
-                chipTopInBranch(unit, unit, unit.bounds, &winner, NO) == CGFLOAT_MAX;
+                chipTopInBranch(unit, unit, unit.bounds, &winner, NO, NO) == CGFLOAT_MAX;
         }
     }
-    // With the line on, placement already watches this same unit for chip movement.
-    if (!SGRPlayerLyricLineOn()) watchLineChip(root);
+    watchLineChip(floatingWatchRootFor(host));
     SGRPlayerEmptyStripIn(empty ? host : nil);
+    if (!SGRPlayerLyricLineOn()) keepRoomUnderCover(host);
 }
 
 // Spotify's own lyric preview under the cover, beside the tilt view, shown when Spotify's lyrics setting has it:
@@ -998,18 +1627,63 @@ static void settlePreview(UIView *host, UIView *tilt, BOOL takes) {
     // A hand-over found by an update rather than a pass (the switch set where no notification says so, lines kept)
     // measures the room again on the player's next pass.
     if (takes != sg_takesPreview) {
-        SGLog(@"redesign player: the line under the cover %@ Spotify's lyric preview",
-              takes ? @"takes the place of" : @"gives the place back to");
+        SGLog(@"redesign player: Spotify's lyric preview under the cover %@", takes ? @"hidden" : @"given back");
         sg_takesPreview = takes;
         [host setNeedsLayout];
     }
 }
 
+static BOOL floatingStripHasVisibleControl(UIView *host) {
+    UIView *unit = resolveLiveFloatingUnit(host);
+    if (!floatingUnitAttached(host, unit)) return NO;
+    UIView *stack = SGRFindByIdentifier(host, @"npv.bottomStackView", &kStackKey);
+    if (!stack || ![unit isDescendantOfView:stack]) return NO;
+    CGRect strip = [host convertRect:unit.bounds fromView:unit];
+    if (CGRectIsEmpty(strip) || !CGRectContainsRect([host convertRect:stack.bounds fromView:stack], strip)) return NO;
+    UIView *winner = nil;
+    return chipTopInBranch(unit, unit, unit.bounds, &winner, NO, YES) != CGFLOAT_MAX;
+}
+
+// With the line off, the room under the cover stays empty (SGRPlayerHidesPreview) and the cover keeps its whole square
+// over the room Spotify left the preview when no non-lyric floating control occupies the strip; an empty floating strip
+// without a preview is filled by SGRPlayerEmptyStripIn, and a clip playing in its place is left as it is.
+static void keepRoomUnderCover(UIView *host) {
+    static BOOL keeping;
+    UIView *tilt = SGRPlayerShowingCover().superview;
+    if (!host || keeping || ![tilt isDescendantOfView:host]) return;
+    keeping = YES;
+    BOOL hides = SGRPlayerHidesPreview(NO, host.bounds.size.height > host.bounds.size.width, NO);
+    settlePreview(host, tilt, hides);
+    BOOL preview = NO;
+    SGRPlayerPreviewLayers(tilt.superview, &preview);
+    BOOL reclaim = hides && !SGRPlayerMotionShowing() && preview && !floatingStripHasVisibleControl(host);
+    CGRect normal = reclaim
+        ? SGRPlayerNormalCover(host, tilt, CGRectGetWidth(CGRectInset(host.bounds, 3 * SGRGrid, 0))) : CGRectNull;
+    SGRPlayerReserveCover(CGRectIsNull(normal) ? nil : tilt, CGRectIsNull(normal) ? 0 : normal.size.width);
+    keeping = NO;
+}
+
+// A cover or a preview in the player laid out: the line follows the cover, or the cover keeps its room.
+static void coverLaidOut(UIView *view) {
+    UIView *host = sg_host;
+    if (!host || SGRPlayerReservingCover() || ![view isDescendantOfView:host]) return;
+    if (!lineActiveFor(host)) {
+        deferHostPlace(host);
+        return;
+    }
+    if (SGRPlayerLyricLineOn()) placeLine();
+    else keepRoomUnderCover(host);
+}
+
 static void placeLine(void) {
     UIView *host = sg_host;
-    static BOOL placing;
-    if (!host || !SGRPlayerLyricLineOn() || placing) return;
-    placing = YES; // Reserving or releasing a tilt synchronously lays it out again.
+    if (!host || !SGRPlayerLyricLineOn() || sg_placingLine) return;
+    if (!lineActiveFor(host)) {
+        deferHostPlace(host);
+        return;
+    }
+    SGViewClearPendingRefresh(host, &kHostPlaceRefreshKey);
+    sg_placingLine = YES; // Reserving or releasing a tilt synchronously lays it out again.
     SGRLyricLineView *line = objc_getAssociatedObject(host, &kLineKey);
     if (!line) {
         line = [[SGRLyricLineView alloc] initWithFrame:CGRectZero];
@@ -1017,9 +1691,8 @@ static void placeLine(void) {
         SGLog(@"redesign player: the line under the cover goes into %@", NSStringFromClass(host.class));
     }
     if (line.superview != host) [host addSubview:line];
-    UIView *unitView = sg_floating.viewIfLoaded;
-    if (line.running)
-        watchLineChip(unitView.window == host.window ? unitView.layer : nil);
+    reconcileFloatingControls(host);
+    watchLineChip(floatingWatchRootFor(host));
 
     UIView *art = SGRPlayerShowingCover();
     UIView *tilt = art.superview;
@@ -1036,7 +1709,7 @@ static void placeLine(void) {
     line.chipArea = CGRectNull;
     line.normalSide = 0;
     line.ownedTilt = nil;
-    BOOL wants = title && SGRPlayerLineTakesPreview(YES, host.bounds.size.height > host.bounds.size.width, playingTrackSynced());
+    BOOL wants = title && SGRPlayerHidesPreview(YES, host.bounds.size.height > host.bounds.size.width, playingTrackSynced());
     CGRect stackFrame = stack ? [host convertRect:stack.bounds fromView:stack] : CGRectNull;
     CGRect anchor = title ? [host convertRect:title.bounds fromView:title] : stackFrame;
     if (clear && stack && host.bounds.size.height > host.bounds.size.width) {
@@ -1058,7 +1731,7 @@ static void placeLine(void) {
         chipTop = visibleChipTop(host, line.chipArea);
         // Removing the button need not collapse Spotify's allocated strip. Only visible
         // paint sets clearance, but the strip itself explains the narrower native square.
-        UIView *unit = sg_floating.viewIfLoaded;
+        UIView *unit = resolveLiveFloatingUnit(host);
         CGRect strip = host.window && unit.window == host.window ? [host convertRect:unit.bounds fromView:unit] : CGRectNull;
         BOOL allocated = !CGRectIsEmpty(strip) && CGRectContainsRect(stackFrame,strip) && CGRectGetMaxY(strip) <= bottom;
         if (wants && !CGRectIsNull(normal) &&
@@ -1093,10 +1766,20 @@ static void placeLine(void) {
         line.fits = fits;
         [line tick];
     }
-    placing = NO;
+    sg_placingLine = NO;
+    if (sg_floatingRefreshFollowUp && !sg_reconcilingFloating) {
+        sg_floatingRefreshFollowUp = NO;
+        scheduleFloatingHostRefresh();
+    }
 }
 
-void SGRPlayerLyricClipChanged(void) { placeLine(); }
+void SGRPlayerLyricClipChanged(void) {
+    if (SGRPlayerLyricLineOn()) placeLine();
+    else if (sg_host) {
+        if (lineActiveFor(sg_host)) keepRoomUnderCover(sg_host);
+        else deferHostPlace(sg_host);
+    }
+}
 
 CGRect SGRPlayerVisibleClipLineIn(UIView *view) {
     SGRLyricLineView *line = objc_getAssociatedObject(sg_host, &kLineKey);
@@ -1116,6 +1799,14 @@ CGRect SGRPlayerLyricLineIn(UIView *view) {
 // trailing to the column's, 9.2.0), the column's own distance from the player's side counted as where its content
 // starts. Only where the column runs from side to side: a column of a wide player has no title under it to start with.
 static void holdPreviewMargin(UIView *preview, UIView *host) {
+    if (!host || ![preview isDescendantOfView:host]) return;
+    if (!SGViewForegroundActive(preview) || !SGViewForegroundActive(host)) {
+        SGViewDeferRefresh(preview, &kPreviewMarginRefreshKey, ^(UIView *p) {
+            [p setNeedsLayout];
+        });
+        return;
+    }
+    SGViewClearPendingRefresh(preview, &kPreviewMarginRefreshKey);
     UIView *column = preview.superview;
     if (!column || column.bounds.size.width <= 0 || !host.window) return;
     CGRect inHost = [host convertRect:column.bounds fromView:column];
@@ -1125,33 +1816,30 @@ static void holdPreviewMargin(UIView *preview, UIView *host) {
     SGRPlayerHoldMargin(preview, across ? (rtl ? right : left) : SGRPlayerSideMargin);
 }
 
-// The cover's own layout (PlayerArtwork.x sizes it there): the line follows where the cover now is. Only the
-// player's covers, not the now playing bar's.
+// The cover's own layout (PlayerArtwork.x sizes it there): the line follows where the cover now is, or the cover keeps
+// its room. Only the player's covers, not the now playing bar's.
 %group SGRLyricPreviewLayout
 %hook _TtC35CreativeWorkCommons_CoverArtTiltKit16CoverArtTiltView
 - (void)layoutSubviews {
     %orig;
-    UIView *host = sg_host;
-    if (host && [(UIView *)self isDescendantOfView:host]) placeLine();
+    coverLaidOut((UIView *)self);
 }
 %end
 
 // Spotify's own lyric preview (9.1.90) gets its height when its lyrics arrive, after the cover's last pass: the line
-// stands down there and then rather than on the player's next layout. While the line takes its place, its passes
-// (and the older LyricsContainerView's) are where Spotify sets its alpha back, and where it is hidden again.
+// stands down there and then rather than on the player's next layout. While it is hidden, its passes (and the older
+// LyricsContainerView's) are where Spotify sets its alpha back, and where it is hidden again.
 %hook _TtC25Lyrics_NPVElementsKitImpl24LyricsElementWrapperView
 - (void)layoutSubviews {
     %orig;
-    UIView *host = sg_host;
-    if (host && [(UIView *)self isDescendantOfView:host]) placeLine();
+    coverLaidOut((UIView *)self);
 }
 %end
 
 %hook _TtC22Lyrics_NPVContainerKit19LyricsContainerView
 - (void)layoutSubviews {
     %orig;
-    UIView *host = sg_host;
-    if (host && [(UIView *)self isDescendantOfView:host]) placeLine();
+    coverLaidOut((UIView *)self);
 }
 %end
 %end
@@ -1206,11 +1894,12 @@ static void watchPreviewTaps(UIView *preview) {
 - (void)didMoveToWindow {
     %orig;
     watchPreviewTaps((UIView *)self);
+    SGViewFlushPendingRefresh((UIView *)self, &kPreviewMarginRefreshKey);
 }
 - (void)layoutSubviews {
     %orig;
     UIView *host = sg_host;
-    if (host && [(UIView *)self isDescendantOfView:host]) holdPreviewMargin((UIView *)self, host);
+    holdPreviewMargin((UIView *)self, host);
 }
 %end
 
@@ -1218,23 +1907,30 @@ static void watchPreviewTaps(UIView *preview) {
 - (void)didMoveToWindow {
     %orig;
     watchPreviewTaps((UIView *)self);
+    SGViewFlushPendingRefresh((UIView *)self, &kPreviewMarginRefreshKey);
 }
 - (void)layoutSubviews {
     %orig;
     UIView *host = sg_host;
-    if (host && [(UIView *)self isDescendantOfView:host]) holdPreviewMargin((UIView *)self, host);
+    holdPreviewMargin((UIView *)self, host);
 }
 %end
 
 %hook _TtC19NowPlaying_ViewImpl24NowPlayingViewController
 - (void)viewWillAppear:(BOOL)animated {
     %orig;
-    [objc_getAssociatedObject(((UIViewController *)self).viewIfLoaded, &kLineKey) setPlayerCovered:NO];
+    uncoverPlayerHost(((UIViewController *)self).viewIfLoaded);
 }
 - (void)viewDidDisappear:(BOOL)animated {
-    if (((UIViewController *)self).viewIfLoaded == sg_host) {
+    UIView *host = ((UIViewController *)self).viewIfLoaded;
+    if (host && host == sg_host && !hostHasVisibleScrollOwner(host)) {
+        sg_coveredHost = host.window ? host : nil;
+        sg_coveredWindow = host.window;
+        sg_detachedHost = host.window ? nil : host;
         if (SGRPlayerLyricLineOn()) {
             [objc_getAssociatedObject(sg_host, &kLineKey) setPlayerCovered:YES];
+            watchLineChip(nil);
+            watchVideoSurfaces(nil, NO);
             flushChip(YES);
         }
         else { sg_host = nil; refreshEmptyStrip(nil); }
@@ -1245,31 +1941,494 @@ static void watchPreviewTaps(UIView *preview) {
     %orig;
     UIView *host = ((UIViewController *)self).viewIfLoaded;
     if (!host.window) return;
+    if (sg_coveredHost && (host != sg_coveredHost || host.window != sg_coveredWindow)) {
+        sg_coveredHost = nil;
+        sg_coveredWindow = nil;
+    }
+    sg_detachedHost = nil;
     if (sg_host != host && SGRPlayerLyricLineOn()) flushChip(YES);
     sg_host = host;
+    if (!lineActiveFor(host)) {
+        deferHostPlace(host);
+        return;
+    }
     if (SGRPlayerLyricLineOn()) placeLine(); else refreshEmptyStrip(host);
 }
 %end
 
+// Track the enclosing scroll container's visibility so Audio <-> Music Video header swaps inside a visible player
+// do not latch NowPlayingViewController as covered when a late child viewDidDisappear: fires after re-parenting.
+%group SGRLyricLineScrollOwnerHook
+%hook _TtC21NowPlaying_ScrollImpl23NPVScrollViewController
+- (void)viewWillDisappear:(BOOL)animated {
+    objc_setAssociatedObject(self, &kScrollOwnerVisibleKey, @NO, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    %orig;
+}
+- (void)viewWillAppear:(BOOL)animated {
+    objc_setAssociatedObject(self, &kScrollOwnerVisibleKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    %orig;
+    reconcileCoveredDescendantInOwner((UIViewController *)self);
+}
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    reconcileCoveredDescendantInOwner((UIViewController *)self);
+}
+%end
+%end
+
+static BOOL floatingUnitWindowLive(UIViewController *unit) {
+    UIView *view = unit.viewIfLoaded;
+    if (!view || !view.window) return NO;
+    UIView *host = sg_host;
+    if (host && host.window && (view.window != host.window || ![view isDescendantOfView:host])) return NO;
+    return YES;
+}
+
+@interface SGRLineUnitWindowBox : NSObject
+@property (nonatomic, weak) UIViewController *unit;
+@end
+@implementation SGRLineUnitWindowBox @end
+
+static char kLineUnitWinKey, kLineUnitWinClsKey;
+
+static void floatingUnitDidMoveToWindow(UIViewController *unit) {
+    if (!unit) return;
+    if (floatingUnitWindowLive(unit)) {
+        sg_floating = unit;
+        refreshFloatingHost();
+        return;
+    }
+    if (sg_floating == unit) sg_floating = nil;
+    resolveLiveFloatingUnit(sg_host);
+    refreshFloatingHost();
+}
+
+static void floatingUnitDidDisappear(UIViewController *unit) {
+    if (!unit) return;
+    if (floatingUnitWindowLive(unit)) {
+        refreshFloatingHost();
+        return;
+    }
+    if (sg_floating == unit) sg_floating = nil;
+    resolveLiveFloatingUnit(sg_host);
+    refreshFloatingHost();
+}
+
+static void clearFloatingUnitWindow(UIView *view, UIViewController *unit) {
+    if (!view) return;
+    SGRLineUnitWindowBox *box = objc_getAssociatedObject(view, &kLineUnitWinKey);
+    if (box && (!unit || box.unit == unit)) box.unit = nil;
+}
+
+static void watchFloatingUnitWindow(UIViewController *unit) {
+    UIView *view = unit.viewIfLoaded;
+    if (!view) return;
+    SGRLineUnitWindowBox *box = objc_getAssociatedObject(view, &kLineUnitWinKey);
+    if (!box) {
+        box = [SGRLineUnitWindowBox new];
+        objc_setAssociatedObject(view, &kLineUnitWinKey, box, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    box.unit = unit;
+
+    SEL sel = @selector(didMoveToWindow);
+    Class reported = view.class;
+    const char *reportedName = class_getName(reported);
+    if (strncmp(reportedName, "_Tt", 3) == 0 || strchr(reportedName, '.') != NULL) {
+        if (objc_getAssociatedObject(reported, &kLineUnitWinClsKey)) return;
+        Method inherited = class_getInstanceMethod(reported, sel);
+        if (!inherited) return;
+        Method own = NULL;
+        unsigned int count = 0;
+        Method *methods = class_copyMethodList(reported, &count);
+        for (unsigned int i = 0; i < count; i++) {
+            if (method_getName(methods[i]) == sel) { own = methods[i]; break; }
+        }
+        free(methods);
+        IMP replaced = own ? method_getImplementation(own) : NULL;
+        IMP imp = imp_implementationWithBlock(^(UIView *selfView) {
+            if (replaced) {
+                ((void (*)(id, SEL))replaced)(selfView, sel);
+            } else {
+                struct objc_super sup = { selfView, class_getSuperclass(reported) };
+                ((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&sup, sel);
+            }
+            SGRLineUnitWindowBox *b = objc_getAssociatedObject(selfView, &kLineUnitWinKey);
+            if (b.unit && b.unit.viewIfLoaded == selfView) floatingUnitDidMoveToWindow(b.unit);
+        });
+        if (own) method_setImplementation(own, imp);
+        else if (!class_addMethod(reported, sel, imp, method_getTypeEncoding(inherited))) return;
+        objc_setAssociatedObject(reported, &kLineUnitWinClsKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return;
+    }
+
+    static const char *const kPrefix = "SGRLineUnitWin_";
+    Class current = object_getClass(view);
+    for (Class c = current; c; c = class_getSuperclass(c)) {
+        if (strncmp(class_getName(c), kPrefix, strlen(kPrefix)) == 0) return;
+    }
+    const char *name = class_getName(current);
+    if (strncmp(name, "NSKVONotifying_", 15) == 0) return;
+    NSString *subName = [NSString stringWithFormat:@"%s%s", kPrefix, name];
+    Class sub = objc_getClass(subName.UTF8String);
+    if (!sub) {
+        sub = objc_allocateClassPair(current, subName.UTF8String, 0);
+        if (!sub) return;
+        Method m = class_getInstanceMethod(current, sel);
+        IMP imp = imp_implementationWithBlock(^(UIView *selfView) {
+            struct objc_super sup = { selfView, current };
+            ((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&sup, sel);
+            SGRLineUnitWindowBox *b = objc_getAssociatedObject(selfView, &kLineUnitWinKey);
+            if (b.unit && b.unit.viewIfLoaded == selfView) floatingUnitDidMoveToWindow(b.unit);
+        });
+        if (m) class_addMethod(sub, sel, imp, method_getTypeEncoding(m));
+        class_addMethod(sub, @selector(class), imp_implementationWithBlock(^Class(id selfView) { return reported; }), "#@:");
+        objc_registerClassPair(sub);
+    }
+    object_setClass(view, sub);
+}
+
 %hook _TtC20NowPlaying_ModesImpl20FloatingElementsUnit
+- (void)setView:(UIView *)view {
+    UIView *oldView = ((UIViewController *)self).viewIfLoaded;
+    if (oldView && oldView != view) clearFloatingUnitWindow(oldView, (UIViewController *)self);
+    %orig;
+    watchFloatingUnitWindow((UIViewController *)self);
+}
+- (void)viewDidLoad {
+    %orig;
+    watchFloatingUnitWindow((UIViewController *)self);
+}
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    watchFloatingUnitWindow((UIViewController *)self);
+    floatingUnitDidMoveToWindow((UIViewController *)self);
+}
+- (void)viewDidDisappear:(BOOL)animated {
+    %orig;
+    floatingUnitDidDisappear((UIViewController *)self);
+}
 - (void)viewDidLayoutSubviews {
     %orig;
+    watchFloatingUnitWindow((UIViewController *)self);
+    if (!floatingUnitWindowLive((UIViewController *)self)) return;
     sg_floating = (UIViewController *)self;
-    if (SGRPlayerLyricLineOn()) { placeLine(); return; }
-    refreshEmptyStrip(sg_host);
+    refreshFloatingHost();
 }
 %end
 
+%group SGRLyricLineVideoSurfaceHooks
+%hook SPTVideoSurfaceImpl
+- (void)didMoveToSuperview {
+    %orig;
+    refreshVideoSurfaceFor((UIView *)self);
+}
+- (void)didMoveToWindow {
+    %orig;
+    refreshVideoSurfaceFor((UIView *)self);
+}
+- (void)setHidden:(BOOL)hidden {
+    BOOL was = ((UIView *)self).hidden;
+    %orig;
+    if (was != hidden) refreshVideoSurfaceFor((UIView *)self);
+}
+- (void)setAlpha:(CGFloat)alpha {
+    CGFloat was = ((UIView *)self).alpha;
+    %orig;
+    if ((was <= 0.01) != (alpha <= 0.01)) refreshVideoSurfaceFor((UIView *)self);
+}
+- (void)layoutSubviews {
+    %orig;
+    refreshVideoSurfaceFor((UIView *)self);
+}
+%end
+%end
+
+%group SGRLyricLineVideoSurfaceAttachedHook
+%hook SPTVideoSurfaceImpl
+- (void)setIsAttached:(BOOL)attached {
+    %orig;
+    refreshVideoSurfaceFor((UIView *)self);
+}
+%end
+%end
+
+%group SGRLyricLineHorizontalVideoCellHook
+%hook _TtC28NowPlaying_ContentLayersImpl23HorizontalVideoCellImpl
+- (void)setHidden:(BOOL)hidden {
+    BOOL was = ((UIView *)self).hidden;
+    %orig;
+    if (was != hidden && containsContentVideoSurface((UIView *)self)) refreshVideoSurfaceHost();
+}
+- (void)setAlpha:(CGFloat)alpha {
+    CGFloat was = ((UIView *)self).alpha;
+    %orig;
+    if ((was <= 0.01) != (alpha <= 0.01) && containsContentVideoSurface((UIView *)self)) refreshVideoSurfaceHost();
+}
+- (void)layoutSubviews {
+    %orig;
+    if (containsContentVideoSurface((UIView *)self)) refreshVideoSurfaceHost();
+}
+%end
+%end
+
+%group SGRLyricLineVerticalVideoCellHook
+%hook _TtC28NowPlaying_ContentLayersImpl31VerticalVideoCellImplementation
+- (void)setHidden:(BOOL)hidden {
+    BOOL was = ((UIView *)self).hidden;
+    %orig;
+    if (was != hidden && containsContentVideoSurface((UIView *)self)) refreshVideoSurfaceHost();
+}
+- (void)setAlpha:(CGFloat)alpha {
+    CGFloat was = ((UIView *)self).alpha;
+    %orig;
+    if ((was <= 0.01) != (alpha <= 0.01) && containsContentVideoSurface((UIView *)self)) refreshVideoSurfaceHost();
+}
+- (void)layoutSubviews {
+    %orig;
+    if (containsContentVideoSurface((UIView *)self)) refreshVideoSurfaceHost();
+}
+%end
+%end
+
+@interface SGRFloatingTrackObserver : NSObject <SGPlayerStateObserver>
+@end
+
+@implementation SGRFloatingTrackObserver {
+    NSString *_lastURI;
+}
+- (void)playerStateDidChange:(SPTPlayerState *)state {
+    NSString *uri = SGURIString(state.track.URI);
+    if (uri == _lastURI || [uri isEqualToString:_lastURI]) return;
+    _lastURI = [uri copy];
+    scheduleFloatingHostRefresh();
+}
+@end
+
+static SGRFloatingTrackObserver *sg_floatingTrackObserver;
+
+static BOOL isTargetFloatingID(NSString *ident) {
+    return [ident isEqualToString:SGVideoSwitchIdentifier] || [ident isEqualToString:kChaptersIdentifier];
+}
+
+static BOOL isPrimaryFloatingCandidate(UIView *view, NSString *oldID, NSString *newID) {
+    if (!view || !sg_host || !lineActive()) return NO;
+    if (objc_getAssociatedObject(view, &kFloatingSuppressKey) != nil) return YES;
+    if (playerHostCovered(sg_host)) return NO;
+    if (!isTargetFloatingID(oldID) && !isTargetFloatingID(newID)) return NO;
+    UIView *unit = resolveLiveFloatingUnit(sg_host);
+    return floatingUnitAttached(sg_host, unit) && [view isDescendantOfView:unit];
+}
+
+static Method findOwnMethod(Class cls, SEL sel) {
+    unsigned int count = 0;
+    Method *methods = class_copyMethodList(cls, &count);
+    Method own = NULL;
+    for (unsigned int i = 0; i < count; i++) {
+        if (method_getName(methods[i]) == sel) {
+            own = methods[i];
+            break;
+        }
+    }
+    free(methods);
+    return own;
+}
+
+static void installPrimaryMethod(Class cls, SEL sel, IMP (^makeIMP)(IMP replaced)) {
+    Method inherited = class_getInstanceMethod(cls, sel);
+    if (!inherited) return;
+    Method own = findOwnMethod(cls, sel);
+    IMP replaced = own ? method_getImplementation(own) : NULL;
+    IMP imp = makeIMP(replaced);
+    if (!imp) return;
+    if (own) method_setImplementation(own, imp);
+    else class_addMethod(cls, sel, imp, method_getTypeEncoding(inherited));
+}
+
+// Narrow post-original subclass-only hooks on Spotify's concrete Primary button class:
+// never mutates UIView/UIControl/NowPlaying.Button IMPs and never changes isa.
+static void installPrimarySwitchHooks(void) {
+    static BOOL installed;
+    if (installed) return;
+    Class primaryClass = NSClassFromString(@"_TtCCO22NowPlaying_ElementsKit10NowPlaying6Button7Primary");
+    if (!primaryClass) return;
+    installed = YES;
+
+    installPrimaryMethod(primaryClass, @selector(setEnabled:), ^IMP(IMP replaced) {
+        SEL sel = @selector(setEnabled:);
+        return imp_implementationWithBlock(^(UIControl *selfCtrl, BOOL enabled) {
+            BOOL was = selfCtrl.enabled;
+            if (replaced) ((void (*)(id, SEL, BOOL))replaced)(selfCtrl, sel, enabled);
+            else {
+                struct objc_super sup = { selfCtrl, class_getSuperclass(primaryClass) };
+                ((void (*)(struct objc_super *, SEL, BOOL))objc_msgSendSuper)(&sup, sel, enabled);
+            }
+            if (was != selfCtrl.enabled
+                && isPrimaryFloatingCandidate(selfCtrl, selfCtrl.accessibilityIdentifier, selfCtrl.accessibilityIdentifier)) {
+                scheduleFloatingHostRefresh();
+            }
+        });
+    });
+
+    installPrimaryMethod(primaryClass, @selector(setUserInteractionEnabled:), ^IMP(IMP replaced) {
+        SEL sel = @selector(setUserInteractionEnabled:);
+        return imp_implementationWithBlock(^(UIView *selfView, BOOL enabled) {
+            if (sg_internalInteractionDepth > 0) {
+                if (replaced) ((void (*)(id, SEL, BOOL))replaced)(selfView, sel, enabled);
+                else {
+                    struct objc_super sup = { selfView, class_getSuperclass(primaryClass) };
+                    ((void (*)(struct objc_super *, SEL, BOOL))objc_msgSendSuper)(&sup, sel, enabled);
+                }
+                return;
+            }
+            SGRFloatingSuppressedState *state = objc_getAssociatedObject(selfView, &kFloatingSuppressKey);
+            BOOL wasNative = state ? state.savedUserInteraction : selfView.userInteractionEnabled;
+            if (replaced) ((void (*)(id, SEL, BOOL))replaced)(selfView, sel, enabled);
+            else {
+                struct objc_super sup = { selfView, class_getSuperclass(primaryClass) };
+                ((void (*)(struct objc_super *, SEL, BOOL))objc_msgSendSuper)(&sup, sel, enabled);
+            }
+            if (state) {
+                state.savedUserInteraction = enabled;
+                if (enabled) setFloatingUserInteractionInternal(selfView, NO);
+                if (wasNative != enabled) scheduleFloatingHostRefresh();
+                return;
+            }
+            if (wasNative != selfView.userInteractionEnabled
+                && isPrimaryFloatingCandidate(selfView, selfView.accessibilityIdentifier, selfView.accessibilityIdentifier)) {
+                scheduleFloatingHostRefresh();
+            }
+        });
+    });
+
+    installPrimaryMethod(primaryClass, @selector(setAccessibilityIdentifier:), ^IMP(IMP replaced) {
+        SEL sel = @selector(setAccessibilityIdentifier:);
+        return imp_implementationWithBlock(^(UIView *selfView, NSString *identifier) {
+            NSString *oldID = [selfView.accessibilityIdentifier copy];
+            if (replaced) ((void (*)(id, SEL, NSString *))replaced)(selfView, sel, identifier);
+            else {
+                struct objc_super sup = { selfView, class_getSuperclass(primaryClass) };
+                ((void (*)(struct objc_super *, SEL, NSString *))objc_msgSendSuper)(&sup, sel, identifier);
+            }
+            NSString *newID = selfView.accessibilityIdentifier;
+            BOOL changed = (oldID != newID) && ![oldID isEqualToString:newID];
+            if (changed && isPrimaryFloatingCandidate(selfView, oldID, newID)) {
+                scheduleFloatingHostRefresh();
+            }
+        });
+    });
+
+    installPrimaryMethod(primaryClass, @selector(setHidden:), ^IMP(IMP replaced) {
+        SEL sel = @selector(setHidden:);
+        return imp_implementationWithBlock(^(UIView *selfView, BOOL hidden) {
+            BOOL was = selfView.hidden;
+            if (replaced) ((void (*)(id, SEL, BOOL))replaced)(selfView, sel, hidden);
+            else {
+                struct objc_super sup = { selfView, class_getSuperclass(primaryClass) };
+                ((void (*)(struct objc_super *, SEL, BOOL))objc_msgSendSuper)(&sup, sel, hidden);
+            }
+            if (was != selfView.hidden
+                && isPrimaryFloatingCandidate(selfView, selfView.accessibilityIdentifier, selfView.accessibilityIdentifier)) {
+                scheduleFloatingHostRefresh();
+            }
+        });
+    });
+
+    installPrimaryMethod(primaryClass, @selector(setAlpha:), ^IMP(IMP replaced) {
+        SEL sel = @selector(setAlpha:);
+        return imp_implementationWithBlock(^(UIView *selfView, CGFloat alpha) {
+            CGFloat was = selfView.alpha;
+            if (replaced) ((void (*)(id, SEL, CGFloat))replaced)(selfView, sel, alpha);
+            else {
+                struct objc_super sup = { selfView, class_getSuperclass(primaryClass) };
+                ((void (*)(struct objc_super *, SEL, CGFloat))objc_msgSendSuper)(&sup, sel, alpha);
+            }
+            SGRFloatingSuppressedState *state = objc_getAssociatedObject(selfView, &kFloatingSuppressKey);
+            NSString *ident = selfView.accessibilityIdentifier ?: state.suppressedIdentifier;
+            BOOL wasLiveAlpha = floatingControlAlphaLive(was, ident);
+            BOOL nowLiveAlpha = floatingControlAlphaLive(selfView.alpha, ident);
+            if (wasLiveAlpha != nowLiveAlpha
+                && isPrimaryFloatingCandidate(selfView, selfView.accessibilityIdentifier, selfView.accessibilityIdentifier)) {
+                scheduleFloatingHostRefresh();
+            }
+        });
+    });
+
+    installPrimaryMethod(primaryClass, @selector(layoutSubviews), ^IMP(IMP replaced) {
+        SEL sel = @selector(layoutSubviews);
+        return imp_implementationWithBlock(^(UIView *selfView) {
+            if (replaced) ((void (*)(id, SEL))replaced)(selfView, sel);
+            else {
+                struct objc_super sup = { selfView, class_getSuperclass(primaryClass) };
+                ((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&sup, sel);
+            }
+            if (isPrimaryFloatingCandidate(selfView, selfView.accessibilityIdentifier, selfView.accessibilityIdentifier)) {
+                BOOL suppressed = objc_getAssociatedObject(selfView, &kFloatingSuppressKey) != nil;
+                BOOL empty = CGRectIsEmpty(selfView.bounds);
+                if ((!suppressed && !empty) || (suppressed && empty)) {
+                    scheduleFloatingHostRefresh();
+                }
+            }
+        });
+    });
+
+    installPrimaryMethod(primaryClass, @selector(didMoveToWindow), ^IMP(IMP replaced) {
+        SEL sel = @selector(didMoveToWindow);
+        return imp_implementationWithBlock(^(UIView *selfView) {
+            if (replaced) ((void (*)(id, SEL))replaced)(selfView, sel);
+            else {
+                struct objc_super sup = { selfView, class_getSuperclass(primaryClass) };
+                ((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&sup, sel);
+            }
+            if (isPrimaryFloatingCandidate(selfView, selfView.accessibilityIdentifier, selfView.accessibilityIdentifier)) {
+                scheduleFloatingHostRefresh();
+            }
+        });
+    });
+}
+
 %ctor {
     if (!SGRedesignedUI()) return;
+    sg_floatingTrackObserver = [SGRFloatingTrackObserver new];
+    SGAddPlayerStateObserver(sg_floatingTrackObserver);
+    SGRPlayerTitleSetFloatingObserver(^{ refreshFloatingHost(); });
+    SGRPlayerMenuSetChaptersProvider(^UIControl *{ return liveChaptersControl(); }, ^BOOL { return fireLiveChapters(); });
+    [NSNotificationCenter.defaultCenter addObserverForName:SGRPlayerTitleMenuDidUpdateNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+        refreshFloatingHost();
+    }];
+    [NSNotificationCenter.defaultCenter addObserverForName:SGSceneActivityDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+        UIView *host = sg_host;
+        if (note.object && host && (!host.window || host.window.windowScene != note.object)) return;
+        if (!lineActiveFor(host)) {
+            watchLineChip(nil);
+            watchVideoSurfaces(nil, NO);
+            if (host && (!SGRPlayerLyricLineOn() || !objc_getAssociatedObject(host, &kLineKey))) {
+                deferHostPlace(host);
+            }
+        }
+    }];
+    %init(SGRLyricPreviewLayout);
     if (SGRPlayerLyricLineOn()) {
-        %init(SGRLyricPreviewLayout);
 #if SG_DRIVER
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:nil
             usingBlock:^(NSNotification *note) { flushChip(YES); }];
 #endif
     }
     %init;
+    installPrimarySwitchHooks();
+    if (NSClassFromString(@"_TtC21NowPlaying_ScrollImpl23NPVScrollViewController")) {
+        %init(SGRLyricLineScrollOwnerHook);
+    }
+    Class surfaceClass = NSClassFromString(@"SPTVideoSurfaceImpl");
+    if (surfaceClass) {
+        %init(SGRLyricLineVideoSurfaceHooks);
+        if (class_getInstanceMethod(surfaceClass, @selector(setIsAttached:))) %init(SGRLyricLineVideoSurfaceAttachedHook);
+    }
+    if (NSClassFromString(@"_TtC28NowPlaying_ContentLayersImpl23HorizontalVideoCellImpl")) {
+        %init(SGRLyricLineHorizontalVideoCellHook);
+    }
+    if (NSClassFromString(@"_TtC28NowPlaying_ContentLayersImpl31VerticalVideoCellImplementation")) {
+        %init(SGRLyricLineVerticalVideoCellHook);
+    }
     SGRequireClasses(@[
         @"_TtC35CreativeWorkCommons_CoverArtTiltKit16CoverArtTiltView",
         @"_TtC19NowPlaying_ViewImpl24NowPlayingViewController",

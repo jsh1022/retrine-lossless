@@ -9,7 +9,9 @@ those keys and texts; every other .lproj has the same keys, and each translation
 (kind and number, in argument order; %2$@ may reorder them); the bundle's Info.plist and tables lint; and the
 source files pass no new untranslated text to a row, section, alert, label or title list (scripts/strings-allow.txt
 lists the deliberate exceptions, such as brand names)."""
-import os, re, subprocess, sys, shutil
+import base64, datetime, os, plistlib, re, subprocess, sys, shutil
+import xml.etree.ElementTree as ET
+from xml.parsers.expat import ExpatError
 
 ROOT = os.path.normpath(os.path.join(os.path.dirname(os.path.abspath(__file__)), '..'))
 SOURCES = os.path.join(ROOT, 'tweak', 'Sources')
@@ -23,40 +25,30 @@ def problem(msg):
     problems.append(msg)
 
 # --- Objective-C literals --------------------------------------------------------------------------------------
+LITERAL_TOKEN = re.compile(
+    r'//[^\n]*|/\*[\s\S]*?(?:\*/|\Z)|\'(?:\\[\s\S]|[^\'\\\n])*\'?|(?P<objc>@)?"(?P<content>(?:\\[\s\S]|[^"\\\n])*)"?'
+)
+NON_WS = re.compile(r'\S')
+
 def literals(text):
     """@"..." literals, adjacent ones joined, comments and char literals skipped: (start, end, raw content)."""
-    i, n, units, cur = 0, len(text), [], None
-    while i < n:
-        c = text[i]
-        if text.startswith('//', i):
-            j = text.find('\n', i); i = n if j < 0 else j; continue
-        if text.startswith('/*', i):
-            j = text.find('*/', i + 2); i = n if j < 0 else j + 2; continue
-        if c == "'":
-            j = i + 1
-            while j < n and text[j] not in "'\n":
-                j += 2 if text[j] == '\\' else 1
-            i = j + 1
-            if cur: units.append(cur); cur = None
+    units, cur = [], None
+    for m in LITERAL_TOKEN.finditer(text):
+        content = m.group('content')
+        if content is None:
             continue
-        if c == '"' or (c == '@' and text.startswith('@"', i)):
-            s, j = i, i + (2 if c == '@' else 1)
-            while j < n and text[j] not in '"\n':
-                j += 2 if text[j] == '\\' else 1
-            content = text[s + (2 if c == '@' else 1):j]
-            if cur and not text[cur[1]:s].strip():
-                cur = (cur[0], j + 1, cur[2] + content, cur[3])
-            else:
-                if cur: units.append(cur)
-                cur = (s, j + 1, content, c == '@')
-            i = j + 1; continue
-        if not c.isspace() and cur:
-            units.append(cur); cur = None
-        i += 1
+        s, e = m.start(), m.end()
+        if cur and NON_WS.search(text, cur[1], s) is None:
+            cur = (cur[0], e, cur[2] + content, cur[3])
+        else:
+            if cur: units.append(cur)
+            cur = (s, e, content, m.group('objc') is not None)
     if cur: units.append(cur)
     return [(s, e, t) for s, e, t, objc in units if objc]
 
 def unescape(s):
+    if '\\' not in s:
+        return s
     out, i = [], 0
     while i < len(s):
         c = s[i]
@@ -172,6 +164,11 @@ PIXIE_UI_BEFORE = re.compile(
     r'(?:\bSAPSettingsCell\([^,\n]+,|\bSAP(?:Download)?Message\(|\bslotMessage:|'
     r'\b(?:title|subtitle|message)\s*=)\s*$')
 PIXIE_LIST_LINE = re.compile(r'\b(?:titles|title)\s*=')
+LOG_LINE = re.compile(r'SGLog\(|NSLog\(')
+PAREN_COMMA_BEFORE = re.compile(r'\)\s*,\s*$')
+DOUBLE_ARRAY_BEFORE = re.compile(r'@\[\s*@\[')
+TITLE_LIST_VAR = re.compile(r'\b(?:fieldLabels|buttonTitles|tabTitles|itemTitles)\b')
+ALPHA_TWO = re.compile(r'[A-Za-z].*[A-Za-z]', re.S)
 
 def source_files():
     for root in (SOURCES, PIXIE_SOURCES):
@@ -186,7 +183,6 @@ def scan_sources():
         text = open(path, encoding='utf-8').read()
         pixie = os.path.commonpath((path, PIXIE_SOURCES)) == PIXIE_SOURCES
         rel = os.path.relpath(path, ROOT if pixie else SOURCES)
-        settings = pixie or 'SGL(' in text or ROW_CALL.search(text)
         units = literals(text)
         for index, (s, e, raw) in enumerate(units):
             before = text[max(0, s - 200):s]
@@ -202,24 +198,103 @@ def scan_sources():
                 continue
             if LOCALIZE_CALL.search(before): continue   # the key itself
             line_start = text.rfind('\n', 0, s) + 1
-            line = text[line_start:text.find('\n', s) if text.find('\n', s) >= 0 else len(text)]
-            if re.search(r'SGLog\(|NSLog\(', line): continue
+            line_end = text.find('\n', s)
+            line = text[line_start:line_end if line_end >= 0 else len(text)]
+            if LOG_LINE.search(line): continue
             is_ui = UI_BEFORE.search(before) or (LIST_BEFORE.search(before) and LIST_LINE.search(line)) or \
-                    (re.search(r'\)\s*,\s*$', before) and 'Row(' in line) or \
+                    (PAREN_COMMA_BEFORE.search(before) and 'Row(' in line) or \
                     (pixie and (PIXIE_UI_BEFORE.search(before) or
                                 (LIST_BEFORE.search(before) and PIXIE_LIST_LINE.search(line))))
             if not is_ui:
                 if NESTED_ROW_TITLE.search(before) and ARRAY_TITLES.search(text[max(0, s - 250):s]):
                     is_ui = True
-                elif LIST_BEFORE.search(before) and not re.search(r'@\[\s*@\[', before) and \
-                     re.search(r'\b(?:fieldLabels|buttonTitles|tabTitles|itemTitles)\b', text[max(0, s - 250):s]):
+                elif LIST_BEFORE.search(before) and not DOUBLE_ARRAY_BEFORE.search(before) and \
+                     TITLE_LIST_VAR.search(text[max(0, s - 250):s]):
                     is_ui = True
             if is_ui:
                 text_ = unescape(raw)
                 # Words, not identifiers: a space, or a capital first. Flag keys and symbol names have neither.
-                if len(re.findall(r'[A-Za-z]', text_)) >= 2 and (' ' in text_.strip() or text_[:1].isupper()):
+                if ALPHA_TWO.search(text_) and (' ' in text_.strip() or text_[:1].isupper()):
                     ui.append((rel, text.count('\n', 0, s) + 1, text_))
     return used, ui
+
+PLIST_VALUE_TAGS = frozenset({'dict', 'array', 'string', 'integer', 'real', 'true', 'false', 'date', 'data'})
+PLIST_INT_RE = re.compile(r'^[+-]?(?:0[xX][0-9A-Fa-f]+|[0-9]+)\Z')
+PLIST_REAL_RE = re.compile(
+    r'^(?:[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?|[+-]?(?:inf|infinity)|nan)\Z',
+    re.IGNORECASE,
+)
+PLIST_DATE_RE = re.compile(r'^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z\Z')
+PLIST_INT_MIN = -(1 << 63)
+PLIST_INT_MAX = (1 << 64) - 1
+
+def _validate_plist_element(elem):
+    tag = elem.tag
+    if tag not in PLIST_VALUE_TAGS:
+        raise ValueError(f'unknown plist tag <{tag}>')
+    if tag == 'dict':
+        if (elem.text or '').strip():
+            raise ValueError('unexpected text inside <dict>')
+        children = list(elem)
+        if len(children) % 2 != 0:
+            raise ValueError('<dict> has odd number of children')
+        for i in range(0, len(children), 2):
+            key_elem, val_elem = children[i], children[i + 1]
+            if key_elem.tag != 'key' or len(key_elem) != 0:
+                raise ValueError(f'expected leaf <key> in <dict>, found <{key_elem.tag}>')
+            if (key_elem.tail or '').strip() or (val_elem.tail or '').strip():
+                raise ValueError('unexpected text inside <dict>')
+            _validate_plist_element(val_elem)
+    elif tag == 'array':
+        if (elem.text or '').strip():
+            raise ValueError('unexpected text inside <array>')
+        for child in elem:
+            if (child.tail or '').strip():
+                raise ValueError('unexpected text inside <array>')
+            _validate_plist_element(child)
+    elif tag in ('true', 'false'):
+        if len(elem) != 0 or (elem.text or '').strip():
+            raise ValueError(f'<{tag}> must be empty')
+    else:
+        if len(elem) != 0:
+            raise ValueError(f'<{tag}> cannot have child elements')
+        raw_text = elem.text or ''
+        if tag == 'integer':
+            text = raw_text.lstrip()
+            if not PLIST_INT_RE.match(text):
+                raise ValueError(f'invalid <integer> value {raw_text!r}')
+            base = 16 if text.lstrip('+-').startswith(('0x', '0X')) else 10
+            value = int(text, base)
+            if not (PLIST_INT_MIN <= value <= PLIST_INT_MAX):
+                raise ValueError(f'<integer> out of 64-bit range: {raw_text!r}')
+        elif tag == 'real':
+            text = raw_text.lstrip()
+            if not PLIST_REAL_RE.match(text):
+                raise ValueError(f'invalid <real> value {raw_text!r}')
+        elif tag == 'date':
+            if not PLIST_DATE_RE.match(raw_text):
+                raise ValueError(f'invalid <date> value {raw_text!r}')
+            datetime.datetime.strptime(raw_text, '%Y-%m-%dT%H:%M:%SZ')
+        elif tag == 'data':
+            compact = re.sub(r'\s+', '', raw_text)
+            base64.b64decode(compact, validate=True)
+
+def lint_plist_fallback(path):
+    """Strict plist check used when macOS plutil is unavailable."""
+    with open(path, 'rb') as f:
+        raw = f.read()
+    if raw.startswith(b'bplist00'):
+        data = plistlib.loads(raw, fmt=plistlib.FMT_BINARY)
+    else:
+        root = ET.fromstring(raw)
+        if root.tag != 'plist':
+            raise ValueError(f'unexpected root tag <{root.tag}>')
+        if (root.text or '').strip() or len(root) != 1 or (root[0].tail or '').strip():
+            raise ValueError('<plist> must contain a single root value')
+        _validate_plist_element(root[0])
+        data = plistlib.loads(raw, fmt=plistlib.FMT_XML)
+    if not isinstance(data, dict):
+        raise ValueError('Info.plist root is not a dictionary')
 
 def main():
     sync = '--sync' in sys.argv
@@ -253,13 +328,21 @@ def main():
     for rel, line, text in ui:
         if ('*', text) in allowed or (rel, text) in allowed: continue
         problem(f'{rel}:{line}: untranslated text {text!r}: wrap it in SGL(@"key", ...) or list it in scripts/strings-allow.txt')
+    info_plist = os.path.join(BUNDLE, 'Info.plist')
     if shutil.which('plutil'):
-        targets = [os.path.join(BUNDLE, 'Info.plist')] + [os.path.join(BUNDLE, d, 'Localizable.strings') for d in ['en.lproj'] + langs]
-        for t in targets:
-            r = subprocess.run(['plutil', '-lint', t], capture_output=True, text=True)
-            if r.returncode: problem(f'plutil: {r.stdout.strip() or r.stderr.strip()}')
+        targets = [info_plist] + [os.path.join(BUNDLE, d, 'Localizable.strings') for d in ['en.lproj'] + langs]
+        r = subprocess.run(['plutil', '-lint', *targets], capture_output=True, text=True)
+        if r.returncode:
+            detail = '\n'.join(
+                line for line in (r.stdout + '\n' + r.stderr).splitlines()
+                if line.strip() and not line.endswith(': OK')
+            )
+            problem(f'plutil: {detail or r.stdout.strip() or r.stderr.strip()}')
     else:
-        print('check-strings: plutil not found, the plist lint is skipped')
+        try:
+            lint_plist_fallback(info_plist)
+        except (OSError, plistlib.InvalidFileException, ET.ParseError, ExpatError, ValueError) as exc:
+            problem(f'{os.path.relpath(info_plist, ROOT)}: invalid plist: {exc}')
     for p in problems: print('check-strings:', p, file=sys.stderr)
     print(f'check-strings: {len(english)} keys, {len(langs)} translation(s), {len(problems)} problem(s)')
     sys.exit(1 if problems else 0)

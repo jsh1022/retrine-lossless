@@ -17,6 +17,55 @@ NSString *SGLyricsMatchKey(NSString *text) {
     return [[text.lowercaseString componentsSeparatedByCharactersInSet:dropped] componentsJoinedByString:@""];
 }
 
+<<<<<<< HEAD
+=======
+NSString *SGLyricsHansTitle(NSString *title) {
+    if (![title isKindOfClass:NSString.class]) return @"";
+    return [title canBeConvertedToEncoding:NSASCIIStringEncoding] ? title : [title stringByApplyingTransform:@"Hant-Hans" reverse:NO];
+}
+
+NSString *SGLyricsChineseTitleKey(NSString *title) {
+    return SGLyricsMatchKey(SGLyricsHansTitle(title));
+}
+
+NSString *SGLyricsChineseTitleKeyWithoutGuest(NSString *title) {
+    if (![title isKindOfClass:NSString.class]) return @"";
+    NSString *trimmed = [title stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!trimmed.length) return @"";
+    NSString *closers = @")]）】", *openers = @"([（【";
+    NSRange pair = [closers rangeOfString:[trimmed substringFromIndex:trimmed.length - 1]];
+    if (pair.location != NSNotFound) {
+        static NSCharacterSet *brackets;
+        static NSRegularExpression *guest;
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            brackets = [NSCharacterSet characterSetWithCharactersInString:[openers stringByAppendingString:closers]];
+            guest = [NSRegularExpression regularExpressionWithPattern:@"^(?:ft\\.?|feat\\.?|featuring)\\s+\\S"
+                options:NSRegularExpressionCaseInsensitive error:nil];
+        });
+        NSRange open = [trimmed rangeOfCharacterFromSet:brackets options:NSBackwardsSearch range:NSMakeRange(0, trimmed.length - 1)];
+        if (open.location != NSNotFound && [trimmed characterAtIndex:open.location] == [openers characterAtIndex:pair.location]) {
+            NSRange body = NSMakeRange(NSMaxRange(open), trimmed.length - 1 - NSMaxRange(open));
+            if ([guest firstMatchInString:trimmed options:0 range:body]) title = [trimmed substringToIndex:open.location];
+        }
+    }
+    return SGLyricsChineseTitleKey(title);
+}
+
+BOOL SGLyricsOtherScriptCredit(NSString *credit, NSString *lead) {
+    NSString *artist = SGLyricsMatchKey(lead), *name = SGLyricsMatchKey(credit);
+    return [artist canBeConvertedToEncoding:NSASCIIStringEncoding] &&
+        [artist rangeOfCharacterFromSet:NSCharacterSet.letterCharacterSet].location != NSNotFound &&
+        [name rangeOfCharacterFromSet:NSCharacterSet.letterCharacterSet].location != NSNotFound &&
+        [name rangeOfString:@"\\p{Latin}" options:NSRegularExpressionSearch].location == NSNotFound;
+}
+
+NSString *SGLyricsLeadArtist(NSString *artist) {
+    NSRange featuring = [artist rangeOfString:@" feat" options:NSCaseInsensitiveSearch];
+    return featuring.location == NSNotFound ? artist : [artist substringToIndex:featuring.location];
+}
+
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
 NSString *SGLyricsFoldedText(NSString *text) {
     static NSCharacterSet *kept;
     static dispatch_once_t once;

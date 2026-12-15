@@ -10,15 +10,21 @@
 #import "LyricsSources.h"
 #import "LyricsHosts.h"
 #import "Shared/Lyrics/Lyrics.h"
+#import "Shared/Lyrics/LyricsStore.h"
 #import "Shared/LocalFiles/LocalFiles.h"
 #import "Shared/LocalFiles/LocalLyrics.h"
 #import "Settings/SGSourcesPage.h"
 #import "Settings/SGPageStyle.h"
 #import "Headers/SPTPlayer.h"
+#import <errno.h>
 #import <stdatomic.h>
 
 static const NSTimeInterval kTimeout = SGLyricsRequestTimeoutSeconds;
 static const NSUInteger kKeptTracks = 40;
+
+BOOL SGLyricsMayStartRequest(void) {
+    return UIApplication.sharedApplication.applicationState == UIApplicationStateActive || SGLyricsBackgroundNeeded();
+}
 
 // What the switches were called while Musixmatch was the only source; read once, to carry an
 // existing install's settings over to the order.
@@ -78,7 +84,7 @@ static SGLyricsRequestContext *invoke(SGLyricsRequestContext *context, SGLyricsP
     dispatch_resume(deadline);
     provider.ask(invocation, ^(SGLyricsResult *result) {
         void (^deliver)(void) = ^{
-            if (completed) return;
+            if (completed || context.cancelled) return;
             SGLyricsAsk search = context.emptyNameSearch;
             NSString *title = !result && !context.failed && search && (!current || current())
                 ? SGLyricsBareTitleWithOptions(invocation.title, YES) : invocation.title;
@@ -86,7 +92,7 @@ static SGLyricsRequestContext *invoke(SGLyricsRequestContext *context, SGLyricsP
                 invocation.title = title;
                 context.emptyNameSearch = nil;
                 search(invocation, ^(SGLyricsResult *retry) {
-                    void (^finish)(void) = ^{ complete(retry, context.failed); };
+                    void (^finish)(void) = ^{ if (!completed && !context.cancelled) complete(retry, context.failed); };
                     if (NSThread.isMainThread) finish();
                     else dispatch_async(dispatch_get_main_queue(), finish);
                 });
@@ -98,13 +104,38 @@ static SGLyricsRequestContext *invoke(SGLyricsRequestContext *context, SGLyricsP
     return context;
 }
 
-SGLyricsRequestContext *SGLyricsInvoke(SGLyricsProvider *provider, SGLyricsQuery *query, BOOL (^current)(void), void (^done)(SGLyricsResult *, BOOL)) {
+static BOOL providerConfirmedMiss(SGLyricsProvider *provider, SGLyricsRequestContext *context, SGLyricsResult *result, BOOL failed) {
+    if (failed || context.cancelled) return NO;
+    if ([provider.key isEqualToString:SGImportedLRCKey]) return YES;
+    if (([provider.key isEqualToString:SGSpicyLyricsKey] && !SGSpicyLyricsKeySet()) ||
+        ([provider.key isEqualToString:@"deezer"] && !SGDeezerARLSet())) return YES;
+    if (result.karaokeLines.count || result.texts.count || result.instrumental) return YES;
+    return context.definiteMiss || context.emptyNameSearch != nil;
+}
+
+static SGLyricsRequestContext *invokeWalk(SGLyricsProvider *provider, SGLyricsQuery *query, BOOL (^current)(void),
+                                          void (^done)(SGLyricsResult *, BOOL, BOOL)) {
     id cached = provider.key ? query.prefetchReplies[provider.key] : nil;
     if (cached) {
-        done(cached == NSNull.null ? nil : cached, NO);
+        done(cached == NSNull.null ? nil : cached, NO, YES);
         return SGLyricsRequestContext.new;
     }
-    return invoke(SGLyricsRequestContext.new, provider, query, current, done);
+    if (SGLyricsRemotePathBlocked() && ![provider.key isEqualToString:SGImportedLRCKey]) {
+        SGLyricsRequestContext *context = SGLyricsRequestContext.new;
+        [context noteFailure:YES];
+        done(nil, YES, NO);
+        return context;
+    }
+    SGLyricsRequestContext *context = SGLyricsRequestContext.new;
+    return invoke(context, provider, query, current, ^(SGLyricsResult *result, BOOL failed) {
+        done(result, failed, providerConfirmedMiss(provider, context, result, failed));
+    });
+}
+
+SGLyricsRequestContext *SGLyricsInvoke(SGLyricsProvider *provider, SGLyricsQuery *query, BOOL (^current)(void), void (^done)(SGLyricsResult *, BOOL)) {
+    return invokeWalk(provider, query, current, ^(SGLyricsResult *result, BOOL failed, BOOL confirmedMiss) {
+        done(result, failed);
+    });
 }
 
 SGLyricsRequestContext *SGLyricsAskDownloaded(NSString *key, SGLyricsQuery *query,
@@ -128,13 +159,14 @@ SGLyricsRequestContext *SGLyricsAskDownloaded(NSString *key, SGLyricsQuery *quer
     });
 }
 
-static SGLyricsRequestContext *invokePin(NSNumber *pin, SGLyricsQuery *query, BOOL (^current)(void),
-                      void (^done)(SGLyricsResult *, BOOL)) {
+static SGLyricsRequestContext *invokePin(NSNumber *pin, BOOL alsong, SGLyricsQuery *query, BOOL (^current)(void),
+                      void (^done)(SGLyricsResult *, BOOL, BOOL)) {
     SGLyricsProvider *provider = [SGLyricsProvider new];
     provider.ask = ^(SGLyricsQuery *invocation, void (^answer)(SGLyricsResult *)) {
-        SGLrcLibGetIDIn(invocation.requestContext, pin, answer);
+        if (alsong) SGAlsongSheetIn(invocation.requestContext, pin.stringValue, answer);
+        else SGLrcLibGetIDIn(invocation.requestContext, pin, answer);
     };
-    return SGLyricsInvoke(provider, query, current, done);
+    return invokeWalk(provider, query, current, done);
 }
 
 SGLyricsResult *SGLyricsSnapshot(SGLyricsResult *result) {
@@ -146,6 +178,10 @@ SGLyricsResult *SGLyricsSnapshot(SGLyricsResult *result) {
     copy.starts = result.starts; copy.texts = result.texts; copy.karaokeLines = result.karaokeLines;
     copy.title = result.title; copy.artist = result.artist; copy.album = result.album; copy.seconds = result.seconds;
     copy.instrumental = result.instrumental; copy.picked = result.picked; copy.provisional = result.provisional;
+    copy.selection = result.selection; copy.fetchedAt = result.fetchedAt; copy.destination = result.destination;
+    copy.walkLease = result.walkLease;
+    copy.offlineCopy = result.offlineCopy;
+    copy.sourceChoice = result.sourceChoice; copy.recordID = result.recordID;
     return copy;
 }
 
@@ -158,6 +194,10 @@ static SGLyricsResult *pickedSnapshot(SGLyricsResult *result) {
         result.synced = SGKaraokeLinesTiming(result.karaokeLines) != SGKaraokeTimingNone;
     }
     result.picked = YES;
+    result.selection = nil;
+    result.destination = nil;
+    result.walkLease = nil;
+    result.offlineCopy = NO;
     result.provisional = NO;
     return result;
 }
@@ -194,13 +234,30 @@ static NSMutableURLRequest *requestFor(NSURL *url, NSDictionary<NSString *, NSSt
 // Raw transport completion stays off main. The public helpers decode/transform here and only
 // deliver the finished value to main, where provider caches and the source walk still live.
 static void sendForReply(SGLyricsRequestContext *context, NSURLRequest *request, NSTimeInterval resourceTimeout, void (^done)(NSData *body, NSHTTPURLResponse *response)) {
+    if (context.cancelled) return;
     if (!request) {
         [context noteFailure:YES];
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ done(nil, nil); });
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            if (!context.cancelled) done(nil, nil);
+        });
         return;
     }
     NSURL *url = request.URL;
+    if (SGLyricsRemotePathBlocked()) {
+        [context noteFailure:YES];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            if (!context.cancelled) done(nil, nil);
+        });
+        return;
+    }
+    if (SGLyricsSkipRateLimitedHost(context, url)) {
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            if (!context.cancelled) done(nil, nil);
+        });
+        return;
+    }
     NSURLSessionDataTask *task = SGBoundedRequestTask(request, resourceTimeout, ^(NSData *data, NSURLResponse *response, NSError *error) {
+        if (context.cancelled) return;
         NSHTTPURLResponse *reply = [response isKindOfClass:NSHTTPURLResponse.class] ? (NSHTTPURLResponse *)response : nil;
         SGLyricsNoteReply(response, error);
         [context noteResponse:response error:error];
@@ -209,12 +266,12 @@ static void sendForReply(SGLyricsRequestContext *context, NSURLRequest *request,
             [context noteFailure:YES];
         done(error ? nil : data, reply);
     });
-    [context trackTask:task];
-    [task resume];
+    if (!context || [context trackTask:task]) [task resume];
 }
 
 static void send(SGLyricsRequestContext *context, NSURLRequest *request, void (^done)(NSData *body)) {
     sendForReply(context, request, 0, ^(NSData *body, NSHTTPURLResponse *reply) {
+        if (reply.statusCode == 404) [context noteFailure:YES];
         done(reply.statusCode >= 400 ? nil : body);
     });
 }
@@ -237,11 +294,13 @@ void SGLyricsGetJSONTransform(NSURL *url, NSDictionary<NSString *, NSString *> *
 void SGLyricsGetJSONTransformIn(SGLyricsRequestContext *context, NSURL *url, NSDictionary *headers,
                                 id (^transform)(id), void (^done)(id)) {
     send(context, requestFor(url, headers), ^(NSData *body) {
+        if (context.cancelled) return;
         SGLyricsTransform(^id {
+            if (context.cancelled) return nil;
             id root = jsonIn(body);
             if (body.length && !root) [context noteFailure:YES];
             return transform ? transform(root) : root;
-        }, done);
+        }, ^(id value) { if (!context.cancelled) done(value); });
     });
 }
 
@@ -250,9 +309,10 @@ void SGLyricsGetJSONReply(NSURL *url, NSDictionary<NSString *, NSString *> *head
 }
 void SGLyricsGetJSONReplyIn(SGLyricsRequestContext *context, NSURL *url, NSDictionary *headers, void (^done)(id, NSHTTPURLResponse *)) {
     sendForReply(context, requestFor(url, headers), 0, ^(NSData *body, NSHTTPURLResponse *reply) {
+        if (context.cancelled) return;
         id root = jsonIn(body);
         if (reply.statusCode >= 200 && reply.statusCode < 300 && !root) [context noteFailure:YES];
-        dispatch_async(dispatch_get_main_queue(), ^{ done(root, reply); });
+        dispatch_async(dispatch_get_main_queue(), ^{ if (!context.cancelled) done(root, reply); });
     });
 }
 
@@ -268,11 +328,13 @@ void SGLyricsGetTextTransform(NSURL *url, id (^transform)(NSString *), void (^do
 }
 void SGLyricsGetTextTransformIn(SGLyricsRequestContext *context, NSURL *url, id (^transform)(NSString *), void (^done)(id)) {
     send(context, requestFor(url, nil), ^(NSData *body) {
+        if (context.cancelled) return;
         SGLyricsTransform(^id {
+            if (context.cancelled) return nil;
             NSString *text = body.length ? [[NSString alloc] initWithData:body encoding:NSUTF8StringEncoding] : nil;
             if (body.length && !text) [context noteFailure:YES];
             return transform ? transform(text) : text;
-        }, done);
+        }, ^(id value) { if (!context.cancelled) done(value); });
     });
 }
 
@@ -286,6 +348,7 @@ void SGLyricsPostJSONTransform(NSURL *url, NSDictionary<NSString *, NSString *> 
 }
 void SGLyricsPostJSONTransformIn(SGLyricsRequestContext *context, NSURL *url, NSDictionary *headers, id body,
                                 id (^transform)(id), void (^done)(id)) {
+    if (context.cancelled) return;
     NSData *written = [NSJSONSerialization isValidJSONObject:body]
         ? [NSJSONSerialization dataWithJSONObject:body options:0 error:nil] : nil;
     NSMutableURLRequest *request = written ? requestFor(url, headers) : nil;
@@ -293,11 +356,13 @@ void SGLyricsPostJSONTransformIn(SGLyricsRequestContext *context, NSURL *url, NS
     request.HTTPBody = written;
     [request setValue:@"application/json" forHTTPHeaderField:@"Content-Type"];
     send(context, request, ^(NSData *answer) {
+        if (context.cancelled) return;
         SGLyricsTransform(^id {
+            if (context.cancelled) return nil;
             id root = jsonIn(answer);
             if (answer.length && !root) [context noteFailure:YES];
             return transform ? transform(root) : root;
-        }, done);
+        }, ^(id value) { if (!context.cancelled) done(value); });
     });
 }
 
@@ -307,16 +372,18 @@ void SGLyricsSourceRequest(NSURL *url, NSDictionary<NSString *, NSString *> *hea
 }
 void SGLyricsSourceRequestIn(SGLyricsRequestContext *context, NSURL *url, NSDictionary *headers, NSData *body,
                             void (^done)(NSData *, NSInteger)) {
+    if (context.cancelled) return;
     NSMutableURLRequest *request = requestFor(url, headers);
-    if (!request || ![url.scheme isEqualToString:@"https"]) {
+    // HTTPS, or the one plain HTTP host the allowlist names (ALSong).
+    if (!request || !([url.scheme isEqualToString:@"https"] || SGLyricsProviderURLAllowed(url))) {
         [context noteFailure:YES];
-        dispatch_async(dispatch_get_main_queue(), ^{ done(nil, 0); });
+        dispatch_async(dispatch_get_main_queue(), ^{ if (!context.cancelled) done(nil, 0); });
         return;
     }
     request.HTTPShouldHandleCookies = NO;
     if (body) { request.HTTPMethod = @"POST"; request.HTTPBody = body; }
     sendForReply(context, request, kTimeout, ^(NSData *data, NSHTTPURLResponse *reply) {
-        dispatch_async(dispatch_get_main_queue(), ^{ done(data, reply.statusCode); });
+        dispatch_async(dispatch_get_main_queue(), ^{ if (!context.cancelled) done(data, reply.statusCode); });
     });
 }
 
@@ -375,6 +442,7 @@ NSArray<SGLyricsProvider *> *SGLyricsAllProviders(void) {
             make(@"lrclib", @"LRCLIB", SGL(@"settings.lyricssources.lrclib.subtitle", @"Line timing, open fallback"), SGLrcLibAsk),
             make(@"bugs", @"Bugs", SGL(@"settings.lyricssources.bugs.subtitle", @"Line timing, Korean catalog"), SGBugsAsk),
             make(@"genie", @"Genie", SGL(@"settings.lyricssources.genie.subtitle", @"Line timing, Korean catalog"), SGGenieAsk),
+            make(@"alsong", @"ALSong", SGL(@"settings.lyricssources.alsong.subtitle", @"Line timing, may include pronunciation and Korean translation"), SGAlsongAsk),
             make(@"petitlyrics", @"PetitLyrics", SGL(@"settings.lyricssources.petitlyrics.subtitle", @"Word and line timing, Japanese catalog"), SGPetitLyricsAsk),
             make(SGSpicyLyricsKey, @"Spicy Lyrics", SGL(@"settings.lyricssources.spicylyrics.subtitle", @"Community word syncs, your own key"), SGSpicyLyricsAsk),
             make(@"qqmusic", @"QQ Music", SGL(@"settings.lyricssources.qqmusic.subtitle", @"Line timing, Chinese catalog"), SGQQMusicAsk),
@@ -415,6 +483,7 @@ static NSArray<NSString *> *sourcesBeforeCatalogTracking(void) {
 static NSArray<NSString *> *defaultOrder(void) {
     NSMutableArray *order = [sourcesBeforeCatalogTracking() mutableCopy];
     [order insertObject:@"petitlyrics" atIndex:[order indexOfObject:@"lrclib"]];
+    [order insertObject:@"alsong" atIndex:[order indexOfObject:@"genie"] + 1];
     return order;
 }
 
@@ -457,6 +526,12 @@ NSArray<NSString *> *SGLyricsOrder(void) {
 void SGLyricsSetOrder(NSArray<NSString *> *keys) {
     [NSUserDefaults.standardUserDefaults setObject:keys ?: @[] forKey:SGKeyLyricsProviders];
     [NSUserDefaults.standardUserDefaults setObject:defaultOrder() forKey:SGKeyLyricsKnownProviders];
+    if (NSThread.isMainThread) SGLyricsRevokeChangedRefreshes();
+}
+
+NSArray *SGLyricsSelection(void) {
+    return @[SGLyricsOrder(), @((BOOL)(SGInt(SGKeyLyricsAskMode, 1) != 0 || SGFlag(SGKeyLyricsPreferWordTiming, NO))),
+             @(SGSpicyLyricsKeySet()), @(SGDeezerARLSet())];
 }
 
 // With EeveeSpotify injected, its own lyrics answer Spotify's requests and the mod's stand aside: two
@@ -472,6 +547,18 @@ BOOL SGLyricsEnabled(void) {
 // request often lands a beat before the player moves on to its track, and comparing then left the
 // query nameless. A track the player has not reported starts with nothing, and the first source
 // that matches by id fills the rest in.
+// Main queue. Small: a name is only needed until the track's walk has started.
+static NSCache<NSString *, NSArray<NSString *> *> *sg_names;
+
+void SGLyricsNoteTrackNames(NSString *trackID, NSString *title, NSString *artist) {
+    if (!trackID.length || !title.length || !artist.length) return;
+    if (!sg_names) {
+        sg_names = [NSCache new];
+        sg_names.countLimit = 64;
+    }
+    [sg_names setObject:@[title, artist] forKey:trackID];
+}
+
 SGLyricsQuery *SGLyricsQueryFor(NSString *trackID) {
     SGLyricsQuery *query = [SGLyricsQuery new];
     query.trackID = trackID;
@@ -485,7 +572,12 @@ SGLyricsQuery *SGLyricsQueryFor(NSString *trackID) {
         return query;
     }
     SPTPlayerTrack *track = SGKaraokeTrackFor(trackID);
-    if (!track) return query;
+    if (!track) {
+        NSArray<NSString *> *names = [sg_names objectForKey:trackID];
+        query.title = names.firstObject;
+        query.artist = names.lastObject;
+        return query;
+    }
     query.title = track.trackTitle;
     query.artist = track.artistName;
     NSDictionary<NSString *, NSString *> *metadata = track.metadata;
@@ -510,17 +602,105 @@ static void learnFrom(SGLyricsQuery *query, SGLyricsResult *result) {
 #pragma mark - the walk
 
 // Main queue only, except sg_missing and sg_credits.
+@interface SGLyricsInterest : NSObject
+@property (nonatomic, copy) NSString *track;
+@property (nonatomic, strong) id owner;
+@property (nonatomic, copy) BOOL (^valid)(void);
+@property (nonatomic, copy) void (^completion)(SGLyricsResult *, BOOL retired);
+@property (nonatomic) BOOL advance, retired;
+@end
+@implementation SGLyricsInterest
+@end
+
+extern id SGLyricsResolveAnswer(NSString *track, NSArray **display, BOOL *protectedAnswer);
+extern void SGKaraokeReconcile(NSString *track, SGLyricsInterest *interest);
+extern SGLyricsInterest *SGKaraokeAssignedInterest(NSString *track);
+extern void SGKaraokeLeavePlayback(NSString *track);
+extern void SGKaraokePruneRequests(void);
+extern NSArray *SGKaraokeInstalledLines(NSString *track);
+
+SGLyricsInterest *SGLyricsNewInterest(NSString *track, id owner, BOOL (^valid)(void)) {
+    SGLyricsInterest *interest = [SGLyricsInterest new];
+    interest.track = track;
+    interest.owner = owner ?: [NSObject new];
+    interest.valid = valid;
+    return interest;
+}
+
+BOOL SGLyricsInterestCurrent(SGLyricsInterest *interest) {
+    return interest && !interest.retired && (!interest.valid || interest.valid());
+}
+
+BOOL SGLyricsInterestForTrack(SGLyricsInterest *interest, NSString *track) {
+    return [interest.track isEqual:track];
+}
+
+BOOL SGLyricsMayStart(SGLyricsInterest *interest) {
+    return SGLyricsInterestCurrent(interest) && SGLyricsMayStartRequest();
+}
+
+static void settle(NSArray<SGLyricsInterest *> *interests, SGLyricsResult *answer, BOOL retired) {
+    NSMutableArray<dispatch_block_t> *deliveries = [NSMutableArray array];
+    for (SGLyricsInterest *interest in interests) {
+        void (^done)(SGLyricsResult *, BOOL) = interest.completion;
+        interest.completion = nil;
+        if (done) [deliveries addObject:^{
+            BOOL skipped = retired || !SGLyricsInterestCurrent(interest);
+            interest.retired = YES;
+            done(skipped ? nil : answer, skipped);
+        }];
+    }
+    for (dispatch_block_t deliver in deliveries) deliver();
+}
+
 static NSMutableDictionary<NSString *, id> *sg_kept;
 static NSMutableDictionary<NSString *, NSMutableArray *> *sg_waiting;
+<<<<<<< HEAD
+=======
+NSNotificationName const SGLyricsPlaybackRequestsDidIdleNotification = @"spotifyglass.lyrics.playbackRequestsDidIdle";
+static void playbackRequestEnded(void) {
+    static BOOL queued;
+    if (queued || sg_waiting.count) return;
+    queued = YES;
+    // A retiring walk can synchronously restart or deliver into another fetch.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        queued = NO;
+        if (!SGLyricsPlaybackRequestsActive())
+            [NSNotificationCenter.defaultCenter postNotificationName:SGLyricsPlaybackRequestsDidIdleNotification object:nil];
+    });
+}
+
+static NSMutableArray *takeWaiters(NSString *track) {
+    NSMutableArray *waiting = sg_waiting[track];
+    if (waiting) {
+        [sg_waiting removeObjectForKey:track];
+        playbackRequestEnded();
+    }
+    return waiting;
+}
+
+static NSMutableArray *takePendingRecipients(NSString *track) {
+    NSMutableArray *pending = nil;
+    for (SGLyricsInterest *interest in takeWaiters(track)) {
+        if (!interest.completion) continue;
+        if (!pending) pending = [NSMutableArray array];
+        [pending addObject:interest];
+    }
+    return pending;
+}
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
 @class SGLyricsWalk;
 static NSMutableDictionary<NSString *, SGLyricsWalk *> *sg_walks;
-static NSMutableSet<NSString *> *sg_advance;
 static NSString *sg_playing;
+static NSObject *sg_visit;
 static void trimKept(NSString *track);
-static NSMutableSet<NSString *> *sg_missing;
+// A definite miss carries its originating selection to a later Spotify timing request.
+static NSMutableDictionary<NSString *, id> *sg_missing;
 static NSMutableSet<NSString *> *sg_failed;
 static NSMutableSet<NSString *> *sg_spotifyFailed;
 static NSMutableDictionary<NSString *, NSNumber *> *sg_pins;
+// ALSong pins stored separately from LRCLIB's sg_pins, sharing sg_pins' lock and combined 500-pin cap.
+static NSMutableDictionary<NSString *, NSNumber *> *sg_alsongPins;
 // A request, walk or pending callback owns its stamp and the stamp owns the
 // canonical track key. With no reader there is no generation to remember.
 static NSMapTable<NSString *, SGLyricsPinStamp *> *sg_pinGenerations;
@@ -539,15 +719,73 @@ static const NSUInteger kMissingTracks = 200;
 static void pruneMissing(NSString *newest) {
     NSString *playing = SGKaraokePlayingTrack();
     @synchronized (sg_missing) {
-        NSMutableSet<NSString *> *completed = [sg_missing mutableCopy];
+        NSMutableSet<NSString *> *completed = [NSMutableSet setWithArray:sg_missing.allKeys];
         [completed minusSet:[NSSet setWithArray:sg_waiting.allKeys]];
         NSUInteger count = completed.count;
         for (NSString *track in completed) {
             if (count <= kMissingTracks) break;
             if ([track isEqualToString:playing] || [track isEqualToString:newest]) continue;
-            [sg_missing removeObject:track];
+            [sg_missing removeObjectForKey:track];
             if (sg_kept[track] == NSNull.null) [sg_kept removeObjectForKey:track];
             count--;
+        }
+    }
+}
+
+static NSNumber *positivePinNumber(id value) {
+    if ([value isKindOfClass:NSNumber.class] && CFGetTypeID((__bridge CFTypeRef)value) == CFBooleanGetTypeID()) return nil;
+    NSString *decimal = SGLyricsDecimalID(value);
+    if (!decimal.length) return nil;
+    errno = 0;
+    char *end = NULL;
+    long long parsed = strtoll(decimal.UTF8String, &end, 10);
+    if (errno == ERANGE || !end || *end != '\0' || parsed <= 0) return nil;
+    return @(parsed);
+}
+
+// Under sg_pins' lock: both pin stores as they stand.
+static void savePins(void) {
+    [NSUserDefaults.standardUserDefaults setObject:[sg_pins copy] forKey:SGKeyLyricsPins];
+    [NSUserDefaults.standardUserDefaults setObject:[sg_alsongPins copy] forKey:SGKeyLyricsAlsongPins];
+}
+
+static void loadPins(void) {
+    @synchronized (sg_pins) {
+        NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+        [sg_pins removeAllObjects];
+        [sg_alsongPins removeAllObjects];
+        id stored = [defaults objectForKey:SGKeyLyricsPins];
+        if ([stored isKindOfClass:NSDictionary.class]) {
+            for (id track in stored) {
+                if (sg_pins.count >= 500) break;
+                NSNumber *pin = [stored[track] isKindOfClass:NSNumber.class] ? positivePinNumber(stored[track]) : nil;
+                if ([track isKindOfClass:NSString.class] && [track length] && pin) sg_pins[track] = pin;
+            }
+        }
+        id alsong = [defaults objectForKey:SGKeyLyricsAlsongPins];
+        if ([alsong isKindOfClass:NSArray.class]) {
+            // Migrate legacy array of ALSong track IDs out of SGKeyLyricsPins into its own dictionary.
+            for (id track in alsong) {
+                if ([track isKindOfClass:NSString.class] && sg_pins[track]) {
+                    sg_alsongPins[track] = sg_pins[track];
+                    [sg_pins removeObjectForKey:track];
+                }
+            }
+            savePins();
+        } else if ([alsong isKindOfClass:NSDictionary.class]) {
+            BOOL splitChanged = NO;
+            for (id track in alsong) {
+                NSNumber *pin = [alsong[track] isKindOfClass:NSNumber.class] ? positivePinNumber(alsong[track]) : nil;
+                if (![track isKindOfClass:NSString.class] || ![track length] || !pin) continue;
+                if (sg_pins[track]) {
+                    [sg_pins removeObjectForKey:track];
+                    splitChanged = YES;
+                } else if (sg_pins.count + sg_alsongPins.count >= 500) {
+                    continue;
+                }
+                sg_alsongPins[track] = pin;
+            }
+            if (splitChanged) savePins();
         }
     }
 }
@@ -558,30 +796,40 @@ static void setUp(void) {
         sg_kept = [NSMutableDictionary dictionary];
         sg_waiting = [NSMutableDictionary dictionary];
         sg_walks = [NSMutableDictionary dictionary];
-        sg_advance = [NSMutableSet set];
-        sg_missing = [NSMutableSet set];
+        [NSNotificationCenter.defaultCenter addObserverForName:SGLyricsCredentialDidChange object:nil queue:nil
+            usingBlock:^(NSNotification *note) { SGLyricsRevokeChangedRefreshes(); }];
+        sg_missing = [NSMutableDictionary dictionary];
         sg_failed = [NSMutableSet set];
         sg_spotifyFailed = [NSMutableSet set];
         sg_credits = [NSMutableDictionary dictionary];
         sg_spotifyHas = [NSMutableDictionary dictionary];
         sg_pins = [NSMutableDictionary dictionary];
+        sg_alsongPins = [NSMutableDictionary dictionary];
         sg_pinGenerations = [NSMapTable weakToWeakObjectsMapTable];
         sg_pinSelections = [NSMutableDictionary dictionary];
-        id stored = [NSUserDefaults.standardUserDefaults objectForKey:SGKeyLyricsPins];
-        if ([stored isKindOfClass:NSDictionary.class]) {
-            for (id track in stored) {
-                id identifier = stored[track];
-                if (sg_pins.count >= 500) break;
-                if ([track isKindOfClass:NSString.class] && [track length] && [identifier isKindOfClass:NSNumber.class]
-                    && SGLyricsDecimalID(identifier).length && [identifier longLongValue] > 0) sg_pins[track] = identifier;
-            }
-        }
+        loadPins();
     });
 }
 
-NSNumber *SGLyricsPinnedID(NSString *trackID) {
+static NSNumber *pinForTrack(NSString *trackID, BOOL *alsong) {
+    if (!trackID) { if (alsong) *alsong = NO; return nil; }
     setUp();
-    @synchronized (sg_pins) { return trackID ? sg_pins[trackID] : nil; }
+    @synchronized (sg_pins) {
+        NSNumber *alsongPin = sg_alsongPins[trackID];
+        if (alsongPin) { if (alsong) *alsong = YES; return alsongPin; }
+        if (alsong) *alsong = NO;
+        return sg_pins[trackID];
+    }
+}
+
+BOOL SGLyricsPinIsAlsong(NSString *trackID) {
+    if (!trackID) return NO;
+    setUp();
+    @synchronized (sg_pins) { return sg_alsongPins[trackID] != nil; }
+}
+
+NSNumber *SGLyricsPinnedID(NSString *trackID) {
+    return pinForTrack(trackID, NULL);
 }
 
 SGLyricsPinStamp *SGLyricsPinGeneration(NSString *trackID) {
@@ -609,33 +857,51 @@ void SGLyricsInvalidateDelivery(NSString *trackID) {
 
 static void whenNamed(NSString *trackID, NSTimeInterval waited, NSMutableArray *waiting);
 
-static BOOL pinResult(NSString *trackID, NSDictionary *record, SGLyricsResult *result) {
+static BOOL pinResult(NSString *trackID, NSDictionary *record, SGLyricsResult *result, BOOL alsong) {
     if (!trackID.length || ![record isKindOfClass:NSDictionary.class]) return NO;
     // The menu may hand back its shaped entry or the raw record it carries.
     if ([record[@"record"] isKindOfClass:NSDictionary.class]) record = record[@"record"];
-    id identifier = record[@"id"];
-    if (![identifier isKindOfClass:NSNumber.class] || !SGLyricsDecimalID(identifier).length || [identifier longLongValue] <= 0) return NO;
+    id rawID = record[@"id"];
+    NSNumber *identifier = [rawID isKindOfClass:NSNumber.class] ? positivePinNumber(rawID) : nil;
+    if (!identifier) return NO;
     if (!result.instrumental && !result.karaokeLines.count) return NO;
     setUp();
     SGLyricsRetire(trackID);
     SGLyricsDropChoice(trackID, SGLyricsChosenSource(trackID));
     @synchronized (sg_pins) {
-        sg_pins[trackID] = identifier;
-        for (NSString *other in sg_pins.allKeys) {
-            if (sg_pins.count <= 500) break;
-            if (![other isEqualToString:trackID]) [sg_pins removeObjectForKey:other];
+        if (alsong) {
+            [sg_pins removeObjectForKey:trackID];
+            sg_alsongPins[trackID] = identifier;
+        } else {
+            [sg_alsongPins removeObjectForKey:trackID];
+            sg_pins[trackID] = identifier;
         }
-        [NSUserDefaults.standardUserDefaults setObject:[sg_pins copy] forKey:SGKeyLyricsPins];
+        while (sg_pins.count + sg_alsongPins.count > 500) {
+            NSString *evict = nil;
+            NSMutableDictionary *from = nil;
+            for (NSString *other in sg_pins) {
+                if (![other isEqualToString:trackID]) { evict = other; from = sg_pins; break; }
+            }
+            if (!evict) {
+                for (NSString *other in sg_alsongPins) {
+                    if (![other isEqualToString:trackID]) { evict = other; from = sg_alsongPins; break; }
+                }
+            }
+            if (!evict) break;
+            [from removeObjectForKey:evict];
+        }
+        savePins();
     }
     NSArray *waiting = sg_waiting[trackID];
     [sg_waiting removeObjectForKey:trackID];
     SGKaraokeForgetLyrics(trackID);
     trimKept(trackID);
+    result.recordID = identifier;
     sg_kept[trackID] = result;
-    @synchronized (sg_missing) { [sg_missing removeObject:trackID]; }
+    @synchronized (sg_missing) { [sg_missing removeObjectForKey:trackID]; }
     SGKaraokeKeepSourceLines(trackID, result.karaokeLines ?: @[], result);
     [NSNotificationCenter.defaultCenter postNotificationName:SGLyricsPinDidChangeNotification object:trackID];
-    for (void (^done)(SGLyricsResult *) in waiting) done(result);
+    settle(waiting, result, NO);
     return YES;
 }
 
@@ -652,7 +918,24 @@ void SGLyricsPickRecord(NSString *trackID, NSDictionary *record, BOOL (^current)
         BOOL latest = sg_pinSelections[trackID] == selection;
         if (latest) [sg_pinSelections removeObjectForKey:trackID];
         BOOL valid = latest && [generation isEqual:SGLyricsPinGeneration(trackID)] && (!current || current());
-        done(valid && pinResult(trackID, record, result));
+        done(valid && pinResult(trackID, record, result, NO));
+    });
+}
+
+void SGLyricsPickAlsong(NSString *trackID, NSString *identifier, BOOL (^current)(void), void (^done)(BOOL)) {
+    NSString *decimal = [identifier isKindOfClass:NSString.class] ? SGLyricsDecimalID(identifier) : nil;
+    NSNumber *pin = decimal ? positivePinNumber(decimal) : nil;
+    if (!trackID.length || !pin) { done(NO); return; }
+    setUp();
+    trackID = [trackID copy];
+    NSObject *selection = [NSObject new];
+    sg_pinSelections[trackID] = selection;
+    SGLyricsPinStamp *generation = SGLyricsPinGeneration(trackID);
+    SGAlsongGetID(decimal, ^(SGLyricsResult *result) {
+        BOOL latest = sg_pinSelections[trackID] == selection;
+        if (latest) [sg_pinSelections removeObjectForKey:trackID];
+        BOOL valid = latest && [generation isEqual:SGLyricsPinGeneration(trackID)] && (!current || current());
+        done(valid && pinResult(trackID, @{@"id": pin}, result, YES));
     });
 }
 
@@ -663,15 +946,20 @@ static void reloadTrack(NSString *trackID, BOOL unpin) {
     @synchronized (sg_pins) {
         if (unpin) {
             [sg_pins removeObjectForKey:trackID];
-            [NSUserDefaults.standardUserDefaults setObject:[sg_pins copy] forKey:SGKeyLyricsPins];
+            [sg_alsongPins removeObjectForKey:trackID];
+            savePins();
         }
     }
     [sg_kept removeObjectForKey:trackID];
-    @synchronized (sg_missing) { [sg_missing removeObject:trackID]; }
+    @synchronized (sg_missing) { [sg_missing removeObjectForKey:trackID]; }
     @synchronized (sg_credits) { [sg_credits removeObjectForKey:trackID]; }
     // A new waiter array retires the old walk while keeping everyone who still needs its answer.
+<<<<<<< HEAD
     NSMutableArray *waiting = [sg_waiting[trackID] mutableCopy];
     [sg_waiting removeObjectForKey:trackID];
+=======
+    NSMutableArray *waiting = takePendingRecipients(trackID);
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     SGKaraokeForgetLyrics(trackID);
     [NSNotificationCenter.defaultCenter postNotificationName:unpin ? SGLyricsPinDidChangeNotification : SGLyricsDidReloadNotification object:trackID];
     if (waiting) {
@@ -765,7 +1053,7 @@ void SGLyricsOpenCreditLinks(NSArray<SGLyricsLink *> *links, UIView *from) {
 @property (nonatomic) BOOL typeFirst;
 @property (nonatomic) BOOL concurrent, finished, instrumental;
 @property (nonatomic) BOOL budgetReached;
-@property (nonatomic) BOOL deferred, advance;
+@property (nonatomic) BOOL deferred;
 @property (nonatomic, strong) NSMutableSet<NSString *> *started, *inFlight;
 @property (nonatomic, strong) dispatch_source_t hedgeTimer, budgetTimer;
 @property (nonatomic, strong) NSMutableSet<SGLyricsRequestContext *> *invocations;
@@ -781,13 +1069,19 @@ void SGLyricsOpenCreditLinks(NSArray<SGLyricsLink *> *links, UIView *from) {
 @property (nonatomic, strong) NSMutableArray<NSString *> *passedOver;
 @property (nonatomic, strong) SGLyricsPinStamp *generation;
 @property (nonatomic) NSUInteger retries;
+@property (nonatomic, copy) void (^remainingRecoveryRequests)(SGLyricsWalk *);
 @property (nonatomic, strong) SGLyricsLease *lease;
+@property (nonatomic, copy) NSArray *selection;
+@property (nonatomic, strong) SGLyricsResult *offline;
+@property (nonatomic, strong) SGLyricsDiskRecord *destination;
+@property (nonatomic) BOOL awaitingName;
 @property (nonatomic, strong) NSMutableSet<NSString *> *failures;
+@property (nonatomic, strong) NSMutableSet<NSString *> *confirmedMisses;
 @property (nonatomic, strong) NSMutableDictionary<NSString *, SGLyricsResult *> *answers;
 @property (nonatomic, strong) NSMutableArray<NSString *> *sequence;
 @property (nonatomic, strong) SGLyricsResult *pending;
 @property (nonatomic, strong) NSNumber *pin;
-@property (nonatomic) BOOL pinnedAnswered, replaying, terminal, settled, retryScheduled;
+@property (nonatomic) BOOL pinAlsong, pinnedAnswered, unconfirmedPinMiss, replaying, terminal, settled, retryScheduled;
 // The source picked for the track when the walk started, asked first.
 @property (nonatomic, copy) NSString *picked;
 // The picked source answered with lines, which are the walk's answer however they are timed.
@@ -819,29 +1113,78 @@ static BOOL ownsWalk(SGLyricsWalk *walk) {
     return sg_walks[walk.query.trackID] == walk && [walk.generation isEqual:SGLyricsPinGeneration(walk.query.trackID)];
 }
 
-void SGLyricsRetire(NSString *track) {
-    if (!track.length) return;
+void SGLyricsRevokeChangedRefreshes(void) {
+    NSArray *selection = nil;
+    for (SGLyricsWalk *walk in sg_walks.allValues) {
+        if (!walk.offline || sg_kept[walk.query.trackID] != walk.offline) continue;
+        if (!selection) selection = SGLyricsSelection();
+        if (![walk.selection isEqual:selection]) SGLyricsRetire(walk.query.trackID);
+    }
+}
+
+static void retireWalk(NSString *track) {
     SGLyricsWalk *walk = sg_walks[track];
     cancelTimer(walk.hedgeTimer);
     cancelTimer(walk.budgetTimer);
     [walk.lease invalidate];
+<<<<<<< HEAD
     if (walk && !walk.waiting.count && sg_waiting[track] == walk.waiting)
         [sg_waiting removeObjectForKey:track];
+=======
+    if (walk && sg_waiting[track] == walk.waiting) {
+        if (walk.offline) {
+            for (SGLyricsInterest *interest in [walk.waiting copy])
+                if (!interest.completion) [walk.waiting removeObject:interest];
+        }
+        if (!walk.waiting.count) takeWaiters(track);
+    }
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     [sg_walks removeObjectForKey:track];
     for (SGLyricsRequestContext *context in [walk.invocations copy]) [context cancelRequests];
     [walk.invocations removeAllObjects];
-    [sg_advance removeObject:track];
     SGKaraokeCancelStoreWrite(track);
+}
+
+void SGLyricsRetire(NSString *track) {
+    if (!track.length) return;
+    id kept = sg_kept[track];
+    if (!sg_walks[track].finished && [kept isKindOfClass:SGLyricsResult.class] && [kept provisional])
+        [kept setResumed:NO];
+    retireWalk(track);
+}
+
+static SGLyricsInterest *pruneInterests(NSMutableArray<SGLyricsInterest *> *interests) {
+    NSMutableArray *invalid = [NSMutableArray array];
+    for (SGLyricsInterest *interest in interests)
+        if (!SGLyricsInterestCurrent(interest)) [invalid addObject:interest];
+    [interests removeObjectsInArray:invalid];
+    settle(invalid, nil, YES);
+    return interests.firstObject;
+}
+
+static void retireUnowned(NSString *trackID);
+static BOOL pruneWalk(SGLyricsWalk *walk) {
+    if (!ownsWalk(walk)) return NO;
+    if (pruneInterests(walk.waiting)) return ownsWalk(walk);
+    if (ownsWalk(walk)) {
+        retireUnowned(walk.query.trackID);
+    }
+    return NO;
 }
 
 void SGLyricsForgetAnswer(NSString *track) {
     if (!track.length) return;
     SGLyricsInvalidateDelivery(track);
     [sg_kept removeObjectForKey:track];
+<<<<<<< HEAD
     [sg_waiting removeObjectForKey:track];
+=======
+    NSArray *pending = takeWaiters(track);
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     [sg_failed removeObject:track];
     [sg_spotifyFailed removeObject:track];
-    @synchronized (sg_missing) { [sg_missing removeObject:track]; }
+    @synchronized (sg_missing) { [sg_missing removeObjectForKey:track]; }
+    settle(pending, nil, YES);
 }
 
 void SGLyricsForgetAnswerForImportChange(NSString *track) {
@@ -851,7 +1194,7 @@ void SGLyricsForgetAnswerForImportChange(NSString *track) {
     NSArray *waiting = [pending copy];
     [pending removeAllObjects];
     SGLyricsForgetAnswer(track);
-    for (void (^done)(SGLyricsResult *) in waiting) done(nil);
+    settle(waiting, nil, YES);
 }
 
 static void trimKept(NSString *track) {
@@ -870,18 +1213,20 @@ BOOL SGLyricsMayPersist(NSString *track, id authority) {
     SGLyricsWalk *walk = sg_walks[track];
     id current = SGLyricsPersistenceAuthority(track);
     if (!current) return !authority;
+    if ([authority isKindOfClass:SGLyricsResult.class] && [authority offlineCopy] && ![authority selection]) return NO;
     return [authority isKindOfClass:SGLyricsResult.class] && [current isKindOfClass:SGLyricsResult.class]
         && SGLyricsSameSheet(authority, current) && ![current provisional]
-        && (!walk || (walk.settled && !walk.pending));
+        && (!walk || (walk.settled && !walk.pending && (!walk.offline || walk.offline != authority)));
 }
 
 BOOL SGLyricsRecovering(NSString *track) {
     SGLyricsWalk *walk = sg_walks[track];
-    return walk && !walk.settled && (walk.merged.karaokeLines.count || walk.merged.texts.count);
+    return walk && !walk.offline && !walk.settled && (walk.merged.karaokeLines.count || walk.merged.texts.count);
 }
 
 BOOL SGLyricsSameSheet(SGLyricsResult *a, SGLyricsResult *b) {
-    return a && b && a.karaokeLines == b.karaokeLines && (a.texts == b.texts || [a.texts isEqual:b.texts])
+    return a && b && a.walkLease == b.walkLease && a.destination == b.destination &&
+        a.karaokeLines == b.karaokeLines && (a.texts == b.texts || [a.texts isEqual:b.texts])
         && (a.starts == b.starts || [a.starts isEqual:b.starts])
         && a.synced == b.synced && a.picked == b.picked && a.instrumental == b.instrumental
         && (a.provider == b.provider || [a.provider isEqual:b.provider])
@@ -895,17 +1240,45 @@ BOOL SGLyricsUseSpotify(NSArray<SGKaraokeLine *> *source, NSArray<SGKaraokeLine 
         || SGKaraokeLinesTiming(spotify) < SGKaraokeLinesTiming(source));
 }
 
-SGLyricsResult *SGLyricsAcceptSpotify(NSString *track, NSArray<SGKaraokeLine *> *lines, id previousAuthority) {
+NSArray *SGLyricsWalkSelection(NSString *track) {
+    SGLyricsWalk *walk = sg_walks[track];
+    if (walk) return walk.pin || walk.picked ? nil : walk.selection;
+    id kept = sg_kept[track];
+    if ([kept isKindOfClass:SGLyricsResult.class]) return [kept selection];
+    @synchronized (sg_missing) {
+        id selection = kept == NSNull.null ? sg_missing[track] : nil;
+        return [selection isKindOfClass:NSArray.class] ? selection : nil;
+    }
+}
+
+static BOOL acceptsSpotifyLines(NSArray *incumbent, NSString *provider, NSArray *candidate) {
+    return SGLyricsUseSpotify(incumbent, candidate, NO) ||
+        (candidate.count && [provider isEqual:@"Spotify"] && SGKaraokeLinesTiming(candidate) == SGKaraokeLinesTiming(incumbent));
+}
+
+SGLyricsResult *SGLyricsAcceptSpotify(NSString *track, NSArray<SGKaraokeLine *> *lines, id previousAuthority, NSArray *selection) {
     setUp();
+    NSArray *display = nil;
+    BOOL protectedAnswer = NO;
+    id resolved = SGLyricsResolveAnswer(track, &display, &protectedAnswer);
+    SGLyricsResult *accepted = [resolved isKindOfClass:SGLyricsResult.class] ? resolved : nil;
+    if (protectedAnswer || !acceptsSpotifyLines(display, accepted.provider, lines)) return nil;
+    NSArray *installed = SGKaraokeInstalledLines(track);
+    if (installed && !acceptsSpotifyLines(installed, SGLyricsCreditFor(track), lines)) return nil;
     SGLyricsWalk *walk = sg_walks[track];
     SGLyricsResult *answer = SGLyricsResultWithLines(lines, @"Spotify");
+    if (walk && accepted.walkLease != walk.lease) accepted = nil;
+    answer.selection = selection ?: SGLyricsWalkSelection(track) ?: accepted.selection;
+    answer.destination = walk.destination ?: accepted.destination;
+    answer.walkLease = walk.lease ?: accepted.walkLease;
+    answer.fetchedAt = !selection && accepted.selection ? accepted.fetchedAt : NSDate.date;
     if (walk.pending && SGLyricsUseSpotify(walk.pending.karaokeLines, lines,
         walk.pinnedAnswered || walk.pending.picked || walk.pending.instrumental)) walk.pending = nil;
     answer.provisional = walk ? !walk.settled || walk.pending != nil
         : previousAuthority && !SGLyricsMayPersist(track, previousAuthority);
     trimKept(track);
     sg_kept[track] = answer;
-    @synchronized (sg_missing) { [sg_missing removeObject:track]; }
+    @synchronized (sg_missing) { [sg_missing removeObjectForKey:track]; }
     return answer;
 }
 
@@ -958,19 +1331,31 @@ static NSArray<NSString *> *blockers(SGLyricsWalk *walk) {
 
 static SGLyricsResult *playbackAnswer(SGLyricsWalk *walk, SGLyricsResult *source) {
     NSArray *spotify = SGKaraokeSpotifyLines(walk.query.trackID);
-    BOOL protected = walk.pinnedAnswered || source.picked || source.instrumental;
-    return SGLyricsUseSpotify(source.karaokeLines, spotify, protected)
-        ? SGLyricsResultWithLines(spotify, @"Spotify") : SGLyricsSnapshot(source);
+    BOOL protected = walk.offline || walk.pinnedAnswered || source.picked || source.instrumental;
+    SGLyricsResult *answer = SGLyricsSnapshot(source);
+    if (SGLyricsUseSpotify(source.karaokeLines, spotify, protected)) {
+        answer = SGLyricsResultWithLines(spotify, @"Spotify");
+        id current = sg_kept[walk.query.trackID];
+        if ([current isKindOfClass:SGLyricsResult.class]) answer.fetchedAt = [current fetchedAt];
+    }
+    answer.selection = !walk.picked && !walk.pin ? walk.selection : nil;
+    answer.recordID = walk.pinnedAnswered ? walk.pin : nil;
+    answer.sourceChoice = walk.pickedAnswered ? walk.picked : nil;
+    answer.destination = walk.destination;
+    answer.offlineCopy = walk.offline != nil;
+    answer.walkLease = walk.lease;
+    return answer;
 }
 
 static void publishAnswer(SGLyricsWalk *walk, BOOL settled) {
     if (!ownsWalk(walk)) return;
     NSString *track = walk.query.trackID;
+    if (walk.offline && (!settled || walk.settled || ![walk.selection isEqual:SGLyricsSelection()])) return;
     SGLyricsResult *answer = playbackAnswer(walk, walk.merged);
     if (!answer.karaokeLines.count && !answer.texts.count && !answer.instrumental) return;
     answer.provisional = !settled;
     SGLyricsResult *displayed = [sg_kept[track] isKindOfClass:SGLyricsResult.class] ? sg_kept[track] : nil;
-    NSArray *keeperLines = SGKaraokeLinesForTrack(track);
+    NSArray *keeperLines = SGKaraokeInstalledLines(track);
     NSArray *shown = keeperLines ?: displayed.karaokeLines;
     BOOL playing = [track isEqualToString:sg_playing ?: SGKaraokePlayingTrack()];
     SGKaraokeTiming answerTiming = SGKaraokeLinesTiming(answer.karaokeLines);
@@ -985,12 +1370,31 @@ static void publishAnswer(SGLyricsWalk *walk, BOOL settled) {
         (!walk.query.prefetchReplies || (answer.karaokeLines.count && answerTiming <= shownTiming));
     BOOL defer = playing && shown.count && !upgrade && !same && !selecting;
     if (settled) {
+        if (walk.offline) {
+            if (!SGFlag(SGKeyLyricsOffline, YES) || !answer.karaokeLines.count) { walk.settled = YES; return; }
+            SGLyricsInterest *owner = pruneInterests(walk.waiting);
+            if (!owner) { retireUnowned(track); return; }
+            walk.waiting = [NSMutableArray arrayWithObject:owner];
+            BOOL (^current)(void) = ^BOOL {
+                return ownsWalk(walk) && SGLyricsInterestCurrent(owner) && [walk.selection isEqual:SGLyricsSelection()];
+            };
+            SGLyricsStoreSaveAnswer(track, answer.karaokeLines, answer.provider, answer, walk.lease,
+                current, ^(BOOL written) {
+                walk.settled = YES;
+                if (!written || !current()) return;
+                sg_kept[track] = answer;
+                SGLyricsNoteCredit(answer);
+                SGKaraokeKeepSourceLines(track, answer.karaokeLines, answer);
+                if (current()) SGKaraokeReconcile(track, owner);
+            });
+            return;
+        }
         walk.settled = YES;
         walk.pending = defer ? answer : nil;
         SGKaraokeCancelStoreWrite(track);
         if (!SGLocalFileIs(track) && SGFlag(SGKeyLyricsOffline, YES)) {
             SGLyricsNoteCredit(answer);
-            SGLyricsStoreSaveWithLease(track, answer.karaokeLines, answer.provider, walk.lease);
+            SGLyricsStoreSaveAnswer(track, answer.karaokeLines, answer.provider, answer, walk.lease, nil, nil);
         }
     }
     if (defer) return;
@@ -998,9 +1402,10 @@ static void publishAnswer(SGLyricsWalk *walk, BOOL settled) {
     if (!settled && displayed && shown.count && !upgrade && !selecting) return;
     trimKept(track);
     sg_kept[track] = answer;
-    @synchronized (sg_missing) { [sg_missing removeObject:track]; }
+    @synchronized (sg_missing) { [sg_missing removeObjectForKey:track]; }
     if (walk.answered && (!same || upgrade || !shown)) {
         SGKaraokeKeepSourceLines(track, answer.karaokeLines ?: @[], answer);
+        SGKaraokeReconcile(track, pruneInterests(walk.waiting));
     }
 }
 
@@ -1008,11 +1413,20 @@ void SGLyricsPlaybackChanged(NSString *track) {
     if (sg_playing == track || [sg_playing isEqualToString:track]) return;
     NSString *left = sg_playing;
     sg_playing = [track copy];
+    sg_visit = [NSObject new];
+    if (left) SGKaraokeLeavePlayback(left);
     SGLyricsWalk *walk = left ? sg_walks[left] : nil;
+    if (left && !walk.settled && (sg_waiting[left] || walk) &&
+        !pruneInterests(sg_waiting[left] ?: walk.waiting)) retireUnowned(left);
+    if (left && !sg_waiting[left].count &&
+        (SGKaraokeCancelOfflineRead(left, NO) || walk.offline)) {
+        takeWaiters(left);
+        SGLyricsRetire(left);
+    }
     if (!walk.pending || !ownsWalk(walk)) return;
     SGLyricsResult *answer = playbackAnswer(walk, walk.pending);
     if (!SGLyricsSameSheet(answer, walk.pending) && !SGLocalFileIs(left) && SGFlag(SGKeyLyricsOffline, YES))
-        SGLyricsStoreSaveWithLease(left, answer.karaokeLines, answer.provider, walk.lease);
+        SGLyricsStoreSaveAnswer(left, answer.karaokeLines, answer.provider, answer, walk.lease, nil, nil);
     walk.pending = nil;
     trimKept(left);
     sg_kept[left] = answer;
@@ -1024,35 +1438,46 @@ static void recoverLater(SGLyricsWalk *walk);
 // Musixmatch's community translations are not waited for here: the lines take them as they are kept
 // for the lyrics view (Shared/Lyrics/KaraokeSource.x), whichever source won, Spotify included.
 static void finish(SGLyricsWalk *walk) {
-    if (walk.finished || !ownsWalk(walk)) return;
+    if (walk.finished || !pruneWalk(walk)) return;
     cancelTimer(walk.hedgeTimer);
     cancelTimer(walk.budgetTimer);
     walk.finished = YES;
+    walk.deferred = NO;
     NSString *trackID = walk.query.trackID;
     BOOL hasAnswer = walk.merged.karaokeLines.count || walk.merged.texts.count || walk.merged.instrumental;
     SGLyricsNoteLoadFailure(trackID, !hasAnswer && (walk.failures.count || walk.passedOver.count));
     if (!ownsWalk(walk)) return;
     NSArray *waiting = [walk.waiting copy];
+<<<<<<< HEAD
     [walk.waiting removeAllObjects];
     [sg_waiting removeObjectForKey:trackID];
+=======
+    takeWaiters(trackID);
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     if (hasAnswer) {
         publishAnswer(walk, blockers(walk).count == 0);
-        if (!ownsWalk(walk)) return;
-    } else if (!walk.passedOver.count && !walk.failures.count) {
-        trimKept(trackID);
-        if (![sg_kept[trackID] isKindOfClass:SGLyricsResult.class]) {
-            sg_kept[trackID] = NSNull.null;
-            @synchronized (sg_missing) { [sg_missing addObject:trackID]; }
+        if (!ownsWalk(walk)) { settle(waiting, nil, YES); return; }
+    } else if (!walk.passedOver.count && !walk.failures.count && !walk.unconfirmedPinMiss && walk.originalOrder.count) {
+        BOOL allConfirmed = YES;
+        for (NSString *key in walk.originalOrder) {
+            if (![walk.confirmedMisses containsObject:key]) { allConfirmed = NO; break; }
+        }
+        if (allConfirmed) {
+            trimKept(trackID);
+            if (![sg_kept[trackID] isKindOfClass:SGLyricsResult.class]) {
+                sg_kept[trackID] = NSNull.null;
+                @synchronized (sg_missing) { sg_missing[trackID] = SGLyricsWalkSelection(trackID) ?: NSNull.null; }
+            }
         }
     }
     pruneMissing(trackID);
-    for (void (^done)(SGLyricsResult *) in waiting) {
-        if (!ownsWalk(walk)) return;
-        id answer = sg_kept[trackID];
-        done(answer == NSNull.null ? nil : answer);
-    }
+    id answer = SGLyricsResolveAnswer(trackID, NULL, NULL);
+    settle(waiting, answer == NSNull.null ? nil : answer, NO);
     walk.answered = hasAnswer;
     if (!ownsWalk(walk)) return;
+    SGLyricsInterest *owner = pruneInterests(walk.waiting) ?: SGKaraokeAssignedInterest(trackID);
+    if (hasAnswer && owner && !walk.offline) SGKaraokeReconcile(trackID, owner);
+    if (walk.offline) return;
     if (hasAnswer && !walk.settled) recoverLater(walk);
     else if (!hasAnswer) SGLyricsRetire(trackID);
 }
@@ -1067,19 +1492,15 @@ static BOOL releaseAnswer(SGLyricsWalk *walk) {
     SGLyricsResult *merged = walk.merged;
     BOOL ready = merged.synced && merged.texts.count && merged.karaokeLines.count;
     BOOL hedged = !walk.concurrent && walk.inFlight.count && merged.karaokeLines.count;
-    if (!walk.answered && ((walk.typeFirst && ready) || hedged)) {
+    if (!walk.offline && !walk.answered && ((walk.typeFirst && ready) || hedged)) {
         publishAnswer(walk, NO);
         walk.answered = YES;
-        while (walk.waiting.count && currentWalk(walk)) {
-            void (^done)(SGLyricsResult *) = walk.waiting.firstObject;
-            [walk.waiting removeObjectAtIndex:0];
-            id current = sg_kept[query.trackID];
-            done(current);
-        }
+        settle([walk.waiting copy], sg_kept[query.trackID], NO);
         // A waiter may itself have pinned or reloaded the track.
         if (!currentWalk(walk)) return NO;
+        SGKaraokeReconcile(query.trackID, SGKaraokeAssignedInterest(query.trackID));
     }
-    return currentWalk(walk);
+    return currentWalk(walk) && pruneWalk(walk);
 }
 
 static BOOL mergeReply(SGLyricsWalk *walk, SGLyricsProvider *provider, SGLyricsResult *fresh) {
@@ -1097,7 +1518,7 @@ static BOOL mergeReply(SGLyricsWalk *walk, SGLyricsProvider *provider, SGLyricsR
     if (fresh.karaokeLines.count && (pick || imported)) {
         fresh = pick ? pickedSnapshot(fresh) : SGLyricsSnapshot(fresh);
         if (!fresh.provider) fresh.provider = provider.name;
-        SGLyricsNoteCredit(fresh);
+        if (!walk.offline) SGLyricsNoteCredit(fresh);
         walk.merged = fresh;
         walk.pickedAnswered = pick;
         walk.merged.picked = pick;
@@ -1111,7 +1532,7 @@ static BOOL mergeReply(SGLyricsWalk *walk, SGLyricsProvider *provider, SGLyricsR
     if (![provider.key isEqualToString:SGImportedLRCKey] &&
         ((allowed == SGLyricsTypesSynced && timing == SGKaraokeTimingNone) ||
          (allowed == SGLyricsTypesWords && timing != SGKaraokeTimingWords))) return YES;
-    SGLyricsNoteCredit(fresh);
+    if (!walk.offline) SGLyricsNoteCredit(fresh);
     if (fresh.instrumental) {
         if (walk.concurrent) {
             walk.instrumental = YES;
@@ -1139,6 +1560,7 @@ static BOOL mergeReply(SGLyricsWalk *walk, SGLyricsProvider *provider, SGLyricsR
         merged.provider = fresh.provider ?: provider.name;
         merged.creditLinks = fresh.creditLinks;
         merged.creditRequired = fresh.creditRequired;
+        merged.fetchedAt = fresh.fetchedAt;
         if (walk.typeFirst && !walk.concurrent && timing == SGKaraokeTimingLine && walk.index < walk.order.count) {
             SGLog(@"lyrics: %@ line timed by %@, asking on for words timed", query.trackID, merged.provider);
         }
@@ -1170,10 +1592,16 @@ static void reselect(SGLyricsWalk *walk) {
     walk.replaying = NO;
 }
 
+static SGLyricsResult *fetchedSnapshot(SGLyricsResult *fresh) {
+    SGLyricsResult *answer = SGLyricsSnapshot(fresh);
+    answer.fetchedAt = fresh.fetchedAt ?: NSDate.date;
+    return answer;
+}
+
 static BOOL acceptReply(SGLyricsWalk *walk, SGLyricsProvider *provider, SGLyricsResult *fresh) {
-    if (!currentWalk(walk)) return NO;
+    if (!currentWalk(walk) || !pruneWalk(walk)) return NO;
     if (walk.concurrent || ![walk.sequence containsObject:provider.key]) [walk.sequence addObject:provider.key];
-    if (fresh) walk.answers[provider.key] = SGLyricsSnapshot(fresh);
+    if (fresh) walk.answers[provider.key] = fetchedSnapshot(fresh);
     reselect(walk);
     if (walk.terminal && (walk.concurrent || !walk.inFlight.count)) {
         if (!walk.concurrent && walk.answered) publishAnswer(walk, NO);
@@ -1191,6 +1619,10 @@ static void recovered(SGLyricsWalk *walk, BOOL roundFinished) {
     if (!walk.pinnedAnswered) reselect(walk);
     BOOL deferred = !walk.pinnedAnswered && !walk.pickedAnswered && named(walk.query) && walk.passedOver.count;
     BOOL settled = blockers(walk).count == 0 && !deferred;
+    if (settled) {
+        walk.deferred = NO;
+        walk.remainingRecoveryRequests = nil;
+    }
     publishAnswer(walk, settled);
     if (!ownsWalk(walk)) return;
     if (deferred && roundFinished) {
@@ -1204,50 +1636,79 @@ static void recovered(SGLyricsWalk *walk, BOOL roundFinished) {
     if (ownsWalk(walk) && !settled && roundFinished) recoverLater(walk);
 }
 
+static BOOL refinementMayWait(SGLyricsWalk *walk) {
+    if (UIApplication.sharedApplication.applicationState == UIApplicationStateActive || !walk.typeFirst || !walk.answered)
+        return NO;
+    SGLyricsResult *kept = sg_kept[walk.query.trackID];
+    if ([kept isKindOfClass:SGLyricsResult.class] && kept.provisional && kept.synced && kept.karaokeLines.count) return YES;
+    SGLyricsResult *answer = playbackAnswer(walk, walk.merged);
+    return answer.synced && answer.karaokeLines.count;
+}
+
+static BOOL deferWalk(SGLyricsWalk *walk, BOOL workPending) {
+    if (SGLyricsMayStartRequest() && !SGLyricsRemotePathBlocked() && !(workPending && refinementMayWait(walk))) return NO;
+    walk.deferred = YES;
+    return YES;
+}
+
+static void retryKeys(SGLyricsWalk *walk, NSArray<NSString *> *keys, NSUInteger start, BOOL (^lastReply)(void)) {
+    for (NSUInteger i = start; i < keys.count; i++) {
+        if (deferWalk(walk, YES)) {
+            // A partial round still owes its unstarted requests, even on the last retry.
+            if (i) walk.remainingRecoveryRequests = ^(SGLyricsWalk *current) { retryKeys(current, keys, i, lastReply); };
+            return;
+        }
+        if (!i) walk.retries++;
+        NSString *key = keys[i];
+        void (^done)(SGLyricsResult *, BOOL) = ^(SGLyricsResult *fresh, BOOL failed) {
+            if (walk.settled || !pruneWalk(walk)) return;
+            if (!failed) [walk.failures removeObject:key];
+            if ([key isEqualToString:@"@pin"]) {
+                if (fresh.karaokeLines.count || fresh.instrumental) {
+                    walk.pinnedAnswered = YES;
+                    walk.merged = SGLyricsSnapshot(fresh);
+                }
+            } else {
+                if (fresh) walk.answers[key] = fetchedSnapshot(fresh);
+                // A concurrent recovery enters the arrival race now, not in its original failure slot.
+                if (walk.concurrent && fresh) {
+                    [walk.sequence removeObject:key];
+                    [walk.sequence addObject:key];
+                }
+            }
+            recovered(walk, lastReply());
+        };
+        if ([key isEqualToString:@"@pin"]) {
+            [walk.invocations addObject:invokePin(walk.pin, walk.pinAlsong, walk.query, ^BOOL { return ownsWalk(walk) && !walk.settled; }, ^(SGLyricsResult *fresh, BOOL failed, BOOL confirmedMiss) { done(fresh, failed); })];
+        } else [walk.invocations addObject:SGLyricsInvoke(SGLyricsProviderFor(key), walk.query, ^BOOL { return ownsWalk(walk) && !walk.settled; }, done)];
+        if (!ownsWalk(walk) || walk.settled) return;
+    }
+}
+
 static void recoverLater(SGLyricsWalk *walk) {
-    if (!ownsWalk(walk) || walk.settled || walk.retryScheduled || walk.retries >= SGLyricsRecoveryTries) return;
+    if (!ownsWalk(walk) || walk.settled || walk.retryScheduled) return;
+    void (^resume)(SGLyricsWalk *) = walk.remainingRecoveryRequests;
+    if (resume) {
+        walk.remainingRecoveryRequests = nil;
+        resume(walk);
+        return;
+    }
+    if (walk.retries >= SGLyricsRecoveryTries) return;
     NSArray *keys = blockers(walk);
     if (!keys.count) { recovered(walk, YES); return; }
+    if (SGLyricsRemotePathBlocked() && deferWalk(walk, YES)) return;
     NSTimeInterval pause = MIN(SGLyricsRetryPause * pow(2, walk.retries), SGLyricsRetryPauseMost);
     walk.retryScheduled = YES;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(pause * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (!ownsWalk(walk)) return;
+        if (!pruneWalk(walk)) return;
         walk.retryScheduled = NO;
-        if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive && !SGLyricsBackgroundNeeded()) {
-            walk.deferred = YES;
-            return;
-        }
-        walk.retries++;
         __block NSUInteger remaining = keys.count;
-        for (NSString *key in keys) {
-            void (^done)(SGLyricsResult *, BOOL) = ^(SGLyricsResult *fresh, BOOL failed) {
-                if (!ownsWalk(walk) || walk.settled) return;
-                if (!failed) [walk.failures removeObject:key];
-                if ([key isEqualToString:@"@pin"]) {
-                    if (fresh.karaokeLines.count || fresh.instrumental) {
-                        walk.pinnedAnswered = YES;
-                        walk.merged = SGLyricsSnapshot(fresh);
-                    }
-                } else {
-                    if (fresh) walk.answers[key] = SGLyricsSnapshot(fresh);
-                    // A concurrent recovery enters the arrival race now, not in its original failure slot.
-                    if (walk.concurrent && fresh) {
-                        [walk.sequence removeObject:key];
-                        [walk.sequence addObject:key];
-                    }
-                }
-                recovered(walk, --remaining == 0);
-            };
-            if ([key isEqualToString:@"@pin"]) {
-                [walk.invocations addObject:invokePin(walk.pin, walk.query, ^BOOL { return ownsWalk(walk) && !walk.settled; }, done)];
-            } else [walk.invocations addObject:SGLyricsInvoke(SGLyricsProviderFor(key), walk.query, ^BOOL { return ownsWalk(walk) && !walk.settled; }, done)];
-            if (!ownsWalk(walk) || walk.settled) return;
-        }
+        retryKeys(walk, keys, 0, ^BOOL { return --remaining == 0; });
     });
 }
 
 static void step(SGLyricsWalk *walk) {
-    if (!currentWalk(walk)) return;
+    if (!currentWalk(walk) || !pruneWalk(walk)) return;
     SGLyricsQuery *query = walk.query;
     SGLyricsResult *merged = walk.merged;
     // A source that learned the name lets earlier sources search before type first settles a tie.
@@ -1270,11 +1731,7 @@ static void step(SGLyricsWalk *walk) {
         if (!walk.inFlight.count) finish(walk);
         return;
     }
-    if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive &&
-        (!SGLyricsBackgroundNeeded() || (walk.answered && merged.synced && merged.karaokeLines.count))) {
-        walk.deferred = YES;
-        return;
-    }
+    if (deferWalk(walk, walk.index < walk.order.count || walk.inFlight.count)) return;
     if (walk.index >= walk.order.count) {
         // A source that matches by id named the track partway down: the ones passed over ask now,
         // in the order they came in. Once, since they cannot be passed over again with a name.
@@ -1314,10 +1771,18 @@ static void step(SGLyricsWalk *walk) {
         if (active && currentWalk(active) && active.index == nextIndex &&
             [active.inFlight containsObject:provider.key]) step(active);
     });
+<<<<<<< HEAD
     [walk.invocations addObject:SGLyricsInvoke(provider, query, ^BOOL { return currentWalk(walk); }, ^(SGLyricsResult *fresh, BOOL failed) {
+=======
+    [walk.invocations addObject:invokeWalk(provider, query, ^BOOL { return currentWalk(walk); }, ^(SGLyricsResult *fresh, BOOL failed, BOOL confirmedMiss) {
+        if (!ownsWalk(walk)) return;
+        [walk.inFlight removeObject:provider.key];
+        if (!walk.inFlight.count) playbackRequestEnded();
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
         if (!currentWalk(walk)) return;
         [walk.inFlight removeObject:provider.key];
         if (failed) [walk.failures addObject:provider.key];
+        else if (confirmedMiss) [walk.confirmedMisses addObject:provider.key];
         // Instrumental counts as no lines here; a failed request does not, as the server may only be busy.
         if ([provider.key isEqualToString:walk.picked] && !fresh.karaokeLines.count && !failed) {
             SGLyricsDropChoice(query.trackID, walk.picked);
@@ -1327,18 +1792,20 @@ static void step(SGLyricsWalk *walk) {
 }
 
 static void askAll(SGLyricsWalk *walk) {
-    if (!currentWalk(walk)) return;
+    if (!currentWalk(walk) || !pruneWalk(walk)) return;
     if (!releaseAnswer(walk)) return;
+    SGLyricsResult *merged = walk.merged;
+    if (merged.karaokeLines.count && SGKaraokeLinesTiming(merged.karaokeLines) == SGKaraokeTimingWords &&
+        merged.synced && merged.texts.count) {
+        finish(walk);
+        return;
+    }
     if (walk.budgetReached) {
         if (!walk.inFlight.count) finish(walk);
         return;
     }
-    if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive &&
-        (!SGLyricsBackgroundNeeded() || (walk.answered && walk.merged.synced && walk.merged.karaokeLines.count))) {
-        walk.deferred = YES;
-        return;
-    }
     for (NSString *key in walk.originalOrder) {
+        if (!pruneWalk(walk)) return;
         if ([walk.started containsObject:key]) continue;
         SGLyricsProvider *provider = SGLyricsProviderFor(key);
         if (provider.needsName && !named(walk.query)) continue;
@@ -1356,28 +1823,24 @@ static void askAll(SGLyricsWalk *walk) {
             }
             if (pending) continue;
         }
+        if (deferWalk(walk, YES)) return;
         [walk.started addObject:key];
         [walk.inFlight addObject:key];
-        [walk.invocations addObject:SGLyricsInvoke(provider, walk.query, ^BOOL { return currentWalk(walk) && [walk.inFlight containsObject:key]; }, ^(SGLyricsResult *fresh, BOOL failed) {
+        [walk.invocations addObject:invokeWalk(provider, walk.query, ^BOOL { return currentWalk(walk) && [walk.inFlight containsObject:key]; }, ^(SGLyricsResult *fresh, BOOL failed, BOOL confirmedMiss) {
             // Imported files, missing keys and cached replies may answer synchronously. Every
             // initial eligible ask must start before any reply can merge or exhaust the walk.
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (!currentWalk(walk) || ![walk.inFlight containsObject:key]) return;
                 [walk.inFlight removeObject:key];
                 if (failed) [walk.failures addObject:key];
+                else if (confirmedMiss) [walk.confirmedMisses addObject:key];
                 if (acceptReply(walk, provider, fresh)) askAll(walk);
             });
         })];
         if (!currentWalk(walk)) return;
     }
-    SGLyricsResult *merged = walk.merged;
     if (!releaseAnswer(walk)) return;
-    if (merged.karaokeLines.count && SGKaraokeLinesTiming(merged.karaokeLines) == SGKaraokeTimingWords &&
-        merged.synced && merged.texts.count) {
-        finish(walk);
-        return;
-    }
-    if (walk.inFlight.count) return;
+    if (deferWalk(walk, walk.inFlight.count != 0) || walk.inFlight.count) return;
     // All eligible sources have started. Still-unnamed sources are not a cached miss.
     for (NSString *key in walk.originalOrder) {
         if (![walk.started containsObject:key]) [walk.passedOver addObject:key];
@@ -1391,50 +1854,39 @@ static void scheduleWalk(SGLyricsWalk *walk) {
     else step(walk);
 }
 
-static void startWalk(NSString *trackID, SGLyricsQuery *query) {
-    NSMutableArray<NSString *> *order = [SGLyricsOrder() mutableCopy];
-    NSString *chosen = SGLyricsChosenSource(trackID);
-    if (chosen && [order containsObject:chosen]) {
-        [order removeObject:chosen];
-        [order insertObject:chosen atIndex:0];
-    } else if (chosen) {
-        SGLyricsDropChoice(trackID, chosen);
-        chosen = nil;
-    }
-    SGLog(@"lyrics: asking %@ for %@ as \"%@\" by \"%@\", album \"%@\", %lds",
-          [order componentsJoinedByString:@", "], trackID, query.title, query.artist, query.album, (long)query.seconds);
+static SGLyricsWalk *reserveWalk(NSString *trackID, SGLyricsQuery *query, NSArray *selection, SGLyricsResult *offline) {
     SGLyricsWalk *walk = [SGLyricsWalk new];
-    walk.order = order;
-    NSInteger mode = SGInt(SGKeyLyricsAskMode, 1);
-    walk.typeFirst = mode != 0 || SGFlag(SGKeyLyricsPreferWordTiming, NO);
-    walk.concurrent = mode == 2 && !chosen && UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
-    walk.started = [NSMutableSet set];
-    walk.inFlight = [NSMutableSet set];
-    walk.invocations = [NSMutableSet set];
-    walk.originalOrder = walk.order;
-    walk.lineRank = walk.pageRank = NSNotFound;
-    walk.pageTiming = SGKaraokeTimingNone;
-    walk.picked = chosen;
+    walk.selection = selection;
+    walk.offline = offline;
+    walk.destination = offline.destination ?: SGLyricsStoreNewDestination();
+    walk.awaitingName = YES;
     walk.query = query;
     walk.waiting = sg_waiting[trackID];
-    walk.merged = [SGLyricsResult new];
-    walk.passedOver = [NSMutableArray array];
-    walk.failures = [NSMutableSet set];
-    walk.answers = [NSMutableDictionary dictionary];
-    walk.sequence = [NSMutableArray array];
     walk.generation = SGLyricsPinGeneration(trackID);
     walk.lease = [SGLyricsLease new];
-    SGLyricsResult *kept = [sg_kept[trackID] isKindOfClass:SGLyricsResult.class] ? sg_kept[trackID] : nil;
-    query.prefetchReplies = kept.prefetchReplies;
-    walk.answered = kept.provisional && !walk.waiting.count;
-    walk.advance = [sg_advance containsObject:trackID];
-    SGLyricsRetire(trackID);
+    retireWalk(trackID);
     sg_walks[trackID] = walk;
-    SGKaraokeDeferPersistence(trackID);
+    return walk;
+}
+
+static void armWalkBudget(SGLyricsWalk *walk) {
+    NSString *trackID = walk.query.trackID;
     __weak SGLyricsWalk *weakWalk = walk;
     walk.budgetTimer = afterSeconds(SGLyricsWalkBudgetSeconds, ^{
         SGLyricsWalk *active = weakWalk;
-        if (!active || !currentWalk(active)) return;
+        if (!active || !currentWalk(active) || !pruneWalk(active)) return;
+        if (!SGLyricsMayStartRequest() || SGLyricsRemotePathBlocked()) {
+            NSArray *waiting = [active.waiting copy];
+            retireUnowned(trackID);
+            id retained = SGLyricsResolveAnswer(trackID, NULL, NULL);
+            settle(waiting, retained == NSNull.null ? nil : retained, !retained);
+            return;
+        }
+        if (refinementMayWait(active)) {
+            active.deferred = YES;
+            active.budgetTimer = nil;
+            return;
+        }
         active.budgetReached = YES;
         cancelTimer(active.hedgeTimer);
         for (NSString *key in active.originalOrder) {
@@ -1449,40 +1901,91 @@ static void startWalk(NSString *trackID, SGLyricsQuery *query) {
         BOOL usable = [sg_kept[trackID] isKindOfClass:SGLyricsResult.class];
         SGLyricsNoteLoadFailure(trackID, !usable);
         NSArray *waiting = [active.waiting copy];
+<<<<<<< HEAD
         [active.waiting removeAllObjects];
         [sg_waiting removeObjectForKey:trackID];
+=======
+        takeWaiters(trackID);
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
         active.answered = YES;
-        for (void (^done)(SGLyricsResult *) in waiting) {
-            if (!currentWalk(active)) return;
-            done(usable ? sg_kept[trackID] : nil);
-        }
+        settle(waiting, usable ? sg_kept[trackID] : nil, NO);
     });
-    NSNumber *pin = chosen ? nil : SGLyricsPinnedID(trackID);
+}
+
+static void launchWalk(SGLyricsWalk *walk, SGLyricsQuery *query) {
+    NSString *trackID = query.trackID;
+    NSArray *selection = walk.selection;
+    walk.awaitingName = NO;
+    walk.query = query;
+    NSMutableArray<NSString *> *order = [selection[0] mutableCopy];
+    NSString *chosen = SGLyricsChosenSource(trackID);
+    if (chosen && [order containsObject:chosen]) {
+        [order removeObject:chosen];
+        [order insertObject:chosen atIndex:0];
+    } else if (chosen) {
+        SGLyricsDropChoice(trackID, chosen);
+        chosen = nil;
+    }
+    SGLog(@"lyrics: asking %@ for %@ as \"%@\" by \"%@\", album \"%@\", %lds",
+          [order componentsJoinedByString:@", "], trackID, query.title, query.artist, query.album, (long)query.seconds);
+    walk.order = order;
+    NSInteger mode = SGInt(SGKeyLyricsAskMode, 1);
+    walk.typeFirst = [selection[1] boolValue];
+    walk.concurrent = mode == 2 && !chosen && UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
+    walk.started = [NSMutableSet set];
+    walk.inFlight = [NSMutableSet set];
+    walk.invocations = [NSMutableSet set];
+    walk.originalOrder = walk.order;
+    walk.lineRank = walk.pageRank = NSNotFound;
+    walk.pageTiming = SGKaraokeTimingNone;
+    walk.picked = chosen;
+    walk.merged = [SGLyricsResult new];
+    walk.passedOver = [NSMutableArray array];
+    walk.failures = [NSMutableSet set];
+    walk.confirmedMisses = [NSMutableSet set];
+    walk.answers = [NSMutableDictionary dictionary];
+    walk.sequence = [NSMutableArray array];
+    SGLyricsResult *kept = [sg_kept[trackID] isKindOfClass:SGLyricsResult.class] ? sg_kept[trackID] : nil;
+    query.prefetchReplies = walk.offline ? nil : kept.prefetchReplies;
+    walk.answered = kept.provisional;
+    if (!walk.offline) SGKaraokeDeferPersistence(trackID);
+    armWalkBudget(walk);
+    BOOL pinAlsong = NO;
+    NSNumber *pin = chosen ? nil : pinForTrack(trackID, &pinAlsong);
     walk.pin = pin;
+    walk.pinAlsong = pinAlsong;
     if (pin) {
-        [walk.invocations addObject:invokePin(pin, query, ^BOOL { return currentWalk(walk); }, ^(SGLyricsResult *result, BOOL failed) {
-            if (!currentWalk(walk)) return;
+        [walk.invocations addObject:invokePin(pin, pinAlsong, query, ^BOOL { return currentWalk(walk); }, ^(SGLyricsResult *result, BOOL failed, BOOL confirmedMiss) {
+            if (!currentWalk(walk) || !pruneWalk(walk)) return;
             if (result.karaokeLines.count || result.instrumental) {
                 walk.merged = SGLyricsSnapshot(result);
                 walk.pinnedAnswered = YES;
                 finish(walk);
             } else {
                 if (failed) [walk.failures addObject:@"@pin"];
+                else if (!confirmedMiss) walk.unconfirmedPinMiss = YES;
                 scheduleWalk(walk);
             }
         })];
     } else scheduleWalk(walk);
 }
 
-// Starts the walk as soon as the player has named the track, or once it has waited long enough
-// that it is not going to: a track opened for something other than what is playing is never named.
+// A Spotify page can request a track the player will never name.
 static void whenNamed(NSString *trackID, NSTimeInterval waited, NSMutableArray *waiting) {
-    if (sg_waiting[trackID] != waiting || sg_walks[trackID]) return;
-    if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive && !SGLyricsBackgroundNeeded()) return;
+    SGLyricsWalk *walk = sg_walks[trackID];
+    if (sg_waiting[trackID] != waiting || (walk && !walk.awaitingName) || SGKaraokeReadingOffline(trackID)) return;
+    SGLyricsInterest *owner = pruneInterests(waiting);
+    if (sg_waiting[trackID] != waiting || sg_walks[trackID] != walk) return;
+    if (!SGLyricsMayStart(owner) || SGLyricsRemotePathBlocked()) {
+        NSArray *callbacks = [takeWaiters(trackID) copy];
+        SGLyricsRetire(trackID);
+        settle(callbacks, nil, YES);
+        return;
+    }
     SGLyricsQuery *query = SGLyricsQueryFor(trackID);
     if (named(query) || waited >= kNameWait) {
         if (!named(query)) SGLog(@"lyrics: the player never named %@ in %.1fs", trackID, waited);
-        startWalk(trackID, query);
+        launchWalk(walk ?: reserveWalk(trackID, query, SGLyricsSelection(), nil), query);
         return;
     }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kNamePoll * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -1490,61 +1993,143 @@ static void whenNamed(NSString *trackID, NSTimeInterval waited, NSMutableArray *
     });
 }
 
-typedef NS_ENUM(NSUInteger, SGLyricsFetchPurpose) {
-    SGLyricsConsumer, SGLyricsAdvance, SGLyricsSpotifyPage
-};
-
-static void fetchLyrics(NSString *trackID, SGLyricsFetchPurpose purpose, void (^done)(SGLyricsResult *result)) {
-    BOOL advance = purpose == SGLyricsAdvance;
+SGLyricsInterest *SGLyricsDeliverOfflineAnswer(NSString *track, SGLyricsResult *answer) {
     setUp();
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (!trackID.length) {
-            done(nil);
-            return;
+    NSMutableArray *waiting = takeWaiters(track);
+    retireWalk(track);
+    trimKept(track);
+    sg_kept[track] = answer;
+    @synchronized (sg_missing) { [sg_missing removeObjectForKey:track]; }
+    settle(waiting, answer, NO);
+    return pruneInterests(waiting);
+}
+
+void SGLyricsUseOfflineAnswer(NSString *track, SGLyricsResult *answer) {
+    SGLyricsDeliverOfflineAnswer(track, answer);
+}
+
+SGLyricsInterest *SGLyricsPlaybackInterest(NSString *track) {
+    id visit = sg_visit;
+    if (![track isEqual:SGKaraokePlayingTrack() ?: sg_playing]) return nil;
+    return SGLyricsNewInterest(track, visit, ^BOOL {
+        return visit == sg_visit && [track isEqual:SGKaraokePlayingTrack() ?: sg_playing] &&
+            (UIApplication.sharedApplication.applicationState != UIApplicationStateBackground || SGLyricsBackgroundNeeded());
+    });
+}
+
+SGLyricsInterest *SGLyricsDiskInterest(NSString *track) {
+    return pruneInterests(sg_waiting[track]);
+}
+
+static void checkFreshness(NSString *track, SGLyricsResult *answer, NSDate *now, SGLyricsInterest *interest) {
+    if (!answer.selection || !answer.destination || SGLyricsResolveAnswer(track, NULL, NULL) != answer ||
+        !SGLyricsMayStart(interest) || SGLyricsRemotePathBlocked() || SGLyricsPinnedID(track) || SGLyricsChosenSource(track)) return;
+    NSArray *selection = SGLyricsSelection();
+    SGLyricsWalk *walk = sg_walks[track];
+    if (walk.offline == answer && [walk.selection isEqual:selection]) return;
+    if (walk.offline && ![walk.selection isEqual:selection]) SGLyricsRetire(track);
+    static const NSTimeInterval refreshAge = 30 * 24 * 60 * 60;
+    if ([answer.selection isEqual:selection] && (!now || SGKaraokeLinesTiming(answer.karaokeLines) == SGKaraokeTimingWords ||
+        [now timeIntervalSinceDate:answer.fetchedAt] < refreshAge)) return;
+    sg_waiting[track] = [NSMutableArray arrayWithObject:interest];
+    SGLyricsQuery *query = [SGLyricsQuery new];
+    query.trackID = track;
+    reserveWalk(track, query, selection, answer);
+    whenNamed(track, 0, sg_waiting[track]);
+}
+
+void SGLyricsCheckOfflineFreshness(NSString *track, SGLyricsResult *answer, NSDate *now) {
+    checkFreshness(track, answer, now, SGLyricsPlaybackInterest(track));
+}
+
+void SGLyricsImprove(NSString *track, SGLyricsResult *answer, SGLyricsInterest *interest) {
+    if (!SGLyricsMayStart(interest) || SGLyricsRemotePathBlocked() || SGLyricsResolveAnswer(track, NULL, NULL) != answer) return;
+    SGLyricsWalk *active = sg_walks[track];
+    if (active && !active.settled && !(active.offline && active.finished)) {
+        BOOL found = NO;
+        for (SGLyricsInterest *existing in active.waiting)
+            if (existing == interest || (interest.owner && existing.owner == interest.owner)) { found = YES; break; }
+        if (!found) [active.waiting addObject:interest];
+    }
+    if (answer.offlineCopy && SGFlag(SGKeyLyricsOffline, YES)) checkFreshness(track, answer, NSDate.date, interest);
+    if (!interest.advance && answer == sg_kept[track] && answer.provisional && !answer.resumed && !sg_walks[track] && !sg_waiting[track]) {
+        answer.resumed = YES;
+        sg_waiting[track] = [NSMutableArray arrayWithObject:interest];
+        whenNamed(track, 0, sg_waiting[track]);
+    }
+}
+
+static void resumeDeferredWalk(SGLyricsWalk *walk) {
+    if (!walk.deferred || !pruneWalk(walk) || deferWalk(walk, YES)) return;
+    walk.deferred = NO;
+    if (walk.finished) recoverLater(walk);
+    else {
+        if (!walk.budgetTimer && !walk.budgetReached) armWalkBudget(walk);
+        scheduleWalk(walk);
+    }
+}
+
+static void admitLyrics(SGLyricsInterest *interest, BOOL disk) {
+    NSString *trackID = interest.track;
+    setUp();
+    if (!trackID.length || !SGLyricsMayStart(interest)) {
+        id kept = SGLyricsResolveAnswer(trackID, NULL, NULL);
+        settle(@[interest], kept == NSNull.null ? nil : kept, !kept || !trackID.length);
+        return;
+    }
+    SGLyricsWalk *walk = sg_walks[trackID];
+    if (walk && !walk.settled && !(walk.offline && walk.finished) && ![walk.waiting containsObject:interest])
+        [walk.waiting addObject:interest];
+    resumeDeferredWalk(walk);
+    id kept = SGLyricsResolveAnswer(trackID, NULL, NULL);
+    if (kept || (walk.budgetReached && walk.answered && currentWalk(walk))) {
+        settle(@[interest], kept == NSNull.null ? nil : kept, NO);
+        if ([kept isKindOfClass:SGLyricsResult.class])
+            SGKaraokeReconcile(trackID, SGLyricsInterestCurrent(interest) ? interest : SGKaraokeAssignedInterest(trackID));
+        return;
+    }
+    NSMutableArray *waiting = sg_waiting[trackID];
+    if (!waiting && disk && !walk && SGKaraokeSourceRetryPaused(trackID)) {
+        settle(@[interest], nil, YES);
+        return;
+    }
+    BOOL reading = SGKaraokeReadingOffline(trackID);
+    if (waiting) {
+        if (![waiting containsObject:interest]) [waiting addObject:interest];
+        if (!reading) return;
+    } else waiting = sg_waiting[trackID] = [NSMutableArray arrayWithObject:interest];
+    if ((disk || reading) && SGKaraokeReadBeforeWalk(trackID, ^{
+        if (sg_waiting[trackID] != waiting) return;
+        id current = SGLyricsResolveAnswer(trackID, NULL, NULL);
+        if (current) {
+            settle(takeWaiters(trackID), current == NSNull.null ? nil : current, NO);
+        } else whenNamed(trackID, 0, waiting);
+    })) return;
+    whenNamed(trackID, 0, waiting);
+}
+
+void SGLyricsRequestOwned(SGLyricsInterest *interest, BOOL disk, void (^done)(SGLyricsResult *, BOOL)) {
+    interest.completion = done;
+    dispatch_async(dispatch_get_main_queue(), ^{ admitLyrics(interest, disk); });
+}
+
+void SGLyricsFetchWithStatus(NSString *trackID, void (^done)(SGLyricsResult *result, BOOL retired)) {
+    SGLyricsRequestOwned(SGLyricsNewInterest(trackID, nil, nil), NO, ^(SGLyricsResult *answer, BOOL retired) {
+        NSArray *display = nil;
+        if (answer && SGLyricsResolveAnswer(trackID, &display, NULL) == answer && display && display != answer.karaokeLines) {
+            answer = SGLyricsSnapshot(answer);
+            answer.karaokeLines = display;
         }
-        SGLyricsWalk *walk = sg_walks[trackID];
-        if (!advance) {
-            [sg_advance removeObject:trackID];
-            walk.advance = NO;
-        }
-        if (walk.deferred && UIApplication.sharedApplication.applicationState == UIApplicationStateActive) {
-            walk.deferred = NO;
-            if (walk.finished) recoverLater(walk);
-            else scheduleWalk(walk);
-        }
-        id kept = sg_kept[trackID];
-        if (kept || (walk.budgetReached && walk.answered && currentWalk(walk))) {
-            done(kept == NSNull.null ? nil : kept);
-            // Delivery can synchronously pin or reload this track. Only its current sheet may resume.
-            if (!advance && [kept isKindOfClass:SGLyricsResult.class] && [kept provisional] && ![kept resumed] &&
-                kept == sg_kept[trackID] && !sg_walks[trackID] && !sg_waiting[trackID]) {
-                [kept setResumed:YES];
-                sg_waiting[trackID] = [NSMutableArray array];
-                whenNamed(trackID, 0, sg_waiting[trackID]);
-            }
-            return;
-        }
-        NSMutableArray *waiting = sg_waiting[trackID];
-        if (waiting) {
-            [waiting addObject:[done copy]];
-            return;
-        }
-        if (purpose != SGLyricsConsumer && !walk && SGKaraokeSourceRetryPaused(trackID)) {
-            done(nil);
-            return;
-        }
-        sg_waiting[trackID] = [NSMutableArray arrayWithObject:[done copy]];
-        if (advance) [sg_advance addObject:trackID];
-        whenNamed(trackID, 0, sg_waiting[trackID]);
+        done(answer, retired);
     });
 }
 
 void SGLyricsFetch(NSString *trackID, void (^done)(SGLyricsResult *result)) {
-    fetchLyrics(trackID, SGLyricsConsumer, done);
+    SGLyricsFetchWithStatus(trackID, ^(SGLyricsResult *answer, BOOL retired) { done(answer); });
 }
 
 void SGLyricsFetchForSpotify(NSString *trackID, void (^done)(SGLyricsResult *result)) {
-    fetchLyrics(trackID, SGLyricsSpotifyPage, done);
+    SGLyricsRequestOwned(SGLyricsNewInterest(trackID, nil, nil), YES, ^(SGLyricsResult *answer, BOOL retired) { done(answer); });
 }
 
 BOOL SGLyricsPlaybackRequestsActive(void) {
@@ -1555,7 +2140,7 @@ BOOL SGLyricsPlaybackRequestsActive(void) {
 
 BOOL SGLyricsLoadFailed(NSString *trackID) {
     setUp();
-    if (!trackID.length || SGKaraokeLinesForTrack(trackID).count) return NO;
+    if (!trackID.length || SGKaraokeInstalledLines(trackID).count) return NO;
     SGLyricsResult *kept = [sg_kept[trackID] isKindOfClass:SGLyricsResult.class] ? sg_kept[trackID] : nil;
     return !kept.karaokeLines.count && !kept.texts.count && !kept.instrumental &&
         ([sg_failed containsObject:trackID] || [sg_spotifyFailed containsObject:trackID]);
@@ -1585,7 +2170,7 @@ void SGLyricsNoteSpotifyLoadFailure(NSString *trackID, BOOL failed) {
 
 void SGLyricsRetry(NSString *trackID) {
     if (!trackID.length) return;
-    if (SGKaraokeLinesForTrack(trackID).count) return;
+    if (SGKaraokeInstalledLines(trackID).count) return;
     if ([SGLyricsKeptAnswer(trackID) isKindOfClass:SGLyricsResult.class]) {
         SGKaraokeAskAgain(trackID);
         return;
@@ -1593,22 +2178,58 @@ void SGLyricsRetry(NSString *trackID) {
     SGLyricsReload(trackID);
 }
 
-void SGLyricsResumeDeferred(void) {
-    for (SGLyricsWalk *walk in sg_walks.allValues) {
-        if (!walk.deferred || ![walk.query.trackID isEqual:SGKaraokePlayingTrack()]) continue;
-        walk.deferred = NO;
-        if (walk.finished) recoverLater(walk);
-        else scheduleWalk(walk);
-    }
-    for (NSString *track in sg_waiting.allKeys) {
-        if (!sg_walks[track]) whenNamed(track, 0, sg_waiting[track]);
-    }
+static void resumeTrack(NSString *track) {
+    if (!track) return;
+    resumeDeferredWalk(sg_walks[track]);
+    if (sg_waiting[track]) whenNamed(track, 0, sg_waiting[track]);
 }
+
+static void retireUnowned(NSString *trackID) {
+    SGLyricsWalk *walk = sg_walks[trackID];
+    SGKaraokeCancelOfflineRead(trackID, YES);
+    if (walk && !walk.offline && ownsWalk(walk) && !walk.settled && walk.merged.synced &&
+        walk.merged.texts.count && walk.merged.karaokeLines.count) {
+        SGLyricsResult *answer = playbackAnswer(walk, walk.merged);
+        answer.provisional = YES;
+        NSMutableDictionary *replies = [NSMutableDictionary dictionary];
+        for (NSString *key in walk.sequence) {
+            if ([walk.started containsObject:key] && ![walk.inFlight containsObject:key] &&
+                ![walk.failures containsObject:key]) {
+                if (walk.answers[key]) replies[key] = walk.answers[key];
+                else if ([walk.confirmedMisses containsObject:key]) replies[key] = NSNull.null;
+            }
+        }
+        answer.prefetchReplies = replies;
+        trimKept(trackID);
+        sg_kept[trackID] = answer;
+        @synchronized (sg_missing) { [sg_missing removeObjectForKey:trackID]; }
+    }
+    SGLyricsRetire(trackID);
+    takeWaiters(trackID);
+}
+
+static void reconcileInterests(BOOL resume) {
+    NSMutableSet *tracks = [NSMutableSet setWithArray:sg_waiting.allKeys ?: @[]];
+    for (SGLyricsWalk *walk in sg_walks.allValues)
+        if (!walk.settled) [tracks addObject:walk.query.trackID];
+    for (NSString *track in tracks) {
+        NSMutableArray *owners = sg_waiting[track] ?: sg_walks[track].waiting;
+        SGLyricsInterest *owner = pruneInterests(owners);
+        if (owners != (sg_waiting[track] ?: sg_walks[track].waiting)) continue;
+        if (!owner) retireUnowned(track);
+        else if (resume) resumeTrack(track);
+    }
+    SGKaraokePruneRequests();
+}
+
+void SGLyricsOwnersChanged(void) { reconcileInterests(NO); }
+void SGLyricsResumeDeferred(void) { reconcileInterests(YES); }
 
 void SGLyricsCancelPrefetch(NSString *trackID) {
     if (!trackID.length) return;
-    dispatch_async(dispatch_get_main_queue(), ^{
+    dispatch_block_t cancel = ^{
         SGLyricsWalk *walk = sg_walks[trackID];
+<<<<<<< HEAD
         if (![sg_advance containsObject:trackID] && !walk.advance) return;
         if (walk && ownsWalk(walk) && !walk.settled && walk.merged.synced &&
             walk.merged.texts.count && walk.merged.karaokeLines.count) {
@@ -1627,16 +2248,26 @@ void SGLyricsCancelPrefetch(NSString *trackID) {
         SGLyricsRetire(trackID);
         [sg_waiting removeObjectForKey:trackID];
     });
+=======
+        NSMutableArray *owners = sg_waiting[trackID] ?: walk.waiting;
+        if (!owners.count) return;
+        for (SGLyricsInterest *interest in owners) if (interest.advance) interest.retired = YES;
+        if (!pruneInterests(owners) && !walk.settled) retireUnowned(trackID);
+    };
+    if (NSThread.isMainThread) cancel();
+    else dispatch_async(dispatch_get_main_queue(), cancel);
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
 }
 
 BOOL SGLyricsMayHave(NSString *trackID) {
     setUp();
-    @synchronized (sg_missing) { return ![sg_missing containsObject:trackID]; }
+    @synchronized (sg_missing) { return !sg_missing[trackID]; }
 }
 
-void SGLyricsPrefetch(NSString *trackID) {
-    if (!trackID.length) return;
-    fetchLyrics(trackID, SGLyricsAdvance, ^(SGLyricsResult *result) {});
+void SGLyricsPrefetchReportedTrack(SGLyricsInterest *interest) {
+    if (!interest) return;
+    interest.advance = YES;
+    admitLyrics(interest, YES);
 }
 
 NSInteger SGLyricsSpotifyHas(NSString *trackID) {
@@ -1770,9 +2401,11 @@ void SGLyricsKeepChosen(NSString *trackID, SGLyricsResult *result) {
     setUp();
     SGLyricsRetire(trackID);
     result = pickedSnapshot(result);
+    result.sourceChoice = SGLyricsChosenSource(trackID);
     SGLyricsNoteCredit(result);
     trimKept(trackID);
     sg_kept[trackID] = result;
+<<<<<<< HEAD
     @synchronized (sg_missing) { [sg_missing removeObject:trackID]; }
     NSArray *waiting = [sg_waiting[trackID] copy];
     [sg_waiting removeObjectForKey:trackID];
@@ -1781,6 +2414,11 @@ void SGLyricsKeepChosen(NSString *trackID, SGLyricsResult *result) {
         if (![generation isEqual:SGLyricsPinGeneration(trackID)]) break;
         done(result);
     }
+=======
+    @synchronized (sg_missing) { [sg_missing removeObjectForKey:trackID]; }
+    NSArray *waiting = [takeWaiters(trackID) copy];
+    settle(waiting, result, NO);
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
 }
 
 id SGLyricsKeptAnswer(NSString *trackID) {
@@ -1793,20 +2431,32 @@ void SGLyricsRestoreKept(NSString *trackID, id kept) {
     SGLyricsRetire(trackID);
     // Automatic changes the order, even when a saved answer can be shown immediately.
     // Retire the promoted-source walk, preserving its consumers for a fresh configured-order walk.
+<<<<<<< HEAD
     NSMutableArray *waiting = [sg_waiting[trackID] mutableCopy];
     [sg_waiting removeObjectForKey:trackID];
+=======
+    NSMutableArray *waiting = takePendingRecipients(trackID);
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     // Preserve the old consumers before the keeper retires the picked sheet and its disk entry.
     SGKaraokeForgetLyrics(trackID);
-    if ([kept isKindOfClass:SGLyricsResult.class]) kept = SGLyricsSnapshot(kept);
+    if ([kept isKindOfClass:SGLyricsResult.class]) {
+        kept = SGLyricsSnapshot(kept);
+        // Automatic is an explicit restoration here; the picked file has just been deleted.
+        [(SGLyricsResult *)kept setDestination:nil];
+        [(SGLyricsResult *)kept setWalkLease:nil];
+        [(SGLyricsResult *)kept setOfflineCopy:NO];
+    }
     if (kept) sg_kept[trackID] = kept;
     else [sg_kept removeObjectForKey:trackID];
     @synchronized (sg_missing) {
-        if (kept == NSNull.null) [sg_missing addObject:trackID];
-        else [sg_missing removeObject:trackID];
+        if (kept == NSNull.null) sg_missing[trackID] = NSNull.null;
+        else [sg_missing removeObjectForKey:trackID];
     }
     BOOL provisional = [kept isKindOfClass:SGLyricsResult.class] && [kept provisional];
-    if (waiting || provisional) {
-        if (!waiting) waiting = [NSMutableArray array];
+    if (waiting || (provisional && SGLyricsMayStartRequest())) {
+        SGLyricsInterest *owner = SGKaraokeAssignedInterest(trackID);
+        if (!waiting && !owner) { pruneMissing(trackID); return; }
+        if (!waiting) waiting = [NSMutableArray arrayWithObject:owner];
         sg_waiting[trackID] = waiting;
         whenNamed(trackID, 0, waiting);
     }

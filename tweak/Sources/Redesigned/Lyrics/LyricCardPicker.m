@@ -105,6 +105,7 @@ static NSString *mostLinesText(void) {
     content.textProperties.color = unavailable ? UIColor.tertiaryLabelColor : UIColor.labelColor;
     content.secondaryTextProperties.color = unavailable ? UIColor.tertiaryLabelColor : UIColor.secondaryLabelColor;
     cell.contentConfiguration = content;
+    SGViewSetRedactsDiagnosticText(cell, line.redactsDiagnosticText);
     cell.accessoryType = picked ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
     cell.accessibilityTraits = UIAccessibilityTraitButton | (picked ? UIAccessibilityTraitSelected : 0)
                              | (unavailable ? UIAccessibilityTraitNotEnabled : 0);

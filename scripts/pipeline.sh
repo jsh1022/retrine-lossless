@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the spotifyglass tweak and injects it (plus FLEX) into a decrypted Spotify IPA.
 #
-#   scripts/pipeline.sh <decrypted.ipa> [-o out.ipa] [--no-flex] [--require-pixie|--no-pixie] [--install] [--name N] [--icon P.png] [--keep-watch] [--no-plugins]
+#   scripts/pipeline.sh <decrypted.ipa> [-o out.ipa] [--no-flex] [--require-pixie|--no-pixie] [--install] [--name N] [--icon P.png] [--keep-watch] [--no-plugins] [--clean]
 #   Pixie is included by default; omit it with --no-pixie (make: PIXIE=0).
 #   Pixie는 기본으로 포함됩니다. 제외하려면 --no-pixie (make: PIXIE=0)를 쓰세요.
 #
@@ -34,7 +34,7 @@ FLEX_DEB="$ROOT/vendor/com.hopeless.autoflex_0.0.1_iphoneos-arm.deb"
 # reads that App ID out of the profile and can do it safely.
 BUNDLE_ID="${BUNDLE_ID:-}"
 
-IN="" OUT="" WITH_FLEX=1 INSTALL=0 NAME="" ICON="" KEEP_WATCH="" PIXIE="${PIXIE:-1}" NO_PLUGINS=0
+IN="" OUT="" WITH_FLEX=1 INSTALL=0 NAME="" ICON="" KEEP_WATCH="" PIXIE="${PIXIE:-1}" NO_PLUGINS=0 CLEAN=0
 while [ $# -gt 0 ]; do
   case "$1" in
     -o) OUT="$2"; shift 2 ;;
@@ -46,6 +46,7 @@ while [ $# -gt 0 ]; do
     --install) INSTALL=1; shift ;;
     --keep-watch) KEEP_WATCH=1; shift ;;
     --no-plugins) NO_PLUGINS=1; shift ;;
+    --clean) CLEAN=1; shift ;;
     -h|--help) sed -n '1d; /^#/!q; p' "$0"; exit 0 ;;
     *) IN="$1"; shift ;;
   esac
@@ -83,10 +84,20 @@ if [ -n "$ICON" ]; then
     || { echo "cyan has no Pillow for --icon -> uv tool install --force --with pillow 'cyan @ git+https://github.com/asdfzxcvbn/pyzule-rw'" >&2; exit 1; }
 fi
 
+HOST_INFO_PLIST=""
+PIXIE_WORK=""
+cleanup() {
+  if [ -n "$HOST_INFO_PLIST" ]; then rm -f "$HOST_INFO_PLIST"; fi
+  if [ -n "$PIXIE_WORK" ]; then rm -rf "$PIXIE_WORK"; fi
+  return 0
+}
+trap cleanup EXIT
+
 APP_DIR="$(unzip -Z1 "$IN" | grep -oE '^Payload/[^/]+\.app/' | sort -u | head -1)"
 [ -n "$APP_DIR" ] || { echo "no Payload/*.app in $IN" >&2; exit 1; }
-SPOTIFY_VERSION="$(unzip -p "$IN" "${APP_DIR}Info.plist" > "$ROOT/out/.info.plist" && plutil -extract CFBundleShortVersionString raw -o - "$ROOT/out/.info.plist")"
-rm -f "$ROOT/out/.info.plist"
+HOST_INFO_PLIST="$(mktemp "$ROOT/out/.info.plist.XXXXXX")"
+unzip -p "$IN" "${APP_DIR}Info.plist" > "$HOST_INFO_PLIST"
+SPOTIFY_VERSION="$(plutil -extract CFBundleShortVersionString raw -o - "$HOST_INFO_PLIST")"
 # The name carries the mod's version, not Spotify's: it is the one the About page shows and the one
 # worth telling builds apart by. version.txt is read the way tweak/Makefile reads it, so a build from
 # a fork left behind by a release is named for the version it really is.
@@ -105,7 +116,6 @@ PY
   FINAL_OUT="$OUT"
   mkdir -p "$(dirname "$FINAL_OUT")"
   PIXIE_WORK="$(mktemp -d "$(dirname "$FINAL_OUT")/.pixie-build.XXXXXX")"
-  trap 'rm -rf "$PIXIE_WORK"' EXIT
   OUT="$PIXIE_WORK/retrine-base.ipa"
 fi
 
@@ -127,7 +137,11 @@ if ! xcrun -sdk iphoneos --find clang >/dev/null 2>&1; then
 fi
 # Theos builds its Swift support tools only at MAKELEVEL 0, and `make release` hands this script MAKELEVEL 1.
 # A build with FLEX carries the phone driver too (tweak/Makefile, SG_DRIVER); --no-flex leaves it out.
-env -u MAKELEVEL gmake -C "$ROOT/tweak" clean stage SG_DRIVER="$WITH_FLEX"
+# Incremental by default (tweak/Makefile's .link-mode handles relinking and stage wipes the staging dir);
+# pass --clean to force a full rebuild.
+TWEAK_TARGETS=(stage)
+[ "$CLEAN" = 1 ] && TWEAK_TARGETS=(clean stage)
+env -u MAKELEVEL gmake -C "$ROOT/tweak" "${TWEAK_TARGETS[@]}" SG_DRIVER="$WITH_FLEX"
 # cyan injects every dylib in a deb as a host load command. Give it the
 # staged tweak and resources, not the on-demand Go sibling.
 STAGE="$(find "$ROOT/tweak/.theos/_" -type d -path '*/Library/Application Support/Retrine.bundle')"
@@ -139,12 +153,11 @@ if [ "$NO_PLUGINS" = 1 ]; then
   echo "==> --no-plugins: not building Live Activity or Open in Retrine extensions"
 elif xcrun --sdk iphoneos --find swiftc >/dev/null 2>&1; then
   EXT_DIR="$ROOT/out/extension"
-  unzip -p "$IN" "${APP_DIR}Info.plist" > "$ROOT/out/.info.plist"
   # Built again only when what it is made from changed: its sources, the host's Info.plist or Xcode.
   EXT_STAMP="$( { cat "$ROOT/scripts/build-extension.sh" "$ROOT"/extension/LiveActivity/* \
     "$ROOT"/extension/OpenInRetrine/*.{m,plist} "$ROOT"/extension/OpenInRetrine/*.lproj/*.strings \
     "$ROOT"/tweak/Sources/Shared/Navigation/LinkURL.{h,m} \
-    "$ROOT"/tweak/Sources/Shared/LiveActivity/*.swift "$ROOT/out/.info.plist" "$ROOT/icons/Retrine.png"
+    "$ROOT"/tweak/Sources/Shared/LiveActivity/*.swift "$HOST_INFO_PLIST" "$ROOT/icons/Retrine.png"
     (cd "$ROOT" && find extension/OpenInRetrineSafari -type f | LC_ALL=C sort | while IFS= read -r file; do shasum "$file"; done)
     xcodebuild -version; } | shasum | cut -d' ' -f1)"
   if [ "$(cat "$EXT_DIR/.stamp" 2>/dev/null)" = "$EXT_STAMP" ] && [ -d "$EXT_DIR/SpotifyGlassLiveActivity.appex" ] \
@@ -154,10 +167,9 @@ elif xcrun --sdk iphoneos --find swiftc >/dev/null 2>&1; then
     echo "==> SpotifyGlassLiveActivity.appex is up to date"
   else
     rm -f "$EXT_DIR/.stamp"
-    "$ROOT/scripts/build-extension.sh" "$ROOT/out/.info.plist" "$EXT_DIR"
+    "$ROOT/scripts/build-extension.sh" "$HOST_INFO_PLIST" "$EXT_DIR"
     echo "$EXT_STAMP" > "$EXT_DIR/.stamp"
   fi
-  rm -f "$ROOT/out/.info.plist"
   FILES+=("$EXT_DIR/SpotifyGlassLiveActivity.appex" "$EXT_DIR/OpenInRetrine.appex" "$EXT_DIR/OpenInRetrineSafari.appex")
 else
   echo "==> no Xcode selected: building without the Live Activity and Open in Retrine extensions"
@@ -177,9 +189,8 @@ FILES+=("$GROUPS_DYLIB")
 # is kept where it has one, and an ATS exception is merged under Spotify's own ATS policy rather
 # than replacing it (scripts/merge-overlay.py).
 OVERLAY="$ROOT/out/.overlay.plist"
-unzip -p "$IN" "${APP_DIR}Info.plist" > "$ROOT/out/.info.plist"
-python3 -B "$ROOT/scripts/merge-overlay.py" "$ROOT/plist/liquid-glass.plist" "$ROOT/out/.info.plist" "$OVERLAY"
-python3 -B - "$ROOT/out/.info.plist" "$OVERLAY" <<'PY'
+python3 -B "$ROOT/scripts/merge-overlay.py" "$ROOT/plist/liquid-glass.plist" "$HOST_INFO_PLIST" "$OVERLAY"
+python3 -B - "$HOST_INFO_PLIST" "$OVERLAY" <<'PY'
 import plistlib, sys
 with open(sys.argv[1], 'rb') as f:
     host = plistlib.load(f)
@@ -193,7 +204,8 @@ overlay['CFBundleURLTypes'] = types
 with open(sys.argv[2], 'wb') as f:
     plistlib.dump(overlay, f)
 PY
-rm -f "$ROOT/out/.info.plist"
+rm -f "$HOST_INFO_PLIST"
+HOST_INFO_PLIST=""
 
 echo "==> injecting"
 # -w drops the Watch app: its companion-app key would still name com.spotify.client and block the install.
@@ -261,28 +273,10 @@ fi
 echo "==> Korean permission prompts (ko InfoPlist.strings)"
 python3 -B "$ROOT/scripts/patch-infoplist-ko.py" "$OUT" "$APP_DIR" "$IN"
 
-shopt -s nullglob
-ICONS=("$ROOT"/icons/*.png)
-shopt -u nullglob
-if [ ${#ICONS[@]} -gt 0 ]; then
-  echo "==> adding ${#ICONS[@]} alternate icons from icons/"
+if compgen -G "$ROOT/icons/*.png" >/dev/null; then
   PATCH="$(mktemp -d)"
   unzip -q "$OUT" "${APP_DIR}Info.plist" -d "$PATCH"
-  PLIST="$PATCH/${APP_DIR}Info.plist"
-  for png in "${ICONS[@]}"; do
-    name="$(basename "$png" .png)"
-    [[ "$name" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "icon names are letters, digits, _ and - only: $png" >&2; exit 1; }
-    sips -s format png -z 120 120 "$png" --out "$PATCH/$APP_DIR$name@2x.png" >/dev/null
-    sips -s format png -z 180 180 "$png" --out "$PATCH/$APP_DIR$name@3x.png" >/dev/null
-    sips -s format png -z 152 152 "$png" --out "$PATCH/$APP_DIR$name@2x~ipad.png" >/dev/null
-    for key in CFBundleIcons 'CFBundleIcons~ipad'; do
-      /usr/libexec/PlistBuddy -c "Print :$key" "$PLIST" >/dev/null 2>&1 || continue
-      /usr/libexec/PlistBuddy -c "Add :$key:CFBundleAlternateIcons dict" "$PLIST" 2>/dev/null || true
-      /usr/libexec/PlistBuddy -c "Delete :$key:CFBundleAlternateIcons:$name" "$PLIST" 2>/dev/null || true
-      /usr/libexec/PlistBuddy -c "Add :$key:CFBundleAlternateIcons:$name:CFBundleIconFiles array" \
-        -c "Add :$key:CFBundleAlternateIcons:$name:CFBundleIconFiles:0 string $name" "$PLIST"
-    done
-  done
+  "$ROOT/scripts/add-icons.sh" "$PATCH/$APP_DIR"
   OUT_ABS="$(cd "$(dirname "$OUT")" && pwd)/$(basename "$OUT")"
   (cd "$PATCH" && zip -q -r "$OUT_ABS" "$APP_DIR")
   rm -rf "$PATCH"
@@ -302,6 +296,7 @@ if [ "$PIXIE" = 1 ]; then
   mv "$PIXIE_WORK/complete.ipa" "$FINAL_OUT"
   OUT="$FINAL_OUT"
   rm -rf "$PIXIE_WORK"
+  PIXIE_WORK=""
   trap - EXIT
 elif [ "$WIREGUARD" = 1 ]; then
   python3 -B "$ROOT/scripts/spotify-transport-scan.py" "$OUT" --check-packaged-host

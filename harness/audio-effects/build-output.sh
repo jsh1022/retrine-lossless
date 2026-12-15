@@ -12,7 +12,7 @@ mkdir -p "$OUT/gen" "$APP"
 SDK=$(xcrun --sdk iphonesimulator --show-sdk-path)
 xcrun --sdk iphonesimulator clang -target $(uname -m)-apple-ios17.0-simulator -fobjc-arc -O1 -g \
     -isysroot "$SDK" -I"$SRC" -I"$SRC/Shared/Player" -I"$OUT/gen" -Wno-deprecated-declarations \
-    "$HERE/output.m" "$HERE/../scene.m" "$SRC/Shared/Player/SGTimePitch.m" \
+    "$HERE/output.m" "$HERE/../scene.m" "$SRC/Shared/Player/SGMixerLimit.m" "$SRC/Shared/Player/SGTimePitch.m" \
     -isystem "$VENDOR/libbs2b" -isystem "$VENDOR/wdl/eel2" \
     "$FX/SGDSPEngine.m" "$FX/SGDSPFilters.m" "$FX/SGDSPConvolver.m" "$FX/SGDSPTone.m" "$FX/SGDSPDynamics.m" \
     "$FX/SGDSPCrossfeed.m" "$FX/SGDSPReverb.m" "$FX/SGDSPLiveprog.m" "$VENDOR/build/sim-$(uname -m)/libsgaudio.a" -framework Accelerate \

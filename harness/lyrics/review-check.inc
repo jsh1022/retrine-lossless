@@ -28,16 +28,19 @@ static atomic_bool reviewReadOffMain;
 }
 @end
 
-static void publicationCheck(void) {
+static void publicationCheck(UIWindow *window) {
     SGHarnessPlayingTrack = @"publication";
     SGKaraokeKeepLines(@"publication", @[sungLine(0, @"before"), sungLine(1000, @"current")]);
     SGPublicationView *view = [[SGPublicationView alloc] initWithFrame:CGRectMake(0, 0, 360, 600)];
+    // The page lays its lines out only while it is in a foreground-active window.
+    [window addSubview:view];
     ((void (*)(id, SEL))objc_msgSend)(view, NSSelectorFromString(@"tick"));
     [view layoutSubviews];
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow:60];
     while (!view.published && deadline.timeIntervalSinceNow > 0)
         [NSRunLoop.mainRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
     check(view.published && view.firstFrameCorrect, @"first published frame selects the current sung line without a display tick");
+    [view removeFromSuperview];
 }
 
 @interface SGReviewMutableLine : SGKaraokeLine
@@ -60,7 +63,7 @@ static BOOL reviewShowsText(UIView *view, NSString *text) {
 #include "extras-check.inc"
 
 static void reviewChecks(UIWindow *window) {
-    publicationCheck();
+    publicationCheck(window);
     NSUserDefaults *args = NSUserDefaults.standardUserDefaults;
     [args setBool:NO forKey:SGRKeyLyricsAutoTranslation];
     [args setBool:YES forKey:@"ai"];

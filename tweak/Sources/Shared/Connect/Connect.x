@@ -74,9 +74,9 @@ static NSData *queryAddress(NSData *data) {
 @implementation SGConnectBrowser {
     NSNetServiceBrowser *_browser;
     NSMutableDictionary<NSString *, NSNetService *> *_services;
-    NSMutableDictionary<NSString *, NSNumber *> *_retries;
+    NSMutableDictionary<NSString *, NSTimer *> *_retries;
+    NSMutableDictionary<NSString *, NSNumber *> *_resolveDelays;
     BOOL _foreground, _denied;
-    NSUInteger _generation;
     nw_path_monitor_t _path;
     NSTimer *_browseRetry;
     NSTimeInterval _browseDelay;
@@ -85,6 +85,7 @@ static NSData *queryAddress(NSData *data) {
 - (void)start {
     _foreground = UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
     NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center addObserver:self selector:@selector(background) name:UIApplicationWillResignActiveNotification object:nil];
     [center addObserver:self selector:@selector(background) name:UIApplicationDidEnterBackgroundNotification object:nil];
     [center addObserver:self selector:@selector(foreground) name:UIApplicationDidBecomeActiveNotification object:nil];
     [center addObserver:self selector:@selector(update) name:SGPlayerPlaybackLocationDidChangeNotification object:nil];
@@ -112,7 +113,7 @@ static NSData *queryAddress(NSData *data) {
     [self update];
 }
 - (void)pickerChanged {
-    if (sg_pickers.allObjects.count != 0 && _browseRetry) {
+    if (_foreground && _browseRetry && sg_pickers.allObjects.count != 0) {
         _browseDelay = 0;
         [_browseRetry invalidate];
         _browseRetry = nil;
@@ -120,9 +121,8 @@ static NSData *queryAddress(NSData *data) {
     [self update];
 }
 - (void)playerStateDidChange:(SPTPlayerState *)state { [self update]; }
-- (BOOL)needed { return _foreground || SGPlayerPlaybackIsRemote() || sg_pickers.allObjects.count != 0; }
+- (BOOL)needed { return _foreground || SGPlayerPlaybackIsRemote(); }
 - (void)stop {
-    _generation++;
     [_browseRetry invalidate];
     _browseRetry = nil;
     _browser.delegate = nil;
@@ -139,6 +139,7 @@ static NSData *queryAddress(NSData *data) {
 - (void)browse {
     _services = [NSMutableDictionary dictionary];
     _retries = [NSMutableDictionary dictionary];
+    _resolveDelays = [NSMutableDictionary dictionary];
     _browser = [NSNetServiceBrowser new];
     _browser.delegate = self;
     [_browser searchForServicesOfType:@"_spotify-connect._tcp." inDomain:@"local."];
@@ -149,8 +150,14 @@ static NSData *queryAddress(NSData *data) {
     service.delegate = nil;
     [service stop];
     [_services removeObjectForKey:name];
-    [_retries removeObjectForKey:name];
+    [self cancelRetry:name];
     SGConnectSetReceiver(name, nil);
+}
+
+- (void)cancelRetry:(NSString *)name {
+    [_retries[name] invalidate];
+    [_retries removeObjectForKey:name];
+    [_resolveDelays removeObjectForKey:name];
 }
 
 - (void)netServiceBrowser:(NSNetServiceBrowser *)browser didFindService:(NSNetService *)service moreComing:(BOOL)moreComing {
@@ -201,7 +208,7 @@ static NSData *queryAddress(NSData *data) {
         [self retry:service];
         return;
     }
-    [_retries removeObjectForKey:service.name];
+    [self cancelRetry:service.name];
     SGConnectSetReceiver(service.name, addresses);
     SGLog(@"connect: %@ at %@", service.name, [texts componentsJoinedByString:@", "]);
 }
@@ -218,17 +225,14 @@ static NSData *queryAddress(NSData *data) {
 
 - (void)retry:(NSNetService *)service {
     NSString *name = service.name;
-    NSNumber *last = _retries[name];
+    NSNumber *last = _resolveDelays[name];
     NSTimeInterval delay = last ? MIN(last.doubleValue * 2, kLastRetry) : kFirstRetry;
-    _retries[name] = @(delay);
-    NSUInteger generation = _generation;
-    __weak SGConnectBrowser *weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        SGConnectBrowser *browser = weakSelf;
-        if (!browser || browser->_generation != generation || browser->_services[name] != service) return;
+    _resolveDelays[name] = @(delay);
+    [_retries[name] invalidate];
+    _retries[name] = [NSTimer scheduledTimerWithTimeInterval:delay repeats:NO block:^(NSTimer *timer) {
         [service stop];
         [service resolveWithTimeout:kResolveTimeout];
-    });
+    }];
 }
 
 @end

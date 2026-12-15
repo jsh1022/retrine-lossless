@@ -53,7 +53,11 @@ static NSString *const kMoreMenu = @"com.retrine.systemmenu.more";
 // The last complete set of Spotify's rows for each kind of sheet, for More to show before the live ones come.
 static NSString *const kStoredRowsKey = @"spotifyglass.redesign.player.menuRows";
 
+<<<<<<< HEAD
 static char kAnchorKey, kFrontKey, kSessionKey;
+=======
+static char kAnchorKey, kFrontKey, kSessionKey, kDismissedFocus, kSuccessorWatchKey;
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
 
 @class SGRMenuSession;
 // The session whose pick is being fired on its hidden sheet, for a page the row pushes inside the sheet.
@@ -102,6 +106,21 @@ static UIViewController *sheetIn(UIViewController *presented) {
     for (UIViewController *child in presented.childViewControllers) {
         UIViewController *sheet = sheetIn(child);
         if (sheet) return sheet;
+    }
+    return nil;
+}
+
+static UIViewController *outerController(UIViewController *vc) {
+    while (vc.parentViewController) vc = vc.parentViewController;
+    return vc;
+}
+
+static UIViewController *presentedInTree(UIViewController *vc) {
+    UIViewController *presented = vc.presentedViewController;
+    if (presented) return presentedInTree(presented) ?: presented;
+    for (UIViewController *child in vc.childViewControllers) {
+        UIViewController *successor = presentedInTree(child);
+        if (successor) return successor;
     }
     return nil;
 }
@@ -203,6 +222,7 @@ static UIMenu *inlineGroup(NSArray<UIMenuElement *> *children) {
 - (void)requestSheet;
 - (void)adoptSheet:(UIViewController *)presented from:(UIViewController *)presenter completion:(void (^)(void))completion;
 - (void)rowPresented;
+- (UIViewController *)watchSuccessor;
 - (UIMenu *)menu;
 @end
 
@@ -408,9 +428,7 @@ static void raiseHost(UIWindow *window) {
 // controller inside it (the sheet, taken over as it appeared inside one of Spotify's) would answer with a
 // presentation controller of its own, made then, holding nothing.
 - (UIView *)container {
-    UIViewController *outer = self.presented;
-    while (outer.parentViewController) outer = outer.parentViewController;
-    return outer.presentationController.containerView;
+    return outerController(self.presented).presentationController.containerView;
 }
 
 - (void)open {
@@ -606,11 +624,109 @@ static void raiseHost(UIWindow *window) {
     _rowPresented = YES;
 }
 
+- (UIViewController *)watchSuccessor {
+    UIViewController *successor = presentedInTree(outerController(self.presented));
+    if (successor) {
+        __weak SGRMenuSession *weak = self;
+        objc_setAssociatedObject(successor, &kSuccessorWatchKey, ^{
+            [weak settleRowPresentation];
+        }, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    }
+    return successor;
+}
+
+- (UIViewController *)settleRowPresentation {
+    UIViewController *outer = outerController(self.presented);
+    UIViewController *from = outer.presentingViewController;
+    BOOL ownsSheet = from && from.presentedViewController == outer && !outer.isBeingDismissed &&
+                     !self.revealed && objc_getAssociatedObject(outer, &kSessionKey) == self;
+    if (ownsSheet && !self.direct) {
+        UIViewController *successor = [self watchSuccessor];
+        if (successor) return successor;
+    }
+    if (sg_firing == self) sg_firing = nil;
+    if (ownsSheet) [from dismissViewControllerAnimated:NO completion:nil];
+    return nil;
+}
+
 #pragma mark the menu
 
+<<<<<<< HEAD
 // A page's ⋯: Spotify's rows, waited for. The player's, the song's actions first and the mod's after them: the quick
 // row, the lead items, Spotify's rows (kMoreMenu, laid out in place, the stored ones or the loading row until the
 // sheet has them) and the player's own items.
+=======
+static UIMenuElement *withoutIcon(UIMenuElement *item) {
+    if ([item isKindOfClass:UIAction.class]) {
+        ((UIAction *)item).image = nil;
+        return item;
+    }
+    UIMenu *menu = (UIMenu *)item;
+    NSMutableArray *children = [NSMutableArray array];
+    for (UIMenuElement *child in menu.children) [children addObject:withoutIcon(child)];
+    UIMenu *plain = [UIMenu menuWithTitle:menu.title image:nil identifier:menu.identifier options:menu.options children:children];
+    plain.subtitle = menu.subtitle;
+    plain.preferredElementSize = menu.preferredElementSize;
+    return plain;
+}
+
+// Only the default layout leaves Like (18) and Hide (7) in Spotify's group.
+- (NSArray *)arrangeRows:(NSArray *)groups slots:(NSMutableDictionary *)slots {
+    BOOL custom = !SGRPlayerMenuLayoutIsDefault(_layout);
+    NSMutableArray *result = [NSMutableArray array];
+    for (UIMenuElement *element in groups) {
+        if (![element isKindOfClass:UIMenu.class]) {
+            [result addObject:element];
+            continue;
+        }
+        UIMenu *group = (UIMenu *)element;
+        NSMutableArray *kept = [NSMutableArray array];
+        for (UIAction *action in group.children) {
+            NSString *slot = [action.identifier isEqual:@"18"] ? @"save" : [action.identifier isEqual:@"7"] ? @"hide" : nil;
+            if (slot && (_groups || (!_failed && !_rowsExhausted))) {
+                if (!(action.attributes & UIMenuElementAttributesDisabled)) {
+                    if (custom && SGRShowMenuIcons() && !action.image) action.image = ((UIAction *)slots[slot]).image;
+                    slots[slot] = custom ? action : nil;
+                }
+                if (custom) continue;
+            }
+            [kept addObject:action];
+        }
+        if (kept.count) [result addObject:kept.count == group.children.count ? group : [group menuByReplacingChildren:kept]];
+    }
+    return result;
+}
+
+- (UIMenu *)playerMenuWithRows:(NSArray *)rows {
+    NSMutableDictionary *slots = [NSMutableDictionary dictionary];
+    for (UIAction *item in _leadItems) slots[item.identifier] = item;
+    NSArray *spotify = rows ? [self arrangeRows:rows slots:slots] : @[[self deferredRows]];
+    BOOL defaultLayout = SGRPlayerMenuLayoutIsDefault(_layout);
+    if (spotify.count || defaultLayout) slots[@"spotify"] = [UIMenu menuWithTitle:@"" image:nil identifier:kMoreMenu options:UIMenuOptionsDisplayInline children:spotify];
+    NSMutableArray *main = [NSMutableArray array];
+    UIMenu *quick = [self quickRow];
+    if (quick) [main addObject:quick];
+    if (defaultLayout) {
+        NSMutableArray *lead = [NSMutableArray array];
+        for (UIAction *item in _leadItems) if (slots[item.identifier]) [lead addObject:item];
+        if (lead.count) [main addObject:[UIMenu menuWithTitle:@"" image:nil identifier:kLeadMenu options:UIMenuOptionsDisplayInline children:lead]];
+        if (slots[@"spotify"]) [main addObject:slots[@"spotify"]];
+        if (_modItems.count) [main addObject:inlineGroup(_modItems)];
+    } else {
+        for (UIMenuElement *item in _modItems) {
+            NSString *key = [item isKindOfClass:UIMenu.class] ? ((UIMenu *)item).identifier : ((UIAction *)item).identifier;
+            slots[key] = item;
+        }
+        NSMutableArray *more = [NSMutableArray array];
+        for (NSString *key in _layout[@"main"]) if (slots[key]) [main addObject:slots[key]];
+        for (NSString *key in _layout[@"more"]) if (slots[key]) [more addObject:slots[key]];
+        if (more.count) [main addObject:[UIMenu menuWithTitle:SGL(@"menu.more", @"More")
+            image:SGRShowMenuIcons() ? [UIImage systemImageNamed:@"ellipsis.circle"] : nil identifier:kUserMore options:0 children:more]];
+    }
+    return [UIMenu menuWithTitle:@"" image:nil identifier:kTopMenu options:0 children:main];
+}
+
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
 - (UIMenu *)menu {
     if (!self.items) return [UIMenu menuWithChildren:@[[self deferredRows]]];
     NSMutableArray<UIMenuElement *> *children = [NSMutableArray array];
@@ -1131,14 +1247,13 @@ static NSUInteger groupIndex(NSArray<UIMenuElement *> *children, NSString *ident
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kSettle * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (sg_firing == self) sg_firing = nil;
         UIViewController *still = self.presented;
-        if (self.revealed || !still.presentingViewController || still.isBeingDismissed || !still.viewIfLoaded.window) return;
-        // Spotify put up a sheet of the row's own (Sleep timer's): that is what shows; the card it came from goes,
-        // unseen, never over it.
         if (self->_rowPresented) {
-            SGLog(@"system menu: the row picked (%@) put up a sheet of its own, Spotify's hidden card goes unseen", row.title);
-            [still.presentingViewController dismissViewControllerAnimated:NO completion:nil];
+            // Disappearance may already have run this turn, before the presentation link clears.
+            if ([self settleRowPresentation].isBeingDismissed)
+                dispatch_async(dispatch_get_main_queue(), ^{ [self settleRowPresentation]; });
             return;
         }
+        if (self.revealed || !still.presentingViewController || still.isBeingDismissed || !still.viewIfLoaded.window) return;
         UINavigationController *navigation = self.sheet.navigationController;
         SGLog(@"system menu: the row picked (%@) left Spotify's sheet up without pushing a page, so it is shown (it holds %@%@)", row.title,
               navigation ? [[navigation.viewControllers valueForKey:@"class"] componentsJoinedByString:@" > "] : NSStringFromClass(self.sheet.class),
@@ -1209,7 +1324,7 @@ static SGRMenuSession *sessionFor(UIViewController *controller, BOOL fresh) {
     for (UIViewController *vc = controller; vc; vc = vc.parentViewController) {
         SGRMenuSession *session = objc_getAssociatedObject(vc, &kSessionKey);
         if (!session) continue;
-        if (!fresh || !session.opened || session.direct) return session;
+        if (!fresh || !session.opened || session.direct || presentedInTree(outerController(vc))) return session;
         SGLog(@"system menu: a ⋯ sheet appears again holding an earlier showing's session (on %@), let go", NSStringFromClass(vc.class));
         objc_setAssociatedObject(vc, &kSessionKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
@@ -1395,8 +1510,7 @@ static void openWhenUp(SGRMenuSession *session, UIViewController *sheet, int tri
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         UIViewController *up = weakSheet;
         if (session.opened || !up) return;
-        UIViewController *outer = up;
-        while (outer.parentViewController) outer = outer.parentViewController;
+        UIViewController *outer = outerController(up);
         if ((!up.viewIfLoaded.window || outer.isBeingPresented) && tries < 30) {
             openWhenUp(session, up, tries + 1);
             return;
@@ -1424,6 +1538,22 @@ static void openWhenUp(SGRMenuSession *session, UIViewController *sheet, int tri
 %end
 
 %hook UIViewController
+<<<<<<< HEAD
+=======
+- (void)viewDidDisappear:(BOOL)animated {
+    %orig;
+    dispatch_block_t watch = objc_getAssociatedObject(self, &kSuccessorWatchKey);
+    if (watch) {
+        objc_setAssociatedObject(self, &kSuccessorWatchKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        dispatch_async(dispatch_get_main_queue(), watch);
+    }
+    dispatch_block_t restore = objc_getAssociatedObject(self, &kDismissedFocus);
+    if (!restore) return;
+    objc_setAssociatedObject(self, &kDismissedFocus, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    // UIKit releases the presentation after delivering disappearance to the hidden sheet.
+    dispatch_async(dispatch_get_main_queue(), restore);
+}
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
 - (void)presentViewController:(UIViewController *)presented animated:(BOOL)animated completion:(void (^)(void))completion {
     if (sg_redirecting) {
         %orig;
@@ -1459,7 +1589,26 @@ static void openWhenUp(SGRMenuSession *session, UIViewController *sheet, int tri
     }
     SGRMenuSession *session = takeOver(presented, @"as it is presented");
     if (!session) {
+<<<<<<< HEAD
+=======
+        if (SGBelowiOS26()) {
+            UIControl *source = SGRDropdownSource(in);
+            SGRMenuSession *active = [source isKindOfClass:SGRMenuAnchor.class] ? ((SGRMenuAnchor *)source).session : nil;
+            UIViewController *hidden = outerController(active.presented);
+            UIViewController *presenter = hidden.presentingViewController;
+            if (!active.direct && !active.revealed && presenter && presenter.presentedViewController == hidden) {
+                active.ended = YES;
+                SGRDropdownInterrupt(in);
+                [presenter dismissViewControllerAnimated:NO completion:^{
+                    [presenter presentViewController:presented animated:animated completion:completion];
+                }];
+                return;
+            }
+            SGRDropdownInterrupt(in);
+        }
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
         %orig;
+        if (firing && !firing.direct && !firing.revealed) [firing watchSuccessor];
         return;
     }
     %orig(presented, NO, ^{
@@ -1482,10 +1631,9 @@ static void openWhenUp(SGRMenuSession *session, UIViewController *sheet, int tri
     UIViewController *sheet = (UIViewController *)self;
     SGRMenuSession *session = sessionFor(sheet, NO);
     // Only a sheet on its way up, not one that was up before the ⋯ was tapped laying out again.
-    UIViewController *outer = sheet;
-    while (outer.parentViewController) outer = outer.parentViewController;
+    UIViewController *outer = outerController(sheet);
     if (!session && claimRecent() && (!sheet.viewIfLoaded.window || outer.isBeingPresented)) {
-        session = takeOver(sheet, @"as it lays out");
+        session = takeOver(outer, @"as it lays out");
         if (session) openWhenUp(session, sheet, 0);
     }
     // Until its menu opens: a session that has opened hides its sheet itself, or is an earlier showing's. The
@@ -1497,7 +1645,7 @@ static void openWhenUp(SGRMenuSession *session, UIViewController *sheet, int tri
 - (void)viewWillAppear:(BOOL)animated {
     %orig;
     SGRMenuSession *session = sessionFor((UIViewController *)self, YES);
-    if (!session) session = takeOver((UIViewController *)self, @"as it appears");
+    if (!session) session = takeOver(outerController((UIViewController *)self), @"as it appears");
     if (session && !session.revealed) [session hide];
     if (session && !session.direct) dispatch_async(dispatch_get_main_queue(), ^{ [session tryEarly]; });
 }
@@ -1516,8 +1664,7 @@ static void openWhenUp(SGRMenuSession *session, UIViewController *sheet, int tri
 // sheet a touch on the + just asked for is taken (takeOver).
 static void passCreateSheet(UIViewController *sheet) {
     SGRMenuSession *session = sessionFor(sheet, NO);
-    UIViewController *outer = sheet;
-    while (outer.parentViewController) outer = outer.parentViewController;
+    UIViewController *outer = outerController(sheet);
     if (!session && (outer.isBeingPresented || sheet.viewIfLoaded.window)) {
         session = takeOver(outer, @"as it appears");
         if (session) openWhenUp(session, sheet, 0);

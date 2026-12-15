@@ -57,3 +57,8 @@ void SGRArtistSetArtwork(UIView *view, UIImage *image);
 // main thread whenever the answer changes.
 BOOL SGRArtistFollowing(UIView *page, NSString *moreIdentifier, BOOL *following, void (^changed)(void));
 NSString *SGRArtistURI(UIView *page, NSString *moreIdentifier);
+// ArtistHeader.x. The artist of the page `page` (an SGRArtistPageOf), by SGRArtistURI from its header's ⋯, and the
+// name the header shows in `name` when asked; nil until the header has laid out on this page.
+NSString *SGRArtistPageArtist(UIView *page, NSString **name);
+// Posted, with the page as the object, when the header's pass finds SGRArtistPageArtist's answer changed, from nil too.
+#define SGRArtistPageArtistDidChange @"SGRArtistPageArtistDidChange"

@@ -3,7 +3,7 @@
 // written without spaces), and the wait to the next transition at different speeds and delays, with both clamps and
 // overlapping lines, and the translation under the line (PlayerLyricLine.h): shown, absent, off, repeating the line,
 // arriving late, and left out where the room does not hold it, and when the line takes Spotify's own preview's place
-// (SGRPlayerLineTakesPreview). The contract's own numbers are asserted, not the
+// (SGRPlayerHidesPreview). The contract's own numbers are asserted, not the
 // constants that carry them. Exits 1 on any failure.
 #import <UIKit/UIKit.h>
 #import "Redesigned/Player/PlayerLyricFit.h"
@@ -320,14 +320,16 @@ int main(void) {
         sung.translation = @" \n";
         HARNESS_CHECK(SGRPlayerLineTranslation(sung, YES) == nil);
 
-        // Spotify's own preview under the cover: the line takes its place only while it is on, translations are shown
-        // and the player is taller than wide; every other case leaves the preview as Spotify shows it.
-        HARNESS_CHECK(SGRPlayerLineTakesPreview(YES, YES, YES));
-        HARNESS_CHECK(!SGRPlayerLineTakesPreview(NO, YES, YES));
-        HARNESS_CHECK(!SGRPlayerLineTakesPreview(YES, NO, YES));
+        // Spotify's own preview under the cover, in a player taller than wide: hidden with the line off, whatever the
+        // track has, so the cover keeps its whole square; with the line on, only while the line has synced lines.
+        HARNESS_CHECK(SGRPlayerHidesPreview(YES, YES, YES));
+        HARNESS_CHECK(SGRPlayerHidesPreview(NO, YES, YES));
+        HARNESS_CHECK(SGRPlayerHidesPreview(NO, YES, NO));
+        HARNESS_CHECK(!SGRPlayerHidesPreview(YES, NO, YES));
         // A track the line has no synced lines for keeps Spotify's preview, its only lyrics.
-        HARNESS_CHECK(!SGRPlayerLineTakesPreview(YES, YES, NO));
-        HARNESS_CHECK(!SGRPlayerLineTakesPreview(NO, NO, NO));
+        HARNESS_CHECK(!SGRPlayerHidesPreview(YES, YES, NO));
+        // Wider than tall, the preview is Spotify's.
+        HARNESS_CHECK(!SGRPlayerHidesPreview(NO, NO, NO));
 
         // Giving the previews back: none while the line takes their place; then every one hidden, the one a list
         // keeps for reuse (out of any view) included, and none twice.

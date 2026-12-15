@@ -36,7 +36,7 @@ static void check(UIView *host, Class cls, BOOL rtl, CGFloat x, CGFloat width, C
 
 @interface MarginApp : UIResponder <UIApplicationDelegate> @end
 @implementation MarginApp
-- (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
+- (void)applicationDidBecomeActive:(UIApplication *)application {
         UIWindow *window = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 402, 800)];
         UIViewController *player = [_TtC19NowPlaying_ViewImpl24NowPlayingViewController new];
         player.view.frame = window.bounds;

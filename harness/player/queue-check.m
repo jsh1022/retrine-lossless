@@ -46,7 +46,9 @@ static NSUInteger metadataReads;
 @property NSString *queueRevision;
 @property NSString *playbackId;
 @end
+static NSUInteger historyReads;
 @implementation QueueState
+- (NSArray *)reverse { historyReads++; return super.reverse; }
 @end
 @interface SPTCommandOptions : NSObject
 @property (nonatomic) BOOL overrideRestrictions;
@@ -951,6 +953,9 @@ static void checkQueueVisibility(SGRPlayerQueueController *list, UIViewControlle
     NSUInteger fetches = player.fetches;
     UITableView *table = list.tableView;
     table.hidden = YES;
+    historyReads = 0;
+    report(state.queueRevision);
+    check(historyReads == 0, @"a hidden position report without a pick reads no History");
     report(@"hidden-1");
     report(@"hidden-2");
     check(player.fetches == fetches && [[list valueForKey:@"submittedKey"] isEqual:submitted] &&
@@ -1065,6 +1070,48 @@ static void checkQueueVisibility(SGRPlayerQueueController *list, UIViewControlle
     player.currentQueue.nextTracks = originalTracks;
     report(@"ancestor-restored");
     screen.view.hidden = NO;
+}
+
+static void checkHiddenHistory(SGRPlayerQueueController *list) {
+    UITableView *table = list.tableView;
+    QueueState *previousState = state;
+    QueuePlayer *previousPlayer = player;
+    state = [QueueState new];
+    state.playbackId = @"carry";
+    player = [QueuePlayer new];
+    player.currentQueue = [QueueSnapshot new];
+    QueueTrack *old = song(@"old-carry", @"Old"), *from = song(@"from", @"From");
+    QueueTrack *skipped = song(@"skipped", @"Skipped"), *pick = song(@"pick", @"Pick"), *next = song(@"after", @"After");
+    for (QueueTrack *track in @[old, from, skipped, pick, next])
+        [track setValue:[@"spotify:track:" stringByAppendingString:track.UID] forKey:@"URI"];
+    void (^play)(QueueTrack *, NSArray *) = ^(QueueTrack *track, NSArray *past) {
+        [state setValue:track forKey:@"track"];
+        [state setValue:past.reverseObjectEnumerator.allObjects forKey:@"reverse"];
+        player.currentQueue.track = track;
+        player.currentQueue.prevTracks = past;
+        report(track.UID);
+    };
+    player.currentQueue.nextTracks = @[skipped, pick, next];
+    play(from, @[old]);
+    [list tableView:table didSelectRowAtIndexPath:row(table.numberOfSections - 1, 1)];
+    table.hidden = YES;
+    play(pick, @[from, skipped]);
+    play(next, @[from, skipped, pick]);
+    table.hidden = NO;
+    check([list tableView:table numberOfRowsInSection:0] == 3 && [list trackAt:row(0, 0)] == old &&
+          [list trackAt:row(0, 1)] == from && [list trackAt:row(0, 2)] == pick,
+          @"hidden pick and forward progress preserve carried History without skipped rows");
+    table.hidden = YES;
+    play(from, @[old]);
+    play(skipped, @[old, from]);
+    play(next, @[old, from, skipped]);
+    table.hidden = NO;
+    check([list tableView:table numberOfRowsInSection:0] == 3 && [list trackAt:row(0, 0)] == old &&
+          [list trackAt:row(0, 1)] == from && [list trackAt:row(0, 2)] == skipped,
+          @"hidden rewind drops the carry and a skipped song played while hidden returns to History");
+    state = previousState;
+    player = previousPlayer;
+    report(state.queueRevision);
 }
 
 static NSData *badgePixels(UIImage *image) {
@@ -1477,6 +1524,7 @@ static void run(void) {
     check(stubAutoMixApplies == 1 && stubAutoMixApplied && [[mixToggle valueForKey:@"on"] boolValue],
           @"tapping the AutoMix toggle after Spotify disabled transitions re-applies AutoMix");
     checkQueueVisibility(musicList, musicPage, outer);
+    checkHiddenHistory(musicList);
     checkQueueDrag(musicList, musicPage, outer, past);
     [musicPage willMoveToParentViewController:nil];
     [musicPage.view removeFromSuperview];

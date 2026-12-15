@@ -18,10 +18,17 @@
 //
 // A dropped cell is 0 tall but what it holds keeps the height it measured at, hidden and cut off by the
 // cell: content squeezed to 0 breaks Spotify's required constraints on every pass (Album/AlbumSections.x).
+//
+// A release the user hid from an artist (ArtistHiddenReleases.h) is dropped the same way, alone, from that artist's
+// Music list and from the Show all page opened from it. Which release a cell is comes from the model it renders
+// (ArtistReleaseRow.swift), read again on every pass, so a reused or reloaded cell answers for what it shows now.
+// Holding a release row offers to hide it (SGRArtistAddReleaseHold).
 #import "Core/SGCore.h"
 #import "Redesigned/Kit/SGRAnimatedCovers.h"
 #import "Redesigned/Kit/SGRKit.h"
 #import "Artist.h"
+#import "ArtistArtwork.h"
+#import "ArtistHiddenReleases.h"
 #import "Redesigned/Kit/SGRPlayingBarsView.h"
 #import "Shared/Player/PlayerState.h"
 #import "Shared/SpotifyMetadata/SGSpotifyAlbumIdentity.h"
@@ -271,6 +278,99 @@ static void popularBars(UICollectionViewCell *cell) {
 }
 #define kLogFormat @"redesign artist: %@"
 
+#pragma mark - releases the user hid
+
+// ArtistReleaseRow.swift, looked up by name like the other Swift readers.
+@interface SGRArtistReleaseRow : NSObject
++ (NSString *)albumURIOf:(UIView *)content;
+@end
+
+static Class releasesController;   // CreatorPages_ReleasesPageImpl.ReleasesViewController, Show all's (9.2.2, 9.2.4)
+static NSHashTable<UICollectionView *> *releaseLists;   // lists asked for an artist's releases, asked again on a change
+static char kOriginKey, kHoldKey;
+
+// The artist page a Show all list was opened from: the page in the navigation stack's entry right under the one
+// holding the list's Releases controller. nil for any other list, or a Show all reached some other way.
+static UIView *showAllOrigin(UICollectionView *list) {
+    if (!releasesController || ![list.accessibilityIdentifier isEqualToString:@"Releases.Page.CollectionView"]) return nil;
+    UIResponder *responder = list.nextResponder;
+    while (responder && ![responder isKindOfClass:UIViewController.class]) responder = responder.nextResponder;
+    UIViewController *controller = (UIViewController *)responder;
+    if (![controller isKindOfClass:releasesController]) return nil;
+    UINavigationController *navigation = controller.navigationController;
+    UIViewController *entry = controller;
+    while (entry.parentViewController && entry.parentViewController != navigation) entry = entry.parentViewController;
+    NSUInteger index = [navigation.viewControllers indexOfObjectIdenticalTo:entry];
+    if (index == NSNotFound || index == 0) return nil;
+    UIView *below = navigation.viewControllers[index - 1].viewIfLoaded;
+    return below ? SGFindRemembered(below, &kOriginKey, ^BOOL(UIView *view) { return SGRArtistPageOf(view) == view; }) : nil;
+}
+
+// The cell's content view is the ElementContentView its content configuration made (9.2.2: CollectionViewCell >
+// ElementContentView > ElementView).
+static NSString *albumOf(UICollectionViewCell *cell) {
+    NSString *album = [NSClassFromString(@"SGRArtistReleaseRow") albumURIOf:cell.contentView];
+    return SGSpotifyValidURI(album, @"album") ? album : nil;
+}
+
+// The artist page whose releases the list `cell` is in lists: the page of its own Music list, or the one a Show all
+// was opened from.
+static UIView *releasesPage(UICollectionViewCell *cell, BOOL onPage) {
+    return onPage ? SGRArtistPageOf(cell) : showAllOrigin(listOf(cell));
+}
+
+// Whether `cell` shows a release the user hid from the artist whose releases its list lists. Until the header names
+// that artist the answer is no, and the list is asked again once it does (SGRArtistPageArtistDidChange).
+static BOOL releaseHidden(UICollectionViewCell *cell, BOOL onPage) {
+    NSDictionary *all = SGRArtistHiddenReleases();
+    UIView *page = all.count ? releasesPage(cell, onPage) : nil;
+    if (!page) return NO;
+    NSString *artist = SGRArtistPageArtist(page, NULL);
+    if (!artist) {
+        [releaseLists addObject:listOf(cell)];
+        return NO;
+    }
+    NSDictionary *releases = all[artist];
+    NSString *album = releases ? albumOf(cell) : nil;
+    return album && releases[album];
+}
+
+// A cell measured before a hide changed, or before its page's artist was known, keeps its height until its list asks
+// it again: every such list for a nil `page`, else the lists of that page's releases.
+static void refitReleaseLists(UIView *page) {
+    for (UICollectionView *list in releaseLists) {
+        if (!page || SGRArtistPageOf(list) == page || showAllOrigin(list) == page) [list.collectionViewLayout invalidateLayout];
+    }
+}
+
+// What a hold on `cell` would hide, read as it is held (SGRHeldRelease).
+static NSString *heldRelease(UICollectionViewCell *cell, NSString **artist, NSString **title, NSString **name) {
+    UIView *page = releasesPage(cell, onPageList(cell));
+    NSString *owner = page ? SGRArtistPageArtist(page, name) : nil;
+    NSString *album = owner ? albumOf(cell) : nil;
+    if (!album) return nil;
+    *artist = owner;
+    if (title) *title = SGRArtistRowTitle(cell.contentView) ?: SGRFirstLabelText(cell.contentView);
+    return album;
+}
+
+static void watchReleaseHold(UICollectionViewCell *cell, BOOL onPage) {
+    if (objc_getAssociatedObject(cell, &kHoldKey)) return;
+    UICollectionView *list = listOf(cell);
+    if (!onPage && !showAllOrigin(list)) return;
+    SGRArtistAddReleaseHold(cell, ^NSString *(UICollectionViewCell *held, NSString **artist, NSString **title, NSString **name) {
+        return heldRelease(held, artist, title, name);
+    });
+    objc_setAssociatedObject(cell, &kHoldKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [releaseLists addObject:list];
+}
+
+static UICollectionViewLayoutAttributes *dropCell(UICollectionViewCell *cell, UICollectionViewLayoutAttributes *result) {
+    SGRCollapseCell(cell, MAX(1, result.size.height), &kSettledKey);
+    result.size = CGSizeMake(result.size.width, 0);
+    return result;
+}
+
 %hook _TtC12Element_List18CollectionViewCell
 - (UICollectionViewLayoutAttributes *)preferredLayoutAttributesFittingAttributes:(UICollectionViewLayoutAttributes *)attributes {
     UICollectionViewCell *cell = (UICollectionViewCell *)self;
@@ -278,6 +378,11 @@ static void popularBars(UICollectionViewCell *cell) {
     BOOL page = onPageList(cell) && attributes.indexPath;
     UICollectionView *list = page ? listOf(cell) : nil;
     if (!page) {
+        if (attributes.indexPath && releaseHidden(cell, NO)) {
+            SGLogOnce(&sg_loggedMessages, @"a hidden release dropped from Show all", kLogFormat);
+            UICollectionViewLayoutAttributes *result = %orig;
+            return dropCell(cell, result);
+        }
         if (objc_getAssociatedObject(cell, &kSettledKey)) SGRRestoreCell(cell, &kSettledKey);
         return %orig;
     }
@@ -292,13 +397,13 @@ static void popularBars(UICollectionViewCell *cell) {
     if (hide) {
         SGLogOnce(&sg_loggedMessages, [dropped[kind] stringByAppendingString:@" dropped from the Music list"], kLogFormat);
     }
-    if (!hide && ![droppedOf(list) containsObject:path]) {
+    BOOL release = !hide && releaseHidden(cell, YES);
+    if (release) SGLogOnce(&sg_loggedMessages, @"a hidden release dropped from the Music list", kLogFormat);
+    if (!hide && !release && ![droppedOf(list) containsObject:path]) {
         if (objc_getAssociatedObject(cell, &kSettledKey)) SGRRestoreCell(cell, &kSettledKey);
         return result;
     }
-    SGRCollapseCell(cell, MAX(1, result.size.height), &kSettledKey);
-    result.size = CGSizeMake(result.size.width, 0);
-    return result;
+    return dropCell(cell, result);
 }
 
 // The cell's own passes size the content to the cell again.
@@ -307,7 +412,9 @@ static void popularBars(UICollectionViewCell *cell) {
     UICollectionViewCell *cell = (UICollectionViewCell *)self;
     NSNumber *settled = objc_getAssociatedObject(self, &kSettledKey);
     if (settled) SGRCollapseCell(cell, settled.doubleValue, &kSettledKey);
-    if (onPageList(cell)) {
+    BOOL onPage = onPageList(cell);
+    watchReleaseHold(cell, onPage);
+    if (onPage) {
         popularBars(cell);
         // What the cell paints over the field -- the "You liked" row, every carousel's collection and the
         // fade Popular's "See more" draws over its last track (device, trees/continuous/3.txt 2026-09-18).
@@ -335,6 +442,14 @@ static void popularBars(UICollectionViewCell *cell) {
     hidden[SGRArtistCellCountdown] = SGHidden(SGRKeyArtistHideCountdown);
     hidden[SGRArtistCellAbout] = SGHidden(SGRKeyArtistHideAbout);
     listenersInAbout = SGFlag(SGRKeyArtistListenersInAbout, NO);
+    releasesController = NSClassFromString(@"CreatorPages_ReleasesPageImpl.ReleasesViewController");
+    releaseLists = [NSHashTable weakObjectsHashTable];
+    [NSNotificationCenter.defaultCenter addObserverForName:SGRArtistHiddenReleasesDidChange object:nil queue:nil usingBlock:^(NSNotification *note) {
+        refitReleaseLists(nil);
+    }];
+    [NSNotificationCenter.defaultCenter addObserverForName:SGRArtistPageArtistDidChange object:nil queue:nil usingBlock:^(NSNotification *note) {
+        if (SGRArtistHiddenReleases().count) refitReleaseLists(note.object);
+    }];
     %init;
     SGRequireClasses(@[@"_TtC12Element_List18CollectionViewCell"]);
 }

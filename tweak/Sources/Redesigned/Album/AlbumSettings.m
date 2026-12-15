@@ -132,10 +132,15 @@ UIViewController *SGRAlbumSettingsPage(void) {
         SGInt(SGRKeyPlaylistPlayCountsSource, 0) == 1);
     playlistSource.visible = ^BOOL { return SGInt(SGRKeyPlaylistPlayCountsPlace, SGRAlbumPlayCountsOff) != SGRAlbumPlayCountsOff; };
     NSString *simplifyNote = SGL(@"settings.lyrics.simplify_titles.subtitle", @"Without (feat. …), Remastered and the like");
+<<<<<<< HEAD
     SGModRow *simplifyAlbum = SGOptionRow(SGL(@"settings.lyrics.simplify_titles.title", @"Simplify song titles"),
         simplifyNote, SGRKeyAlbumSimplifyTrackTitles);
     SGModRow *simplifyPlaylist = SGOptionRow(SGL(@"settings.album.simplify_playlist_track_titles", @"Simplify playlist song titles"),
         simplifyNote, SGRKeyPlaylistSimplifyTrackTitles);
+=======
+    SGModRow *simplifyAlbum = SGOptionRow(SGL(@"settings.lyrics.simplify_titles.title", @"Simplify song titles"), simplifyNote, SGRKeyAlbumSimplifyTrackTitles);
+    SGModRow *simplifyPlaylist = SGOptionRow(SGL(@"settings.album.simplify_playlist_track_titles", @"Simplify playlist song titles"), simplifyNote, SGRKeyPlaylistSimplifyTrackTitles);
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     SGModRow *trackArtists = SGSwitchRow(SGL(@"settings.album.hide_track_artists.title", @"Repeated track artists"), SGL(@"settings.album.hide_track_artists.subtitle", @"The artist under a track when it is the album's own"), SGRKeyAlbumHideTrackArtists);
     NSArray<SGModRow *> *underTracks = @[
         SGSwitchRow(SGL(@"settings.album.hide.more_by_artist.title", @"More by the artist"), nil, SGRKeyAlbumHideMoreBy),
@@ -161,7 +166,12 @@ UIViewController *SGRAlbumSettingsPage(void) {
             notes,
         ], SGL(@"settings.album.apple_music.note", @"Only the album's name is sent to Apple Music. A cover stays still in Low Power Mode.")),
         SGNotedSection(SGL(@"settings.album.tracks.header", @"Tracks"), @[
+<<<<<<< HEAD
             SGOptionRow(SGL(@"settings.album.track_numbers", @"Track numbers"), nil, SGRKeyAlbumTrackNumbers), plays, source, playlistPlays, playlistSource, simplifyAlbum, simplifyPlaylist],
+=======
+            SGOptionRow(SGL(@"settings.album.track_numbers", @"Track numbers"), nil, SGRKeyAlbumTrackNumbers), plays, source,
+            playlistPlays, playlistSource, simplifyAlbum, simplifyPlaylist],
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
                        SGL(@"settings.album.play_counts.sources_note", @"Your plays uses Listening stats on this phone, matched by album and track names. Spotify plays uses Spotify's track metadata and may be unavailable.")),
         SGSection(SGL(@"settings.album.hide_on_page.header", @"Hide on an album's page"), @[trackArtists]),
         SGNotedSection(SGL(@"settings.album.hide_under_tracks.header", @"Hide under an album's tracks"), underTracks,

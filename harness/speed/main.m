@@ -37,6 +37,7 @@ void SGPlayerSetGain(float gain);
 
 static const double kRate = 44100;
 static atomic_uint_fast64_t sg_decoded;
+static BOOL marked;
 // The loudest float sample the output played since the main thread last zeroed it, as its bits.
 static atomic_uint sg_peakBits;
 
@@ -88,6 +89,7 @@ static NSUInteger trackReads;
     return 1;
 }
 - (double)position {
+    if (marked) return self.positionAsOfTimestamp;
     return MAX(0, self.positionAsOfTimestamp - self.timestamp.timeIntervalSinceNow * [self playbackSpeed]);
 }
 @end
@@ -136,15 +138,17 @@ static OSStatus silentInput(void *refCon, AudioUnitRenderActionFlags *flags, con
     return noErr;
 }
 
+static void check(OSStatus status, const char *what) {
+    if (status) HARNESS_FAIL(@"%s: %d", what, (int)status);
+}
+
 static AudioUnit make(OSType type, OSType subType) {
     AudioComponentDescription description = {type, subType, kAudioUnitManufacturer_Apple, 0, 0};
     AudioUnit unit = NULL;
-    AudioComponentInstanceNew(AudioComponentFindNext(NULL, &description), &unit);
+    AudioComponent component = AudioComponentFindNext(NULL, &description);
+    HARNESS_CHECK(component);
+    check(AudioComponentInstanceNew(component, &unit), "create unit");
     return unit;
-}
-
-static void check(OSStatus status, const char *what) {
-    if (status) NSLog(@"[harness] %s failed: %d", what, (int)status);
 }
 
 @interface SGRHarnessDelegate : UIResponder <UIApplicationDelegate>
@@ -175,11 +179,12 @@ static void check(OSStatus status, const char *what) {
     check(AudioUnitSetProperty(mixer, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &format, sizeof format), "mixer in");
     check(AudioUnitSetProperty(mixer, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, 0, &format, sizeof format), "mixer out");
     check(AudioUnitSetProperty(output, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &format, sizeof format), "output in");
-    UInt32 slice = 4096;
+    UInt32 slice = marked ? 256 : 4096;
     AudioUnit units[] = {converter, mixer, output};
     for (int i = 0; i < 3; i++) check(AudioUnitSetProperty(units[i], kAudioUnitProperty_MaximumFramesPerSlice, kAudioUnitScope_Global, 0, &slice, sizeof slice), "slice");
     for (int i = 0; i < 3; i++) check(AudioUnitInitialize(units[i]), "initialize");
-    check(AudioOutputUnitStart(output), "start");
+    if (marked) check(AudioUnitSetProperty(output, kAudioUnitProperty_MakeConnection, kAudioUnitScope_Input, 0, &toOutput, sizeof toOutput), "settle initialized output");
+    else check(AudioOutputUnitStart(output), "start");
     check(AudioUnitAddRenderNotify(output, metered, NULL), "meter");
     _output = output;
 }
@@ -188,6 +193,7 @@ static void check(OSStatus status, const char *what) {
 - (void)changeRate {
     AudioStreamBasicDescription format = {48000, kAudioFormatLinearPCM, kAudioFormatFlagsNativeFloatPacked | kAudioFormatFlagIsNonInterleaved, 4, 1, 4, 2, 32, 0};
     OSStatus status = AudioUnitSetProperty(_output, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &format, sizeof format);
+    check(status, "change running output rate");
     NSLog(@"[harness] output's input set to 48000 Hz while running: status %d", (int)status);
 }
 
@@ -278,7 +284,21 @@ static void expect(NSString *what, double wantA, double wantB) {
         [self runTwo];
         return YES;
     }
+    marked = [NSProcessInfo.processInfo.arguments containsObject:@"marked"]
+        || [NSProcessInfo.processInfo.arguments containsObject:@"a1a2"];
     [self startChain];
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"a1a2"]) {
+        [self playerReports];
+        extern void HarnessA1A2(void);
+        [self after:0 do:^{ HarnessA1A2(); }];
+        return YES;
+    }
+    if (marked) {
+        [self playerReports];
+        extern void HarnessMarked(void);
+        [self after:0 do:^{ HarnessMarked(); }];
+        return YES;
+    }
     NSLog(@"[harness] speed allowed: %d", SGPlayerSpeedAllowed());
     [self after:1 do:^{
         [self playerReports];
@@ -314,6 +334,10 @@ static void expect(NSString *what, double wantA, double wantB) {
         other.positionAsOfTimestamp = 45;
         double raw = 45 - other.timestamp.timeIntervalSinceNow * other.playbackSpeed;
         if (fabs(other.position - raw) > .1) HARNESS_FAIL(@"new track did not reset position");
+        // The equal-stamp report may predate the route's speed change. A remote seek compares two newer reports.
+        other.positionAsOfTimestamp = raw;
+        other.timestamp = NSDate.date;
+        (void)other.position;
         other.timestamp = NSDate.date;
         other.positionAsOfTimestamp = 95;
         if (fabs(other.position - 95) > .1) HARNESS_FAIL(@"remote seek did not reset position");

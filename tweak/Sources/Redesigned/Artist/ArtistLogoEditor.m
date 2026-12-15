@@ -57,18 +57,20 @@ static const CGFloat minimumStageHeight = 104;
     UIStackView *_stack;
     NSProgress *_work, *_provider;
     NSURL *_file;
-    UIImage *_image;
-    CGRect _ink;
+    UIImage *_image, *_foreground;
+    CGRect _ink, _foregroundInk;
+    NSProgress *_selection;
     SGArtistLogoAdjustments _draft;
     SGRHeaderInfo *_preview;
     UISlider *_scale, *_offset;
-    UISwitch *_trim;
+    UISwitch *_trim, *_removeBackground;
     UISegmentedControl *_tint;
     BOOL _submitting;
     id _observer;
 }
 
 - (void)discard {
+    [_selection cancel];
     [_work cancel];
     [_provider cancel];
     if (_file) [NSFileManager.defaultManager removeItemAtURL:_file error:nil];
@@ -176,6 +178,8 @@ static const CGFloat minimumStageHeight = 104;
     [self write:^BOOL(NSError **error) { return [self.edit remove:error]; }];
 }
 - (void)loading {
+    [self discard];
+    _foreground = nil;
     [self page:editTitle()];
     [self label:SGL(@"settings.artist.logo.loading", @"Loading image…")];
     UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
@@ -190,11 +194,13 @@ static const CGFloat minimumStageHeight = 104;
 - (void)editSaved {
     if (![self canEdit]) return;
     [self loading];
-    SGArtistLogoRead(self.edit, ^(UIImage *image, NSError *error) {
+    NSProgress *selection = _work;
+    SGArtistLogoReadOriginal(self.edit, ^(UIImage *image, CGRect ink, NSError *error) {
+        if (selection.cancelled) return;
         if (![self active]) { [self close]; return; }
         if (self.edit.superseded) { [self menu]; [self failure:nil reason:staleProblem()]; return; }
         if (!image) { [self menu]; [self failure:error reason:imageProblem()]; return; }
-        self->_image = image; self->_ink = self.edit.trimRect; self->_draft = self.edit.adjustments;
+        self->_image = image; self->_ink = ink; self->_draft = self.edit.adjustments;
         [self editor];
     });
 }
@@ -219,6 +225,10 @@ static const CGFloat minimumStageHeight = 104;
     void (^finish)(NSData *, CGRect, NSError *) = ^(NSData *png, CGRect rect, NSError *error) {
         UIImage *image = png ? [UIImage imageWithData:png] : nil;
         dispatch_async(dispatch_get_main_queue(), ^{
+            if (progress.cancelled) {
+                if (file) [NSFileManager.defaultManager removeItemAtURL:file error:nil];
+                return;
+            }
             if (!image || ![self active] || self.edit.superseded) {
                 if (file) [NSFileManager.defaultManager removeItemAtURL:file error:nil];
                 if ([self active]) {
@@ -287,6 +297,14 @@ static const CGFloat minimumStageHeight = 104;
     __weak SGRLogoStage *weakStage = stage;
     _preview.titleGeometryChanged = ^{ [weakStage setNeedsLayout]; };
     [stage addSubview:_preview];
+    if (@available(iOS 17.0, *)) {
+        NSString *title = SGL(@"settings.artist.logo.remove_background", @"Remove background");
+        [self label:title];
+        _removeBackground = [UISwitch new];
+        _removeBackground.accessibilityLabel = title;
+        [_removeBackground addTarget:self action:@selector(selectBackground) forControlEvents:UIControlEventValueChanged];
+        [_stack addArrangedSubview:_removeBackground];
+    }
     NSString *trim = SGL(@"settings.artist.logo.trim", @"Trim transparent edges");
     [self label:trim];
     _trim = [UISwitch new];
@@ -310,14 +328,40 @@ static const CGFloat minimumStageHeight = 104;
 - (void)updateControls {
     _trim.on = _draft.trim; _scale.value = _draft.scale; _offset.value = _draft.offsetY;
     _tint.selectedSegmentIndex = _draft.tint;
+    _removeBackground.on = _draft.removeBackground;
+    [self selectBackground];
+}
+- (void)selectBackground {
+    [_selection cancel];
+    self.navigationItem.prompt = nil;
+    _draft.removeBackground = _removeBackground.on;
     [self adjust];
+    BOOL pending = _draft.removeBackground && !_foreground;
+    self.navigationItem.rightBarButtonItem.enabled = !pending;
+    if (!pending) return;
+    __weak typeof(self) weak = self;
+    _selection = SGArtistLogoPreviewForeground(_image, _ink, ^(UIImage *image, CGRect ink) {
+        SGRArtistLogoSheet *sheet = weak;
+        if (!sheet || ![sheet active] || sheet.edit.superseded) return;
+        if (image == sheet->_image) {
+            [sheet->_removeBackground setOn:NO animated:YES];
+            sheet->_draft.removeBackground = NO;
+            sheet.navigationItem.prompt = SGL(@"settings.artist.logo.no_subject", @"Couldn’t isolate a subject. Keeping the original logo.");
+        } else {
+            sheet->_foreground = image;
+            sheet->_foregroundInk = ink;
+        }
+        [sheet adjust];
+        sheet.navigationItem.rightBarButtonItem.enabled = YES;
+    });
 }
 - (void)reset { _draft = defaultDraft(); [self updateControls]; }
 - (void)adjust {
-    _draft = (SGArtistLogoAdjustments){_trim.on, _scale.value, _offset.value, _tint.selectedSegmentIndex};
+    _draft.trim = _trim.on; _draft.scale = _scale.value; _draft.offsetY = _offset.value; _draft.tint = _tint.selectedSegmentIndex;
     _scale.accessibilityValue = [NSString stringWithFormat:SGL(@"settings.artist.logo.percent", @"%.0f percent"), 100 * _draft.scale];
     _offset.accessibilityValue = [NSString stringWithFormat:SGL(@"settings.artist.logo.points", @"%.1f points"), _draft.offsetY];
-    [_preview showTitleImage:_image trimRect:_ink adjustments:_draft];
+    BOOL cut = _draft.removeBackground && _foreground;
+    [_preview showTitleImage:cut ? _foreground : _image trimRect:cut ? _foregroundInk : _ink adjustments:_draft];
 }
 - (void)setSubmitting:(BOOL)submitting {
     _submitting = submitting;

@@ -233,7 +233,11 @@ __attribute__((constructor)) static void SGRadioModesInstall(void) {
         SEL selector = sel_registerName(optionNames[i]);
         id (*read)(id, SEL) = (void *)method_getImplementation(combinedGetters[i]);
         IMP hook = imp_implementationWithBlock(^id(id request) {
-            if (sg_radioCommand == 3) allowRadioRequest(request, options);
+            if (sg_radioCommand == 3) {
+                sg_radioCommand = -1;
+                allowRadioRequest(request, options);
+                SGLog(@"radio modes: setOptions: overrides radio/autoplay restrictions");
+            }
             return read(request, selector);
         });
         class_replaceMethod(combinedRequest, selector, hook, method_getTypeEncoding(combinedGetters[i]));

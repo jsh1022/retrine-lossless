@@ -1,0 +1,43 @@
+name: Translate issue
+
+on:
+  issues:
+    types: [opened, edited]
+  workflow_dispatch:
+    inputs:
+      issue_number:
+        description: Specific issue number to translate (leave empty to backfill all open issues)
+        required: false
+        default: ''
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: issue-translate-${{ github.event.issue.number || inputs.issue_number || 'backfill' }}
+  cancel-in-progress: false
+
+jobs:
+  translate:
+    if: >-
+      github.repository == 'oneulddu/Retrine' &&
+      ((github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') ||
+       (github.event_name == 'issues' && github.actor != 'github-actions[bot]' &&
+        !endsWith(github.actor, '[bot]') && github.event.issue.user.type != 'Bot' &&
+        !github.event.issue.pull_request))
+    permissions:
+      contents: read
+      issues: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: Translate issue
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL || 'gemini-3.5-flash-lite' }}
+          ISSUE_NUMBER: ${{ inputs.issue_number }}
+        run: python3 -B scripts/translate-issue.py

@@ -25,6 +25,7 @@ from patch_native_restrictions import trampoline as quota_code, branch
 from patch_key_request_mode import trampoline as key_code, _offset
 from patch_native_trace import trampoline as trace_code
 from patch_layout import validate_allocations
+from patch_lyrics_offline_cache import patch as patch_lyrics_offline_cache, find as find_offline_lyrics_patch
 import patch_export
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -96,6 +97,8 @@ def reject_native_overlay(native, segments):
                        if vm <= address and address + len(marker) <= vm + size), None)
             if at is not None and native[at:at+len(marker)] == marker:
                 raise ValueError("Existing Pixie instruction patch or partial overlay")
+    if find_offline_lyrics_patch(native)[1]:
+        raise ValueError("Existing Pixie instruction patch or partial overlay")
 
 
 def clean_input(archive, *, require_retrine=False):
@@ -194,6 +197,7 @@ def main():
     output = output or ROOT.parent / "out" / artifact_name((ROOT.parent / "version.txt").read_text().strip(), profile)
     require_separate_output(source, output)
     patched, exports = patch_export.patch(patched, profile)
+    patched, offline_lyrics = patch_lyrics_offline_cache(patched, profile.version)
     retrine = args.retrine_dylib.resolve() if args.retrine_dylib else None
     if retrine:
         run("codesign", "--verify", "--strict", retrine)
@@ -217,7 +221,7 @@ def main():
             run("xcrun", "dyld_info", "-validate_only", staged_retrine)
             retrine = staged_retrine
         companion = temporary / "SpotifyAudioProbe.dylib"
-        build_companion(companion, temporary, profile)
+        build_companion(companion, temporary, profile, offline_lyrics_patched=offline_lyrics["applied"])
         binary = temporary / "Spotify"
         # Preserve cyan's existing application entitlements, including App Groups.
         entitlement_file = temporary / "entitlements.plist"
@@ -256,7 +260,7 @@ def main():
     print(json.dumps({"output": str(output), "sha256": digest.hexdigest(),
                       "spotify_uuid": profile.main_uuid.hex(), "audio_imports": audio,
                       "native_limits": limits, "key_request_mode": key, "native_observation": native_trace,
-                      "export": exports}, indent=2))
+                      "export": exports, "offline_lyrics": offline_lyrics}, indent=2))
 
 
 if __name__ == "__main__":

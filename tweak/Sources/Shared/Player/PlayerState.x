@@ -66,9 +66,24 @@ SPTPlayerTrack *SGPlayerUpNextIn(SPTPlayerState *state) {
     return uri.length && ![uri isEqualToString:SGURIString(state.track.URI)] ? next : nil;
 }
 
-// Returns the last command's answer: while repeating the track it is the context command, else the one made.
+// Uses Spotify's combined options request (as the on-screen Repeat control does) so repeat changes
+// apply in one command, including on radio/autoplay contexts overridden by RadioModes.
 id SGPlayerAdvanceRepeat(id<SPTPlayer> player, SPTPlayerOptions *options) {
-    // Off, then the playlist or album, then the track, then off again, the way Spotify's button goes.
+    if (!player) return nil;
+    // Off -> context (YES, NO) -> track (YES, YES) -> off (NO, NO), matching Spotify's setRepeatMode:.
+    BOOL context = !options.repeatingTrack;
+    BOOL track = !options.repeatingTrack && options.repeatingContext;
+    Class overridesClass = NSClassFromString(@"SPTPlayerOptionOverrides");
+    if (overridesClass && [overridesClass instancesRespondToSelector:@selector(setRepeatingContext:)] &&
+        [overridesClass instancesRespondToSelector:@selector(setRepeatingTrack:)]) {
+        BOOL hasLogging = [player respondsToSelector:@selector(setOptions:loggingParams:)];
+        if (hasLogging || [player respondsToSelector:@selector(setOptions:)]) {
+            SPTPlayerOptionOverrides *overrides = [overridesClass new];
+            overrides.repeatingContext = @(context);
+            overrides.repeatingTrack = @(track);
+            return hasLogging ? [player setOptions:overrides loggingParams:nil] : [player setOptions:overrides];
+        }
+    }
     if (options.repeatingTrack) {
         [player setRepeatingTrack:NO];
         return [player setRepeatingContext:NO];

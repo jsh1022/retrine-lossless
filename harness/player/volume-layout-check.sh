@@ -32,3 +32,4 @@ xcrun clang -target $(uname -m)-apple-ios17.0-macabi -fobjc-arc -isysroot "$SDK"
 # Issue #71: the Volume switch is read once per launch, so the cover is measured with it on, then with it off.
 on=$("$OUT/volume-layout-check" cover)
 HARNESS_VOLUME=0 "$OUT/volume-layout-check" cover $on
+HARNESS_VOLUME=0 "$OUT/volume-layout-check" dj

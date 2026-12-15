@@ -94,7 +94,11 @@ int main(int argc, char **argv) {
         NSURL *out = [NSURL fileURLWithPath:[here stringByAppendingPathComponent:@"clips"] isDirectory:YES];
         [NSFileManager.defaultManager createDirectoryAtURL:out withIntermediateDirectories:YES attributes:nil error:nil];
         CGImageRef cover = argc > 1 ? newImageAt([NSString stringWithUTF8String:argv[1]]) : newCover();
-        CGSize size = SGLyricsClipSize(1206);
+        CGSize size = SGFluidClipSize(1206);
+        check(CGSizeEqualToSize(size, CGSizeMake(576, 768)),
+              [NSString stringWithFormat:@"fluid raster capped at %.0fx%.0f for native 1206px width", size.width, size.height]);
+        check(CGSizeEqualToSize(SGLyricsClipSize(1206), CGSizeMake(1200, 1600)),
+              @"lyric clip raster stays full native 1200x1600");
         CGImageRef backdrop = SGLyricsBackgroundCreate(cover, size,
             (SGLyricsBackgroundStyle){SGLyricsBackgroundCover, .45, 20, 0x18181B});
         NSURL *url = [out URLByAppendingPathComponent:@"fluid.mp4"];
@@ -102,15 +106,31 @@ int main(int argc, char **argv) {
         [NSFileManager.defaultManager removeItemAtURL:url error:nil];
         printf("fluid.mp4\n");
         CFAbsoluteTime start = CFAbsoluteTimeGetCurrent();
-        BOOL written = SGFluidClipWrite(url, backdrop, size);
-        check(written, [NSString stringWithFormat:@"written in %.0f ms", (CFAbsoluteTimeGetCurrent() - start) * 1000]);
-        check(!SGFluidClipWrite([out URLByAppendingPathComponent:@"none.mp4"], NULL, size), @"no cover, no clip");
+        BOOL written = SGFluidClipWrite(url, backdrop, size, nil);
+        double encodeMs = (CFAbsoluteTimeGetCurrent() - start) * 1000;
+        check(written, [NSString stringWithFormat:@"written in %.0f ms", encodeMs]);
+        check(!SGFluidClipWrite([out URLByAppendingPathComponent:@"none.mp4"], NULL, size, nil), @"no cover, no clip");
         if (!written) return 1;
         NSData *completed = [NSData dataWithContentsOfURL:url];
-        check(!SGFluidClipWrite(url, backdrop, SGLyricsClipSize(192)) &&
+        check(!SGFluidClipWrite(url, backdrop, SGLyricsClipSize(192), nil) &&
               [[NSData dataWithContentsOfURL:url] isEqual:completed] &&
               ![NSFileManager.defaultManager fileExistsAtPath:[url URLByAppendingPathExtension:@"partial"].path],
               @"failed fallback publish preserves the existing clip and removes its partial");
+
+        // Mid-encode cancellation: stops after a few frames, returns NO promptly, leaves no published or partial file.
+        NSURL *cancelledURL = [out URLByAppendingPathComponent:@"cancelled.mp4"];
+        [NSFileManager.defaultManager removeItemAtURL:cancelledURL error:nil];
+        __block int polls = 0;
+        CFAbsoluteTime cancelStart = CFAbsoluteTimeGetCurrent();
+        BOOL cancelledWrite = SGFluidClipWrite(cancelledURL, backdrop, size, ^BOOL {
+            return ++polls <= 3;
+        });
+        double cancelMs = (CFAbsoluteTimeGetCurrent() - cancelStart) * 1000;
+        check(!cancelledWrite && polls <= 6
+              && ![NSFileManager.defaultManager fileExistsAtPath:cancelledURL.path]
+              && ![NSFileManager.defaultManager fileExistsAtPath:[cancelledURL URLByAppendingPathExtension:@"partial"].path],
+              [NSString stringWithFormat:@"cancelled mid-encode in %.0f ms after %d checks with no published file", cancelMs, polls]);
+
         NSNumber *bytes = nil;
         [url getResourceValue:&bytes forKey:NSURLFileSizeKey error:nil];
         printf("  %.0f KB\n", bytes.doubleValue / 1024);
@@ -135,14 +155,14 @@ int main(int argc, char **argv) {
             if (CMSampleBufferGetNumSamples(sample)) samples++;
             CFRelease(sample);
         }
-        check(samples == 60, [NSString stringWithFormat:@"holds %d frames (want 60, 4 s at 15)", samples]);
+        check(samples == 120, [NSString stringWithFormat:@"holds %d frames (want 120, 4 s at 30)", samples]);
 
         AVAssetImageGenerator *generator = [AVAssetImageGenerator assetImageGeneratorWithAsset:asset];
         generator.requestedTimeToleranceBefore = generator.requestedTimeToleranceAfter = kCMTimeZero;
         CGImageRef first = [generator copyCGImageAtTime:kCMTimeZero actualTime:NULL error:nil];
-        CGImageRef second = [generator copyCGImageAtTime:CMTimeMake(1, 15) actualTime:NULL error:nil];
-        CGImageRef middle = [generator copyCGImageAtTime:CMTimeMake(30, 15) actualTime:NULL error:nil];
-        CGImageRef last = [generator copyCGImageAtTime:CMTimeMake(59, 15) actualTime:NULL error:nil];
+        CGImageRef second = [generator copyCGImageAtTime:CMTimeMake(1, 30) actualTime:NULL error:nil];
+        CGImageRef middle = [generator copyCGImageAtTime:CMTimeMake(60, 30) actualTime:NULL error:nil];
+        CGImageRef last = [generator copyCGImageAtTime:CMTimeMake(119, 30) actualTime:NULL error:nil];
         check(first && second && middle && last, @"frames read back");
         if (first && second && middle && last) {
             savePNG(first, [url URLByAppendingPathExtension:@"png"]);
@@ -171,6 +191,32 @@ int main(int argc, char **argv) {
         CGImageRelease(second);
         CGImageRelease(middle);
         CGImageRelease(last);
+
+        // Verify lyric clips remain unchanged at 15 fps (60 frames over 4 s).
+        CGSize lyricSize = SGLyricsClipSize(192);
+        CGImageRef lyricBackdrop = SGLyricsBackgroundCreate(cover, lyricSize,
+            (SGLyricsBackgroundStyle){SGLyricsBackgroundCover, .45, 20, 0x18181B});
+        NSURL *lyricURL = [out URLByAppendingPathComponent:@"lyric.mp4"];
+        [NSFileManager.defaultManager removeItemAtURL:lyricURL error:nil];
+        BOOL lyricWritten = SGLyricsClipWrite(lyricURL, lyricBackdrop, @"Line", nil, @"Next", lyricSize, SGLyricsClipAnimated);
+        int lyricSamples = 0;
+        if (lyricWritten) {
+            AVURLAsset *lyricAsset = [AVURLAsset URLAssetWithURL:lyricURL options:@{AVURLAssetPreferPreciseDurationAndTimingKey: @YES}];
+            AVAssetTrack *lyricTrack = [lyricAsset tracksWithMediaType:AVMediaTypeVideo].firstObject;
+            AVAssetReader *lyricReader = [AVAssetReader assetReaderWithAsset:lyricAsset error:nil];
+            AVAssetReaderTrackOutput *lyricOut = [AVAssetReaderTrackOutput assetReaderTrackOutputWithTrack:lyricTrack outputSettings:nil];
+            [lyricReader addOutput:lyricOut];
+            [lyricReader startReading];
+            CMSampleBufferRef s;
+            while ((s = [lyricOut copyNextSampleBuffer])) {
+                if (CMSampleBufferGetNumSamples(s)) lyricSamples++;
+                CFRelease(s);
+            }
+        }
+        check(lyricWritten && lyricSamples == 60,
+              [NSString stringWithFormat:@"lyric animated clip unchanged at %d frames (want 60, 4 s at 15)", lyricSamples]);
+        CGImageRelease(lyricBackdrop);
+
         CGImageRelease(cover);
         CGImageRelease(backdrop);
         printf("%s, clips in %s\n", failures ? "FAILED" : "all passed", out.path.UTF8String);

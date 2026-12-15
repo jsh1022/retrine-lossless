@@ -1,11 +1,17 @@
 #import "LyricsHosts.h"
 static NSString *const kBiniFileHost = @"lrc.red";
 static NSString *const kLyricsRequestOrigin = @"Retrine.Lyrics.RequestOrigin";
+// ALSong (Alsong.m) serves its SOAP catalog over plain HTTP only. This one host, on port 80, is the
+// only plain HTTP a lyrics request may use; the app's ATS exception names the same host alone.
+static NSString *const kAlsongHost = @"lyrics.alsong.co.kr";
 
 BOOL SGLyricsProviderURLAllowed(NSURL *url) {
-    return [url.scheme.lowercaseString isEqualToString:@"https"] && !url.user && !url.password &&
-        (!url.port || url.port.integerValue == 443) && url.host &&
-        [SGLyricsProviderHosts() containsObject:url.host.lowercaseString];
+    NSString *scheme = url.scheme.lowercaseString, *host = url.host.lowercaseString;
+    if (!host || url.user || url.password) return NO;
+    if ([scheme isEqualToString:@"http"])
+        return [host isEqualToString:kAlsongHost] && (!url.port || url.port.integerValue == 80);
+    return [scheme isEqualToString:@"https"] && (!url.port || url.port.integerValue == 443) &&
+        [SGLyricsProviderHosts() containsObject:host];
 }
 void SGLyricsMarkRequest(NSMutableURLRequest *request) {
     [NSURLProtocol removePropertyForKey:kLyricsRequestOrigin inRequest:request];
@@ -36,10 +42,12 @@ NSSet<NSString *> *SGLyricsProviderHosts(void) {
         [all addObjectsFromArray:@[
             @"lyrics-api.binimum.org", kBiniFileHost, // BiniLyrics
             @"music.bugs.co.kr", @"m.bugs.co.kr", // Bugs
+            kAlsongHost, // ALSong, plain HTTP only (see SGLyricsProviderURLAllowed)
             @"auth.deezer.com", @"pipe.deezer.com", @"api.deezer.com",
             @"www.genie.co.kr", @"dn.genie.co.kr",
             @"krcs.kugou.com", @"lyrics.kugou.com",
             @"lrclib.net",
+            @"itunes.apple.com", // ALSong's catalogue spelling of a track (Alsong.m)
             @"lyricsplus.binimum.org", @"lyricsplus.prjktla.my.id",
             @"apic-appmobile.musixmatch.com",
             @"music.163.com", // NetEase

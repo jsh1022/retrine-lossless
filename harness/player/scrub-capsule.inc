@@ -73,6 +73,11 @@
         CGContextRelease(ctx); CGColorSpaceRelease(rgb);
         return rgba[0] > 160 && rgba[1] >= 48 && rgba[1] < 70;
     };
+    // At 3x whatever this simulator's scale: the held rail's edges on device pixels, as Core Animation draws a rounded
+    // layer's straight edges, or its round ends stand off them (half a pixel lower at the top, flattened, at 3x).
+    host.traitOverrides.displayScale = 3;
+    [host updateTraitsIfNeeded];
+    BOOL (^onPixel)(CGFloat) = ^BOOL(CGFloat y) { return fabs(y * 3 - round(y * 3)) < 0.001; };
     BOOL originalMotion = UIAccessibilityIsReduceMotionEnabled();
     void (*motion)(BOOL) = (void (*)(BOOL))dlsym(RTLD_DEFAULT,"_AXSSetReduceMotionEnabled");
     HARNESS_CHECK(motion != NULL);
@@ -94,6 +99,7 @@
         }
         slider.highlighted = YES;
         slider.alpha = segment ? 0.6 : 1;
+        CGRect resting = [slider convertRect:[slider trackRectForBounds:slider.bounds] toView:nil];
         [slider beginTrackingWithTouch:[UITouch new] withEvent:nil];
         settle(.04);
         CALayer *visible = host.layer.sublayers.lastObject;
@@ -113,6 +119,16 @@
         [self expect:variant == 1 ? fading && !moving : moving step:@"visible scrub transition"
               detail:[NSString stringWithFormat:@"reduce %d, growth %d, fade %d",variant == 1,moving,fading]];
         settle(.55);
+        UIView *held = nil;
+        for (UIView *view in host.subviews)
+            if ([view isKindOfClass:NSClassFromString(@"SGRHeldBar")]) held = view;
+        UIView *heldRail = [held valueForKey:@"rail"];
+        CGRect drawn = heldRail ? [heldRail convertRect:heldRail.bounds toView:nil] : CGRectNull;
+        [self expect:onPixel(CGRectGetMinY(drawn)) && onPixel(CGRectGetMaxY(drawn)) &&
+                     drawn.size.height == 12 && fabs(CGRectGetMidY(drawn) - CGRectGetMidY(resting)) <= 0.5 / 3 + 0.001
+              step:@"held rail on device pixels about the track's middle"
+              detail:[NSString stringWithFormat:@"variant %lu: resting track %@, held rail %@ in the window at 3x",
+                      (unsigned long)variant, NSStringFromCGRect(resting), NSStringFromCGRect(drawn)]];
         slider.value = .5;
         [slider layoutIfNeeded];
         if (variant == 0) [self expect:bandVisible() step:@"marker behind held rail" detail:@"red under translucent track"];

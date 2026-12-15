@@ -107,6 +107,7 @@ int main(void) {
             @{@"track": @[@{@"uri": missing, @"name": @"Shared"}]}]})];
         check([[index numberForURI:one title:nil] isEqual:@1] && [[index numberForURI:two title:nil] isEqual:@2] &&
               [[index numberForURI:missing title:nil] isEqual:@1], @"greyed rows count; disc position restarts");
+        check(index.highestNumber == 2, @"the widest number is the longest disc's last, not the album's track count");
         check([[index numberForURI:nil title:@"Unique"] isEqual:@2] && ![index numberForURI:nil title:@"Shared"] &&
               ![index numberForURI:@"spotify:track:0000000000000000000004" title:@"Unique"],
               @"only a missing URI and a unique title can use title fallback");

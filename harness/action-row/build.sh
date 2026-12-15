@@ -5,9 +5,10 @@
 set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
+. "$ROOT/scripts/local-root.sh"
 SRC=${HARNESS_SRC:-$ROOT/tweak/Sources}
 OUT=${HARNESS_BUILD_DIR:-$HERE/build}
-IPA=${SPOTIFY_IPA:-$ROOT/ipa/Spotify-9.2.0.ipa}
+IPA=${SPOTIFY_IPA:-$(retrine_find_local "$ROOT" ipa/Spotify-9.2.0.ipa || printf '%s\n' "$ROOT/ipa/Spotify-9.2.0.ipa")}
 APP=$OUT/ActionRowHarness.app
 rm -rf "$OUT"
 mkdir -p "$APP"

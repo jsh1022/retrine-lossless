@@ -137,6 +137,10 @@ static NSDictionary *profile(void) {
     return cached;
 }
 
+void SGWarmSigningProfile(void) {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ profile(); });
+}
+
 static NSDate *dateIn(NSString *key) {
     id date = profile()[key];
     return [date isKindOfClass:NSDate.class] ? date : nil;

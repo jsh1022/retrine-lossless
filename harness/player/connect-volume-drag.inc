@@ -120,4 +120,61 @@ static void dragChecks(void) {
     UISlider *locked = [row shownSlider];
     HARNESS_CHECK(locked && locked != slider && !locked.hidden && !locked.enabled && host.hidden);
     HARNESS_CHECK(![row gestureRecognizerShouldBegin:pan]);
+
+    // B2-3: resigning during the CarPlay lock delay cancels only the callback; elapsed time is preserved.
+    NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
+    slider.hidden = NO;
+    [row refreshVolume];
+    HARNESS_CHECK(!host.hidden && [row shownSlider] == slider);
+    slider.hidden = YES;
+    lockDeadline = nil;
+    [row refreshVolume];
+    HARNESS_CHECK(!host.hidden && lockDeadline);
+    dispatch_block_t stale = lockDeadline;
+    lockDeadline = nil;
+    volumeClock += 0.1;
+    [nc postNotificationName:UIApplicationWillResignActiveNotification object:nil];
+    stale();
+    HARNESS_CHECK(!host.hidden && !lockDeadline);
+    volumeClock += 120.0;
+    [nc postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+    locked = [row shownSlider];
+    HARNESS_CHECK(locked && locked != slider && !locked.hidden && !locked.enabled && host.hidden && !lockDeadline);
+    HARNESS_CHECK(![row gestureRecognizerShouldBegin:pan]);
+
+    // Resuming before the delay elapses reschedules the remaining delay and ignores stale callbacks.
+    slider.hidden = NO;
+    [row refreshVolume];
+    HARNESS_CHECK(!host.hidden && [row shownSlider] == slider);
+    slider.hidden = YES;
+    lockDeadline = nil;
+    [row refreshVolume];
+    HARNESS_CHECK(!host.hidden && lockDeadline);
+    stale = lockDeadline;
+    lockDeadline = nil;
+    volumeClock += 0.2;
+    [nc postNotificationName:UIApplicationWillResignActiveNotification object:nil];
+    volumeClock += 0.1;
+    [nc postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+    HARNESS_CHECK(!host.hidden && lockDeadline);
+    stale();
+    HARNESS_CHECK(!host.hidden);
+    volumeClock += 0.2;
+    lockDeadline();
+    lockDeadline = nil;
+    locked = [row shownSlider];
+    HARNESS_CHECK(locked && locked != slider && !locked.hidden && !locked.enabled && host.hidden);
+
+    // If the slider returns while inactive, activation unlocks immediately even after minutes.
+    slider.hidden = NO;
+    [row refreshVolume];
+    slider.hidden = YES;
+    lockDeadline = nil;
+    [row refreshVolume];
+    volumeClock += 0.1;
+    [nc postNotificationName:UIApplicationWillResignActiveNotification object:nil];
+    slider.hidden = NO;
+    volumeClock += 60.0;
+    [nc postNotificationName:UIApplicationDidBecomeActiveNotification object:nil];
+    HARNESS_CHECK(!host.hidden && [row shownSlider] == slider && slider.enabled);
 }

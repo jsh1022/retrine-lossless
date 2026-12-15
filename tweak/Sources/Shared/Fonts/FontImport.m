@@ -5,6 +5,8 @@
 #import <CoreText/CoreText.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <fcntl.h>
+#import <limits.h>
+#import <stdlib.h>
 #import <sys/stat.h>
 #import <unistd.h>
 #import "Core/SGCore.h"
@@ -224,17 +226,20 @@ static void removeImported(NSDictionary *target, dispatch_block_t done) {
     });
 }
 
-static void tell(NSString *title, NSString *message) {
+static UIAlertController *importAlert(NSString *title, NSString *message, BOOL restart) {
     UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:message preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.later", @"Later") style:UIAlertActionStyleCancel handler:nil]];
-    [alert addAction:[UIAlertAction actionWithTitle:SGL(@"settings.font.action.restart_now", @"Restart now") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { SGRestartSpotify(); }]];
+    if (restart) {
+        [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.later", @"Later") style:UIAlertActionStyleCancel handler:nil]];
+        [alert addAction:[UIAlertAction actionWithTitle:SGL(@"settings.font.action.restart_now", @"Restart now") style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) { SGRestartSpotify(); }]];
+    } else {
+        [alert addAction:[UIAlertAction actionWithTitle:SGL(@"common.ok", @"OK") style:UIAlertActionStyleCancel handler:nil]];
+    }
     SGPresentDark(alert);
-    [SGTopController() presentViewController:alert animated:YES completion:nil];
+    return alert;
 }
 
 // The files are checked and copied aside before the ones in use are touched, so files Core Text will not read,
 // of more than one family, or that fail to copy change nothing.
-static BOOL sg_importing;
 // Only this serial worker creates directories among the installed files. A UUID
 // directory is a previous staging area whose worker didn't reach its cleanup.
 static void reclaimStaging(NSURL *folder) {
@@ -270,7 +275,40 @@ static BOOL preflight(NSArray<NSURL *> *picked, NSMutableArray<NSURL *> *scoped)
     return YES;
 }
 
-static void import(NSArray<NSURL *> *picked, dispatch_block_t done) {
+static void removePickerCopies(NSArray<NSURL *> *picked) {
+    NSString *bundleID = NSBundle.mainBundle.bundleIdentifier;
+    if (!picked.count || !SGImportSafeFilename(bundleID)) return;
+    NSString *tmpPath = NSTemporaryDirectory();
+    char resolvedTmp[PATH_MAX];
+    if (!realpath(tmpPath.fileSystemRepresentation, resolvedTmp)) return;
+    NSString *inboxName = [bundleID stringByAppendingString:@"-Inbox"];
+    NSString *inboxPath = [tmpPath stringByAppendingPathComponent:inboxName];
+    NSString *resolvedInboxPath = [[NSFileManager.defaultManager stringWithFileSystemRepresentation:resolvedTmp length:strlen(resolvedTmp)]
+                                   stringByAppendingPathComponent:inboxName];
+    const int flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+    int tmp = open(resolvedTmp, flags);
+    if (tmp < 0) return;
+    int inbox = openat(tmp, inboxName.fileSystemRepresentation, flags);
+    close(tmp);
+    if (inbox < 0) return;
+    struct stat owned;
+    if (fstat(inbox, &owned) == 0) {
+        for (NSURL *url in picked) @autoreleasepool {
+            NSString *leaf = url.lastPathComponent;
+            if (!url.isFileURL || !SGImportSafeFilename(leaf)) continue;
+            NSString *parentPath = url.URLByDeletingLastPathComponent.path;
+            if (![parentPath isEqualToString:inboxPath] && ![parentPath isEqualToString:resolvedInboxPath]) continue;
+            struct stat parent, entry;
+            if (lstat(parentPath.fileSystemRepresentation, &parent) == 0 &&
+                parent.st_dev == owned.st_dev && parent.st_ino == owned.st_ino &&
+                fstatat(inbox, leaf.fileSystemRepresentation, &entry, AT_SYMLINK_NOFOLLOW) == 0 && S_ISREG(entry.st_mode))
+                unlinkat(inbox, leaf.fileSystemRepresentation, 0);
+        }
+    }
+    close(inbox);
+}
+
+static void import(NSArray<NSURL *> *picked, void (^done)(UIAlertController *)) {
     NSArray *selection = SGFontSelectionSnapshot();
     NSUInteger generation = ++sg_importGeneration;
     sg_registrationPending = YES;
@@ -303,6 +341,7 @@ static void import(NSArray<NSURL *> *picked, dispatch_block_t done) {
         [copied addObject:name];
     }
     for (NSURL *url in scoped) [url stopAccessingSecurityScopedResource];
+    removePickerCopies(picked);
     NSString *family = fonts ? SGFontSingleFamily(families) : nil;
     NSUserDefaults *store = NSUserDefaults.standardUserDefaults;
     BOOL replacing = family && copied.count == picked.count;
@@ -336,54 +375,136 @@ static void import(NSArray<NSURL *> *picked, dispatch_block_t done) {
         // Keep the imported family available even during a pending restart, but never change its
         // selection: a reset/restore may have left the same (including unset) preference values.
         if (registered) {
+            UIAlertController *alert = nil;
             if (current && SGFontSelectionUnchanged(selection)) {
                 SGSetInt(SGKeyAppFont, SGAppFontCustom);
-                tell(SGL(@"settings.font.imported.alert.title", @"Font imported"), [NSString stringWithFormat:SGL(@"settings.font.imported.alert.message", @"%@ becomes the app's font when Spotify starts again."), family]);
+                alert = importAlert(SGL(@"settings.font.imported.alert.title", @"Font imported"), [NSString stringWithFormat:SGL(@"settings.font.imported.alert.message", @"%@ becomes the app's font when Spotify starts again."), family], YES);
             }
-            done();
+            done(alert);
             return;
         }
         if (current) {
             if (replacing) resetCustomSelection();
             else SGRegisterCustomFontAsync(); // validation left the old files in place
         }
-        SGPresentInformation(SGTopController(), SGL(@"settings.font.failed.alert.title", @"Font not imported"), fonts && !family ? SGL(@"settings.font.failed.multiple_families.alert.message", @"These files are more than one family. Pick the files of one family together.")
-                                               : SGL(@"settings.font.failed.invalid_files.alert.message", @"Choose valid .ttf, .otf, .ttc or .otc font files."));
-        done();
+        done(importAlert(SGL(@"settings.font.failed.alert.title", @"Font not imported"), fonts && !family ? SGL(@"settings.font.failed.multiple_families.alert.message", @"These files are more than one family. Pick the files of one family together.")
+                                               : SGL(@"settings.font.failed.invalid_files.alert.message", @"Choose valid .ttf, .otf, .ttc or .otc font files."), NO));
     });
     });
 }
 
-@interface SGFontPicker : NSObject <UIDocumentPickerDelegate>
+@interface SGFontPicker : NSObject <UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate>
+@property (nonatomic, weak) UIViewController *presenter;
+@property (nonatomic, weak) UIDocumentPickerViewController *picker;
+@property (nonatomic) BOOL reading, modalPresented, finished;
 @property (nonatomic, copy) void (^done)(void);   // the page's refresh, once the files are in or refused
 @end
 
-@implementation SGFontPicker
+static SGFontPicker *pending;
+static const NSTimeInterval presentationTimeout = 3;
 
-- (void)documentPicker:(UIDocumentPickerViewController *)picker didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
-    if (sg_importing) return;
-    dispatch_block_t done = [self.done copy];
-    if (!urls.count) { if (done) done(); return; }
-    sg_importing = YES;
-    import(urls, ^{
-        sg_importing = NO;
-        if (done) done();
-    });
+static BOOL pickerAttached(UIViewController *owner, UIDocumentPickerViewController *picker) {
+    if (!picker) return NO;
+    if (picker.presentingViewController) return YES;
+    for (UIViewController *page = owner; page; page = page.parentViewController)
+        if (page.presentedViewController == picker) return YES;
+    return NO;
 }
 
-@end
+@implementation SGFontPicker
 
-static void pickFont(void (^done)(void)) {
-    if (sg_importing) return; // the staging directory belongs to the in-flight import
-    static SGFontPicker *delegate;
-    if (!delegate) delegate = [SGFontPicker new];
-    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeFont] asCopy:NO];
+- (void)finish {
+    dispatch_block_t done = self.done;
+    self.done = nil;
+    self.presenter = nil;
+    self.picker = nil;
+    self.reading = self.modalPresented = NO;
+    self.finished = YES;
+    if (pending == self) pending = nil;
+    if (done) done();
+}
+
+- (void)deliver:(UIAlertController *)alert deadline:(NSTimeInterval)deadline dismissalStarted:(BOOL)started {
+    UIViewController *owner = self.presenter;
+    UIDocumentPickerViewController *picker = self.picker;
+    BOOL attached = pickerAttached(owner, picker);
+    if (owner.viewIfLoaded.window && !attached && !picker.isBeingDismissed && !picker.transitionCoordinator &&
+        !owner.presentedViewController && !owner.isBeingDismissed) {
+        if (alert) [owner presentViewController:alert animated:YES completion:nil];
+        [self finish];
+    } else if (!owner || NSProcessInfo.processInfo.systemUptime >= deadline) {
+        [self finish];
+    } else {
+        started |= picker.isBeingDismissed;
+        if (attached && !started) {
+            started = YES;
+            [picker dismissViewControllerAnimated:YES completion:nil];
+        }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 50 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+            [self deliver:alert deadline:deadline dismissalStarted:started];
+        });
+    }
+}
+
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)picker {
+    if (self.picker == picker && !self.reading) [self finish];
+}
+
+- (void)presentationControllerDidDismiss:(UIPresentationController *)presentation {
+    if (self.picker == presentation.presentedViewController && !self.reading) [self finish];
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)picker didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    if (self.finished) return;
+    BOOL direct = !pending && !picker.delegate && !picker.presentingViewController;
+    if (!direct && (pending != self || self.picker != picker)) return;
+    if (self.reading) return;
+    pending = self;
+    self.reading = YES;
+    BOOL started = picker.isBeingDismissed;
+    void (^complete)(UIAlertController *) = ^(UIAlertController *alert) {
+        if (direct) {
+            if (alert) [SGTopController() presentViewController:alert animated:YES completion:nil];
+            [self finish];
+        } else {
+            [self deliver:alert deadline:NSProcessInfo.processInfo.systemUptime + presentationTimeout dismissalStarted:started];
+        }
+    };
+    if (urls.count) import(urls, complete);
+    else complete(nil);
+}
+
++ (void)pick:(dispatch_block_t)done {
+    if (pending && !pending.reading && (!pending.presenter || !pending.picker ||
+        (pending.modalPresented && !pending.picker.isBeingPresented && !pending.picker.isBeingDismissed && !pickerAttached(pending.presenter, pending.picker))))
+        [pending finish];
+    if (pending) return;
+    UIViewController *owner = SGTopController();
+    if (!owner.viewIfLoaded.window || owner.presentedViewController || owner.isBeingDismissed) return;
+    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeFont] asCopy:YES];
+    SGFontPicker *delegate = pending = [SGFontPicker new];
+    delegate.presenter = owner;
+    delegate.picker = picker;
     delegate.done = done;
     picker.delegate = delegate;
     picker.allowsMultipleSelection = YES;
     SGPresentDark(picker);
-    [SGTopController() presentViewController:picker animated:YES completion:nil];
+    __weak UIViewController *weakOwner = owner;
+    __weak UIDocumentPickerViewController *weakPicker = picker;
+    [owner presentViewController:picker animated:YES completion:^{
+        if (pending == delegate) delegate.modalPresented = YES;
+        else {
+            UIDocumentPickerViewController *stale = weakPicker;
+            if ((pickerAttached(weakOwner, stale) || stale.isBeingPresented) && !stale.isBeingDismissed)
+                [stale dismissViewControllerAnimated:YES completion:nil];
+        }
+    }];
+    if (!picker.presentationController.delegate) picker.presentationController.delegate = delegate;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(presentationTimeout * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (pending == delegate && !delegate.reading && !delegate.modalPresented && !pickerAttached(delegate.presenter, delegate.picker)) [delegate finish];
+    });
 }
+@end
 
 #pragma mark - the page
 
@@ -607,7 +728,7 @@ typedef NS_ENUM(NSInteger, SGFontSection) { SGFontBuiltIn, SGFontMore, SGFontFre
         SGSetInt(SGKeyAppFont, SGAppFontCustom);
     } else {
         __weak SGFontPage *page = self;
-        pickFont(^{ [page refresh]; });
+        [SGFontPicker pick:^{ [page refresh]; }];
         return;
     }
     [table reloadData];
@@ -617,10 +738,11 @@ typedef NS_ENUM(NSInteger, SGFontSection) { SGFontBuiltIn, SGFontMore, SGFontFre
 - (UISwipeActionsConfiguration *)tableView:(UITableView *)table trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)path {
     NSDictionary *target = _displayedImport;
     if (path.section != SGFontYours || path.row != 0 || !target) return nil;
+    __weak typeof(self) weak = self;
     UIContextualAction *delete = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive title:SGL(@"common.delete", @"Delete")
         handler:^(UIContextualAction *action, UIView *view, void (^done)(BOOL)) {
             removeImported(target, ^{
-                [self refresh];
+                [weak refresh];
                 done(YES);
             });
         }];

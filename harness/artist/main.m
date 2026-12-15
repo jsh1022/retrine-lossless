@@ -207,6 +207,8 @@ static NSArray<NSArray *> *musicList(void) {
 @property (nonatomic, copy) NSArray<NSArray *> *items;
 @end
 
+#import "hidden-releases-check.h"
+
 @implementation SGRListSource
 - (NSInteger)collectionView:(UICollectionView *)view numberOfItemsInSection:(NSInteger)section {
     return self.items.count;
@@ -214,13 +216,19 @@ static NSArray<NSArray *> *musicList(void) {
 
 - (UICollectionViewCell *)collectionView:(UICollectionView *)view cellForItemAtIndexPath:(NSIndexPath *)path {
     _TtC12Element_List18CollectionViewCell *cell = [view dequeueReusableCellWithReuseIdentifier:@"cell" forIndexPath:path];
-    for (UIView *old in cell.contentView.subviews) [old removeFromSuperview];
     NSArray *item = self.items[path.item];
     NSString *kind = item[0];
     CGFloat height = [item[1] doubleValue];
     cell.natural = height;
     // Left unpainted: on the phone the repaint hook clears the base surface, which the harness does not compile.
     cell.backgroundColor = UIColor.clearColor;
+    if (configureReleaseFixture(item, cell, view.bounds.size.width)) return cell;
+    // A cell a fixture row had gets a plain content view back, not that row's props.
+    if (cell.contentConfiguration) {
+        cell.contentConfiguration = nil;
+        HARNESS_CHECK(![cell.contentView conformsToProtocol:@protocol(UIContentView)]);
+    }
+    for (UIView *old in cell.contentView.subviews) [old removeFromSuperview];
     UIView *content = box(cell.contentView, UIView.class, CGRectMake(0, 0, view.bounds.size.width, height), nil);
     if (!kind.length) return cell;
     UIView *element = box(content, UIView.class, content.bounds, kind);
@@ -293,6 +301,14 @@ static BOOL sameColor(UIColor *a, UIColor *b) {
 // too: the glyph unpainted, cut out of the circle by its mask, which is white, or with -spotifyglass.redesign.accentPlay
 // YES the accent.
 static void verifyPlay(UIView *root) {
+    extern NSURL *artistHarnessRoute;
+    UIView *artistPage = veilFind(root, @"_TtC32CreativeWorkPlatform_TemplateKit12TemplateView");
+    UIButton *about = nil;
+    for (UIView *view in artistPage.subviews)
+        if ([view isKindOfClass:UIButton.class] && [view.accessibilityLabel isEqual:@"About"]) about = (id)view;
+    HARNESS_CHECK(about && !about.hidden && CGRectContainsRect(artistPage.bounds, about.frame));
+    [about sendActionsForControlEvents:UIControlEventPrimaryActionTriggered];
+    HARNESS_CHECK([artistHarnessRoute.absoluteString isEqual:@"spotify:artist:7n2wHs1TKAczGzO7Dd2rGr:about"]);
     // A pass of the header after the photo's color has landed, as the phone has once the page lays out again.
     UIView *header = veilFind(root, @"_TtC35CreativeWorkPlatform_ImageHeaderKit15ImageHeaderView");
     [header setNeedsLayout];
@@ -456,7 +472,20 @@ static void verifyTitle(UIView *root, BOOL rtl) {
 
     UIViewController *root = [MockArtistPageController new];
     root.view.backgroundColor = [UIColor colorWithRed:0.07 green:0.07 blue:0.07 alpha:1];
-    self.window.rootViewController = root;
+    BOOL checkHiddenReleases = [NSProcessInfo.processInfo.arguments containsObject:@"verify-hidden-releases"];
+    UINavigationController *navigation = nil;
+    if (checkHiddenReleases) {
+        // Wonder saved hidden from an earlier session, and the page opens before Spotify names its artist: neither
+        // its controller nor its ⋯ carries it yet (verifyHiddenReleases gives the ⋯ the artist).
+        [NSUserDefaults.standardUserDefaults setObject:@{kHiddenArtist: @{kAlbumWonder: @[@"Wonder", @"Shawn Mendes"]}}
+                                                forKey:SGRKeyArtistHiddenReleases];
+        ((MockArtistPageController *)root).fixtureURI = [NSURL URLWithString:@"spotify:playlist:37i9dQZF1DXcBWIGoYBM5M"];
+        navigation = [[UINavigationController alloc] initWithRootViewController:root];
+        navigation.navigationBarHidden = YES;
+        self.window.rootViewController = navigation;
+    } else {
+        self.window.rootViewController = root;
+    }
 
     UIView *page = box(root.view, _TtC32CreativeWorkPlatform_TemplateKit12TemplateView.class, CGRectMake(0, 0, W, H), @"creator-page");
     // The fixture combines PCFF's scrolling owner and its mirrored content host in one view.
@@ -475,7 +504,8 @@ static void verifyTitle(UIView *root, BOOL rtl) {
     UIView *artwork = box(clip, UIView.class, CGRectMake(-11.33, 0, 424.67, 424.67), @"Components.Header.UI.ArtworkImage");
     UIImageView *picture = [[_TtC19LegacyUI_ECMCoreKitP33_3DFE6A8953CA91BDEBA7A38450631F5815EncoreImageView alloc]
                             initWithFrame:artwork.bounds];
-    if (!late) picture.image = photo();
+    BOOL edges = [NSProcessInfo.processInfo.arguments containsObject:@"veil-edges"];
+    if (!late) picture.image = edges ? veilRedStill() : photo();
     picture.accessibilityIdentifier = @"Components.Header.UI.ArtworkImage.ImageView";
     [artwork addSubview:picture];
     UIView *wash = box(clip, MockGradientView.class, CGRectMake(-11.33, 310.67, 424.67, 257.33), nil);
@@ -498,7 +528,7 @@ static void verifyTitle(UIView *root, BOOL rtl) {
     UILabel *followWord = label(follow, CGRectMake(16, 8, 40, 16), late ? @"" : @"Follow", 11, UIColor.whiteColor, @"Encore.Label");
     if (late) follow.accessibilityLabel = nil;
     [(UIControl *)follow addTarget:self action:@selector(toggleFollow:) forControlEvents:UIControlEventTouchUpInside];
-    glyph(box(row, MockButton.class, CGRectMake(148, 0, 48, 48), @"Components.UI.ContextMenuButton-7n2wHs1TKAczGzO7Dd2rGr"), @"ellipsis", 12);
+    glyph(box(row, MockButton.class, CGRectMake(148, 0, 48, 48), checkHiddenReleases ? @"Components.UI.ContextMenuButton" : @"Components.UI.ContextMenuButton-7n2wHs1TKAczGzO7Dd2rGr"), @"ellipsis", 12);
     glyph(box(row, MockButton.class, CGRectMake(278, 0, 48, 48), @"Components.UI.ShuffleButton"), @"shuffle", 12);
     UIView *play = box(row, _TtC28EncoreConsumerMobile_BaseKit14PlayButtonView.class, CGRectMake(334, 0, 48, 48), @"header-play-button");
     UIControl *condensed = (UIControl *)box(play, MockButton.class, play.bounds, nil);
@@ -547,7 +577,7 @@ static void verifyTitle(UIView *root, BOOL rtl) {
         @[@"", @16],
         @[@"Components.UI.SectionHeadingHome", @36, @"Videos"],
         @[@"Components.UI.MusicVideoShelfHeader", @224]
-    ] : checkListeners ? listenersItems(NO) : musicList();
+    ] : checkListeners ? listenersItems(NO) : checkHiddenReleases ? hiddenReleasesMusicList() : musicList();
     if (checkListeners) {
         CGRect frame = list.frame;
         frame.size.height = 180;
@@ -622,6 +652,15 @@ static void verifyTitle(UIView *root, BOOL rtl) {
     if ([NSProcessInfo.processInfo.arguments containsObject:@"verify-logos"]) {
         HarnessWhen(@"logo menu attached", ^BOOL { return [(SGRHeaderInfo *)veilFind(root.view, @"SGRHeaderInfo") chooseLogo] != nil; }, ^{
             verifyLogos((MockArtistPageController *)root, header, scroll);
+        });
+        return YES;
+    }
+
+    if (checkHiddenReleases) {
+        HarnessWhen(@"artist header and Music list ready", ^BOOL {
+            return veilFind(root.view, @"SGRHeaderInfo").window != nil && list.visibleCells.count == self.source.items.count;
+        }, ^{
+            verifyHiddenReleases(navigation, header, list, self.source);
         });
         return YES;
     }
@@ -783,7 +822,41 @@ static void verifyTitle(UIView *root, BOOL rtl) {
     // `veil` / `veil-off` (../album/hero-veil-check.h): the page scrolled by its own scroll view, the header's container
     // in it.
     NSString *veil = veilMode();
-    if (veil) veilRun(rootView, @"artist", veil, NO, YES, 3.5, nil, ^(CGFloat d) { scroll.contentOffset = CGPointMake(0, d); });
+    if (edges) {
+        stack.frame = CGRectOffset(stack.frame, 0, 180);
+        container.backgroundColor = UIColor.blueColor;
+        HarnessWhen(@"artist page visible", ^BOOL {
+            return veilFind(rootView, @"SGRArtistHero").window && !veilFind(rootView, @"SGRFieldVeil") &&
+                   UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
+        }, ^{
+            UIView *hero = veilFind(rootView, @"SGRArtistHero"), *motion = [hero valueForKey:@"motion"];
+            NSURL *clip = [NSBundle.mainBundle URLForResource:@"veil" withExtension:@"mp4"];
+            HARNESS_CHECK(clip);
+            for (NSNumber *playing in @[@NO, @YES]) {
+                if (playing.boolValue) {
+                    [motion showFile:clip];
+                    awaitPlaying(motion);
+                    untilMotion(@"artist video presented and advancing", ^BOOL {
+                        [CATransaction flush];
+                        AVPlayerLayer *video = [motion valueForKeyPath:@"clip.video"];
+                        return video.readyForDisplay && video.presentationLayer.opacity >= 0.999 &&
+                               surface(motion).presentationLayer.opacity >= 0.999 &&
+                               CMTimeGetSeconds(graph(motion).currentTime) >= 1;
+                    });
+                }
+                for (NSNumber *d in @[@0, @90, @320]) {
+                    scroll.contentOffset = CGPointMake(0, d.doubleValue);
+                    [hero layoutIfNeeded];
+                    if (playing.boolValue) HARNESS_CHECK(graph(motion).rate > 0);
+                    veilCheckEdge(hero, d.integerValue, playing.boolValue);
+                }
+            }
+            NSLog(@"[harness] PASS artist veil edges: still and playing at 0/90/320");
+            exit(0);
+        });
+    }
+    if (veil) veilRun(rootView, @"artist", veil, NO, YES, 3.5, ^UIView *(UIView *hero) { return veilPictureSurface(hero); },
+                      ^(CGFloat d) { scroll.contentOffset = CGPointMake(0, d); });
     return YES;
 }
 

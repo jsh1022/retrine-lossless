@@ -26,17 +26,26 @@ static const CGFloat kSideMargin = 16, kVerticalPadding = 12;
 
 static NSString *sg_markedAlbum, *sg_markedTitle;
 static SGRAlbumCountPage *sg_markedSpotifyPage;
+static NSString *(^sg_markedTrackText)(void);
 static CFTimeInterval sg_markedAt;
 static NSString *(^sg_markedText)(void);
 static char kTrackKey, kInfoKey;
 static NSMutableSet<NSString *> *sg_logged;
 
 void SGRAlbumPlaysMarkMenu(NSString *album, NSString *title) {
+    sg_markedTrackText = nil;
     sg_markedSpotifyPage = nil;
     sg_markedText = nil;
     BOOL marked = album.length && title.length;
     sg_markedAlbum = marked ? [album copy] : nil;
     sg_markedTitle = marked ? [title copy] : nil;
+    sg_markedAt = CACurrentMediaTime();
+}
+
+void SGRTrackPlaysMarkMenu(NSString *(^text)(void)) {
+    sg_markedAlbum = sg_markedTitle = nil;
+    sg_markedSpotifyPage = nil;
+    sg_markedTrackText = [text copy];
     sg_markedAt = CACurrentMediaTime();
 }
 
@@ -124,14 +133,23 @@ static void install(UIViewController *sheet);
 static id trackFor(UIViewController *sheet) {
     id decided = objc_getAssociatedObject(sheet, &kTrackKey);
     if (decided) return decided == NSNull.null ? nil : decided;
+<<<<<<< HEAD
     id track = nil;
     if (CACurrentMediaTime() - sg_markedAt <= kMarkWindow) {
         track = sg_markedText;
         if (!track && sg_markedAlbum) track = @[sg_markedAlbum, sg_markedTitle, sg_markedSpotifyPage ?: (id)NSNull.null];
     }
     sg_markedText = nil;
+=======
+    NSArray *track = nil;
+    if (CACurrentMediaTime() - sg_markedAt <= kMarkWindow) {
+        if (sg_markedTrackText) track = @[(id)NSNull.null, (id)NSNull.null, (id)NSNull.null, sg_markedTrackText];
+        else if (sg_markedAlbum && sg_markedTitle) track = @[sg_markedAlbum, sg_markedTitle, sg_markedSpotifyPage ?: (id)NSNull.null];
+    }
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     sg_markedAlbum = sg_markedTitle = nil;
     sg_markedSpotifyPage = nil;
+    sg_markedTrackText = nil;
     objc_setAssociatedObject(sheet, &kTrackKey, track ?: (id)NSNull.null, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return track;
 }
@@ -169,6 +187,7 @@ static void install(UIViewController *sheet) {
     CGFloat width = table.bounds.size.width;
     if (width <= 0) return;
     NSString *text;
+<<<<<<< HEAD
     if ([identity isKindOfClass:NSArray.class]) {
         NSArray *track = identity;
         if (track[2] != NSNull.null) {
@@ -179,6 +198,15 @@ static void install(UIViewController *sheet) {
         NSString *(^countText)(void) = identity;
         text = countText();
     }
+=======
+    if (track.count > 3 && track[3] != NSNull.null) {
+        NSString *(^textBlock)(void) = track[3];
+        text = textBlock();
+    } else if (track[2] != NSNull.null) {
+        SGRAlbumCountPage *page = track[2];
+        text = [page.albumURI isEqual:track[0]] ? SGRAlbumSpotifyPlaysText(page.counts[track[1]]) : nil;
+    } else text = SGRAlbumPlaysText(SGRAlbumPlayCount(track[0], track[1]));
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     SGRPlaysInfoRow *info = objc_getAssociatedObject(sheet, &kInfoKey);
     if (!info) {
         if (!text) return;

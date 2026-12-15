@@ -42,23 +42,48 @@ typedef NS_ENUM(NSInteger, SGRPlayerBackgroundKind) { SGRPlayerBackgroundFluid, 
 static SGRPlayerBackgroundKind background = SGRPlayerBackgroundAnimated;
 static SGRPlayerBackgroundKind SGRPlayerBackground(void) { return background; }
 static BOOL videoShowing(void) { return NO; }
-static BOOL motionAllowed(void) { return YES; }
+static BOOL motionOk = YES, stillOn = NO;
+static BOOL motionAllowed(void) { return motionOk; }
 static BOOL consumerOnScreen = YES;
 static BOOL consumerVisible(void) { return consumerOnScreen; }
 static BOOL seen(SGRPlayerMotionView *view) { return YES; }
 static BOOL brieflyUnseen(void) { return NO; }
-static void clear(BOOL animated) {}
-// As PlayerMotion.x reads them: what a clip is shown under, and the Visualizer that stands in for a missing clip.
+static int clears, stillCalls, stillRebuilds;
+static BOOL stillSucceeds;
+static NSString *sg_track, *sg_shown, *sg_noClip, *sg_handoverTimedOut, *sg_stillOf;
+static NSURL *sg_motionFile;
+static NSUInteger sg_begun;
+static SGRPlayerMotionView *sg_motion, *sg_coverClip;
+static void clear(BOOL animated) {
+    clears++;
+    sg_motion = nil;
+    sg_coverClip = nil;
+    sg_shown = nil;
+    sg_stillOf = nil;
+    sg_motionFile = nil;
+}
+// As PlayerMotion.x reads them: what a clip or still is shown under, and the Visualizer that stands in for a missing clip.
 static BOOL clipWanted(void) {
     return SGRPlayerBackground() == SGRPlayerBackgroundAnimated && !videoShowing() && motionAllowed();
+}
+static BOOL stillWanted(void) {
+    return SGRPlayerBackground() == SGRPlayerBackgroundAnimated && !videoShowing() && stillOn;
 }
 static void SGRPlayerVisualiserUpdate(void) {}
 static void SGRPlayerHoldField(void) {}
 
-static NSString *sg_track, *sg_shown, *sg_noClip;
-static NSURL *sg_motionFile;
-static NSUInteger sg_begun;
-static SGRPlayerMotionView *sg_motion, *sg_coverClip;
+static BOOL showStill(void) {
+    stillCalls++;
+    if (!stillSucceeds || !stillWanted()) return NO;
+    if (sg_stillOf && [sg_shown isEqualToString:sg_track]) return YES;
+    stillRebuilds++;
+    sg_motion = [SGRPlayerMotionView new];
+    sg_coverClip = nil;
+    sg_shown = sg_track;
+    sg_stillOf = @"stub-still";
+    sg_motionFile = nil;
+    return YES;
+}
 
 #include "player-motion-handover.inc"
 
@@ -145,6 +170,31 @@ int main(void) {
         consumerOnScreen = NO;
         check(!beginTrack(@"spotify:track:hidden"), @"a hidden consumer does not start a clip lookup");
         consumerOnScreen = YES;
+
+        // Under motion hold-off with stillOn enabled: decline video lookup, keep an active still for the same
+        // track untouched, and replace an active video clip with the static still.
+        motionOk = NO;
+        stillOn = YES;
+        stillSucceeds = YES;
+        SGRPlayerMotionView *heldStill = [SGRPlayerMotionView new];
+        sg_motion = heldStill;
+        sg_shown = @"spotify:track:still-held";
+        sg_stillOf = @"id-still";
+        sg_motionFile = nil;
+        clears = stillCalls = stillRebuilds = 0;
+        check(!beginTrack(@"spotify:track:still-held") && sg_motion == heldStill && clears == 0 && stillRebuilds == 0,
+              @"motion hold-off keeps an already-showing static still without lookup or rebuild");
+        sg_motion = [SGRPlayerMotionView new];
+        sg_shown = @"spotify:track:clip-held";
+        sg_stillOf = nil;
+        sg_motionFile = [NSURL fileURLWithPath:@"/tmp/clip.mp4"];
+        check(!beginTrack(@"spotify:track:clip-held") && stillRebuilds == 1 && sg_stillOf != nil && !sg_motionFile,
+              @"motion hold-off replaces an active video clip with the static still and declines lookup");
+        motionOk = YES;
+        stillOn = NO;
+        stillSucceeds = NO;
+        sg_handoverTimedOut = nil;
+        clear(NO);
 
         // A file that keeps failing: three rebuilds, then given up, so the poster or Fluid takes over.
         recovery = (SGRPlayerMotionRecovery){0};

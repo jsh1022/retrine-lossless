@@ -15,6 +15,7 @@
 #import "Core/SGPrefs.h"
 #import "motion-visibility.h"
 #import "hero-veil-check.h"
+#import "Redesigned/Kit/SGRHeroVeil.h"
 #import "cover-fixtures.h"
 #import "faces-check.h"
 #import "more-check.h"
@@ -31,6 +32,112 @@
     self.writes++;
 }
 @end
+
+static UILabel *ordinalIn(UIView *row) {
+    for (UIView *v in row.subviews)
+        if ([v isKindOfClass:NSClassFromString(@"SGROrdinal")]) return (UILabel *)v;
+    return nil;
+}
+
+// The number a row shows; its column stays when Spotify's playing indicator takes its place.
+static UILabel *numberShown(UIView *row) {
+    UILabel *number = ordinalIn(row);
+    return number.text.length ? number : nil;
+}
+
+// Where `view` starts in `row` as drawn: its left edge, right to left its right edge.
+static CGFloat leadIn(UIView *view, UIView *row) {
+    CGRect frame = [view convertRect:view.bounds toView:row];
+    return row.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft ? CGRectGetMaxX(frame) : CGRectGetMinX(frame);
+}
+
+// Spotify 9.2.2 leaves the current track's title label where the others are, under its playing indicator, and makes room
+// for the indicator inside it: the text's first line indented by the indicator's width, gone again with the indicator.
+static const CGFloat kIndicatorIndent = 16;
+
+static void indentTitle(UILabel *title, BOOL indicated) {
+    NSMutableAttributedString *text = [title.attributedText mutableCopy];
+    NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
+    style.lineBreakMode = title.lineBreakMode;
+    style.firstLineHeadIndent = indicated ? kIndicatorIndent : 0;
+    [text addAttribute:NSParagraphStyleAttributeName value:style range:NSMakeRange(0, text.length)];
+    title.attributedText = text;
+}
+
+// Where a title's text starts in `row`: its label's leading edge, past the first line's indent.
+static CGFloat textLeadIn(UILabel *title, UIView *row) {
+    NSAttributedString *text = title.attributedText;
+    NSParagraphStyle *style = text.length ? [text attribute:NSParagraphStyleAttributeName atIndex:0 effectiveRange:NULL] : nil;
+    BOOL rtl = row.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+    return leadIn(title, row) + (rtl ? -style.firstLineHeadIndent : style.firstLineHeadIndent);
+}
+
+static UIView *byIdentifier(UIView *root, NSString *identifier);
+
+static CALayer *hairlineIn(UIView *row) {
+    for (CALayer *layer in row.layer.sublayers)
+        if (layer.zPosition == 1 && layer.frame.size.height == .5) return layer;
+    return nil;
+}
+
+// The page margin the numbers' column starts at, the bars' width it never goes under, and the gap after it.
+static const CGFloat kRowMargin = 16, kBarsWidth = 14, kTextGap = 6;
+
+// Every row of the album: the numbers' one column from the page margin at the row's leading edge (mirrored right to
+// left), as wide as the bars or the widest number the album shows, each number centred in it and level with its title,
+// an emoji-only title's no differently from a worded one's; the title and, where it shows, the artist line (its badge
+// included) starting 6pt after it, and the hairline from there to the other margin. `emoji`/`worded`: two rows that both
+// show their artists, the first with an emoji-only title.
+static void checkTextColumn(NSArray<UICollectionViewCell *> *cells, UICollectionViewCell *emoji, UICollectionViewCell *worded,
+                            NSString *state) {
+    CGFloat width = kBarsWidth;
+    UIFont *face = nil;
+    for (UICollectionViewCell *cell in cells) {
+        [cell setNeedsLayout]; [cell layoutIfNeeded];
+        UILabel *number = ordinalIn(cell.contentView.subviews.firstObject.subviews.firstObject);
+        if (!number.text.length) continue;
+        // One face for every number, an emoji-only title's in the same digits as a worded one's.
+        if (face && ![number.font isEqual:face])
+            HARNESS_FAIL(@"%@: number %@ in %@, not %@ like the others", state, number.text, number.font.fontName, face.fontName);
+        face = number.font;
+        width = MAX(width, ceil([number.text sizeWithAttributes:@{NSFontAttributeName: number.font}].width));
+    }
+    CGFloat column = 0;
+    for (UICollectionViewCell *cell in cells) {
+        UILabel *title = (id)byIdentifier(cell, @"EncoreConsumerMobile.View.Granular.Title-internal");
+        UIView *row = title.superview.superview;
+        BOOL rtl = row.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+        CGFloat W = CGRectGetWidth(row.bounds);
+        CGRect gutter = CGRectMake(rtl ? W - kRowMargin - width : kRowMargin, 0, width, 0);
+        column = rtl ? CGRectGetMinX(gutter) - kTextGap : CGRectGetMaxX(gutter) + kTextGap;
+        if (fabs(textLeadIn(title, row) - column) > .01)
+            HARNESS_FAIL(@"%@: \"%@\" starts at %.2f, not the column %.2f", state, title.text, textLeadIn(title, row), column);
+        UIView *artists = byIdentifier(row, @"EncoreConsumerMobile.View.Granular.Subtitle");
+        if (artists.alpha > 0) {
+            CGFloat lead = leadIn(artists, row);
+            UIView *badge = byIdentifier(row, @"Components.UI.ExplicitIcon");
+            if (badge) lead = rtl ? MAX(lead, leadIn(badge, row)) : MIN(lead, leadIn(badge, row));
+            if (fabs(lead - column) > .01) HARNESS_FAIL(@"%@: \"%@\"'s artist line starts at %.2f, not %.2f", state, title.text, lead, column);
+        }
+        CGRect line = hairlineIn(row).frame, bounds = row.bounds;
+        HARNESS_CHECK(fabs((rtl ? CGRectGetMaxX(line) : CGRectGetMinX(line)) - column) < .01);
+        HARNESS_CHECK(fabs(rtl ? CGRectGetMinX(line) - kRowMargin : CGRectGetMaxX(bounds) - kRowMargin - CGRectGetMaxX(line)) < .01);
+        UILabel *number = ordinalIn(row);
+        HARNESS_CHECK(number && number.textAlignment == NSTextAlignmentCenter);
+        if (fabs(CGRectGetMinX(number.frame) - CGRectGetMinX(gutter)) > .01 || fabs(CGRectGetWidth(number.frame) - width) > .01)
+            HARNESS_FAIL(@"%@: \"%@\"'s number in %@, not the column from %.2f, %.2f wide", state, title.text,
+                         NSStringFromCGRect(number.frame), CGRectGetMinX(gutter), width);
+        HARNESS_CHECK(fabs(CGRectGetMidY(number.frame) - CGRectGetMidY([title convertRect:title.bounds toView:row])) < 1);
+    }
+    [emoji layoutIfNeeded]; [worded layoutIfNeeded];
+    UILabel *emojiNumber = ordinalIn(emoji.contentView.subviews.firstObject.subviews.firstObject);
+    UILabel *wordedNumber = ordinalIn(worded.contentView.subviews.firstObject.subviews.firstObject);
+    HARNESS_CHECK(byIdentifier(emoji, @"EncoreConsumerMobile.View.Granular.Subtitle").alpha > 0 &&
+                  byIdentifier(worded, @"EncoreConsumerMobile.View.Granular.Subtitle").alpha > 0);
+    HARNESS_CHECK(CGRectGetMinY(emojiNumber.frame) == CGRectGetMinY(wordedNumber.frame) &&
+                  CGRectGetHeight(emojiNumber.frame) == CGRectGetHeight(wordedNumber.frame));
+    NSLog(@"[harness] %@: %lu rows at the column %.2f, numbers %.0fpt wide", state, (unsigned long)cells.count, column, width);
+}
 
 // Download and ⋯ as one glass capsule: adjacent, level, one 88x44 shape (radius 22) under both, carried by
 // download, ⋯ drawing none, its trailing edge 16pt in from the page's.
@@ -300,6 +407,9 @@ static void verifyAlbumActions(UIView *root) {
 @interface MockCondensedButton : UIControl @end
 @implementation MockCondensedButton @end
 
+@interface _TtC12Element_List21SupplementaryItemView : UICollectionReusableView @end
+@implementation _TtC12Element_List21SupplementaryItemView @end
+
 @interface MockEncoreButton : UIControl @end
 @implementation MockEncoreButton @end
 
@@ -333,6 +443,12 @@ static UIView *byIdentifier(UIView *root, NSString *identifier) {
     return nil;
 }
 
+<<<<<<< HEAD
+=======
+#import "loaded-credit-check.h"
+#import "playing-ink-check.h"
+
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
 static UIImage *artwork(void) {
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(300, 300)];
     // The scanner's pale border along the bottom is all the Kit's palette reads.
@@ -476,10 +592,113 @@ static NSString *trailingLabel(UIView *root) {
 
 #pragma mark - the page
 
+@interface EntityPageController : UIViewController
+@property (nonatomic, strong) NSURL *spt_pageURI;
+@end
+@implementation EntityPageController @end
+
 @interface SGRHarnessDelegate : UIResponder <UIApplicationDelegate>
 @property (nonatomic, strong) UIWindow *window;
 @property (nonatomic, strong) SGRMetaSource *meta;
 @end
+
+@interface UIView (AlbumVeilFixture)
+- (void)sgr_dropMotion;
+@end
+
+static void checkFadePixels(UIView *hero, NSInteger distance, BOOL motion) {
+    [CATransaction flush];
+    NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingString:@".png"]];
+    NSLog(@"[harness] VEIL-PIXELS %@", path);
+    HARNESS_AWAIT([NSFileManager.defaultManager fileExistsAtPath:path]);
+    CIImage *screen = [CIImage imageWithContentsOfURL:[NSURL fileURLWithPath:path]];
+    HARNESS_CHECK(screen);
+    CGPoint edge = [hero convertPoint:CGPointMake(CGRectGetMidX(hero.bounds), CGRectGetMaxY(hero.bounds)) toView:nil];
+    CGFloat scale = hero.window.screen.scale;
+    NSInteger y = screen.extent.size.height - lround(edge.y * scale);
+    CIContext *reader = [CIContext contextWithOptions:nil];
+    CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    // The blue backing must show progressively through the last 80 points of artwork,
+    // with no jump between the last row of art and the unobstructed backing below it.
+    NSInteger rows = lround(80 * scale) + 2;
+    NSMutableData *pixels = [NSMutableData dataWithLength:4 * rows];
+    [reader render:screen toBitmap:pixels.mutableBytes rowBytes:4 bounds:CGRectMake(floor(edge.x * scale), y - 1, 1, rows)
+            format:kCIFormatRGBA8 colorSpace:rgb];
+    CGColorSpaceRelease(rgb);
+    HARNESS_CHECK([NSFileManager.defaultManager removeItemAtPath:path error:nil]);
+    const uint8_t *p = pixels.bytes;
+    if ((motion ? p[1] - p[0] : p[0] - p[1]) <= 10)
+        HARNESS_FAIL(@"expected %@ at d=%ld, got RGB %d/%d/%d", motion ? @"green video" : @"red still",
+                     (long)distance, p[0], p[1], p[2]);
+    const uint8_t *back = p + 4 * (rows - 1);
+    if (back[2] <= 220 || back[0] >= 10 || back[2] - p[2] <= 20)
+        HARNESS_FAIL(@"fade at d=%ld: backing R/B %d/%d, 80pt inside %d/%d", (long)distance,
+                     back[0], back[2], p[0], p[2]);
+    for (NSInteger row = 1; row < rows; row++) {
+        int delta = p[4*row+2] - p[4*(row-1)+2];
+        if (delta < -3 || delta > 5)
+            HARNESS_FAIL(@"bottom seam at d=%ld row=%ld: blue changes by %d", (long)distance, (long)row, delta);
+    }
+}
+
+static void albumVeilEdges(UIWindow *window, BOOL square) {
+    UIViewController *owner = [UIViewController new];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:[UIViewController new]];
+    window.rootViewController = nav;
+    [window makeKeyAndVisible];
+    UIScrollView *list = [[UIScrollView alloc] initWithFrame:CGRectMake(12, 120, 320, 500)];
+    list.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    list.backgroundColor = UIColor.blueColor;
+    list.contentSize = CGSizeMake(320, 1000);
+    [owner.view addSubview:list];
+    UIView *hero = [[NSClassFromString(@"SGRAlbumHero") alloc] initWithFrame:list.bounds];
+    [list addSubview:hero];
+    [hero setValue:[NSValue valueWithCGRect:CGRectMake(20, 40, 280, 280)] forKey:@"square"];
+    [hero setValue:UIColor.blackColor forKey:@"fieldColor"];
+    UIView *content = [hero valueForKey:@"content"], *inner = content.subviews.firstObject;
+    UIImageView *picture = [hero valueForKey:@"picture"];
+    UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(32, 32)];
+    picture.image = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        [UIColor.redColor setFill]; UIRectFill(CGRectMake(0, 0, 32, 32));
+    }];
+    HarnessWhen(@"album veil fixture active", ^BOOL{ return UIApplication.sharedApplication.applicationState == UIApplicationStateActive; }, ^{
+        [nav pushViewController:owner animated:YES];
+        untilMotion(@"veil page entrance complete", ^BOOL{ return !nav.transitionCoordinator; });
+        [hero layoutIfNeeded];
+        SGRHeroVeil *veil = [hero valueForKey:@"veil"];
+        [veil followScroll:list];
+        [veil update];
+        NSURL *clip = [NSBundle.mainBundle URLForResource:@"veil" withExtension:@"mp4"];
+        HARNESS_CHECK(clip);
+        for (NSNumber *offset in @[@320, @90, @0]) {
+            NSInteger d = offset.integerValue;
+            list.contentOffset = CGPointMake(0, d);
+            [hero layoutIfNeeded];
+            if (!square && d) checkFadePixels(hero, d, NO);
+            if (square) HARNESS_CHECK(!content.layer.mask && veilDim(picture) && !veilDim(inner));
+            [hero showMotion:clip];
+            awaitPlaying(hero);
+            untilMotion(@"playing video fully revealed", ^BOOL{
+                [CATransaction flush];
+                CALayer *clipLayer = surface(hero);
+                AVPlayerLayer *video = [hero valueForKeyPath:@"clip.video"];
+                return video.readyForDisplay && !animationActive(clipLayer, @"fade") && !animationActive(video, @"opacity") &&
+                       clipLayer.presentationLayer.opacity >= 0.999 && video.presentationLayer.opacity >= 0.999 &&
+                       CMTimeGetSeconds(graph(hero).currentTime) >= 1;
+            });
+            [hero layoutIfNeeded];
+            if (d) checkFadePixels(hero, d, YES);
+            HARNESS_CHECK(content.layer.mask && veilDim(inner) && !veilDim(picture) && !picture.layer.filters.count);
+            HARNESS_CHECK(veilNear(surface(hero).affineTransform.ty, d / 4.0) && (veilRadius(inner) > 0) == (d > 0));
+            [hero sgr_dropMotion];
+            [hero layoutIfNeeded];
+            if (square) HARNESS_CHECK(!content.layer.mask && !inner.layer.filters.count && !veilDim(inner) &&
+                                      veilDim(picture) && (veilRadius(picture) > 0) == (d > 0));
+        }
+        NSLog(@"[harness] PASS album veil edges %@", square ? @"square handoff" : @"full cover");
+        exit(0);
+    });
+}
 
 @implementation SGRHarnessDelegate {
     UIView *_titleBlock, *_titleStack, *_actionRow, *_metaCells;
@@ -492,6 +711,11 @@ static NSString *trailingLabel(UIView *root) {
 }
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)options {
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"veil-edges"]) {
+        self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
+        albumVeilEdges(self.window, ![NSUserDefaults.standardUserDefaults boolForKey:SGRKeyAlbumFullCover]);
+        return YES;
+    }
     if ([NSProcessInfo.processInfo.arguments containsObject:@"motion-visibility"]) {
         self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
         motionVisibilityCheck(self.window, NO);
@@ -515,7 +739,8 @@ static NSString *trailingLabel(UIView *root) {
     CGFloat fixtureWidth = [NSUserDefaults.standardUserDefaults doubleForKey:@"header-width"];
     if (fixtureWidth > 0) W = fixtureWidth;
 
-    UIViewController *root = [UIViewController new];
+    EntityPageController *root = [EntityPageController new];
+    root.spt_pageURI = [NSURL URLWithString:@"spotify:album:3OxfaVgvTxUTy7276t7SPU"];
     root.view.backgroundColor = [UIColor colorWithWhite:0.07 alpha:1];
     self.window.rootViewController = root;
 
@@ -668,6 +893,13 @@ static NSString *trailingLabel(UIView *root) {
                                                @[@"Baptized In Fear", @"The Weeknd", @""]];
     CGFloat y = 8;
     BOOL barsCase = [NSProcessInfo.processInfo.arguments containsObject:@"playing-bars"];
+    // The playing rows right to left are laid out the way Spotify does there: mirrored, the text against the right margin
+    // and ⋯ on the left.
+    BOOL mirrored = barsCase && UIApplication.sharedApplication.userInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+    CGRect (^place)(CGRect) = ^CGRect(CGRect frame) {
+        if (mirrored) frame.origin.x = W - CGRectGetMaxX(frame);
+        return frame;
+    };
     NSMutableArray<UICollectionViewCell *> *trackCells = [NSMutableArray array];
     for (NSArray<NSString *> *track in tracks) {
         UICollectionViewCell *cell = [[_TtC12Element_List18CollectionViewCell alloc] initWithFrame:CGRectMake(0, y, W, 56)];
@@ -676,11 +908,15 @@ static NSString *trailingLabel(UIView *root) {
         UIView *content = box(cell.contentView, MockRetrievalListStructuredDataView.class, cell.contentView.bounds, nil);
         UIView *row = box(content, UIView.class, content.bounds, @"Components.UI.RetrievalRowElementUI");
         row.backgroundColor = [UIColor colorWithWhite:0.07 alpha:1];
-        UILabel *constrainedTitle = label(row, CGRectMake(16, 8, W - 90, 18), track[0], 13, UIColor.whiteColor, @"EncoreConsumerMobile.View.Granular.Title");
+        UILabel *constrainedTitle = label(row, place(CGRectMake(16, 8, W - 90, 18)), track[0], 13, UIColor.whiteColor, @"EncoreConsumerMobile.View.Granular.Title");
+        if (!trackCells.count && [NSProcessInfo.processInfo.arguments containsObject:@"verify-ink"])
+            verifyPageInk(cell, row, constrainedTitle);
         if (barsCase && trackCells.count == 2) {
             row.accessibilityIdentifier = @"Components.UI.RetrievalRowElementUI_Loaded";
             constrainedTitle.alpha = .5625;
-            barsSignal(row, YES);
+            UIView *signal = barsSignal(row, YES);
+            signal.frame = place(signal.frame);
+            if ([NSProcessInfo.processInfo.arguments containsObject:@"indented-title"]) indentTitle(constrainedTitle, YES);
         }
         if ([NSProcessInfo.processInfo.arguments containsObject:@"ordinal-layout"]) {
             UIView *owner = constrainedTitle.superview;
@@ -694,7 +930,7 @@ static NSString *trailingLabel(UIView *root) {
         }
         CGFloat artistX = 16;
         if (track[2].length) {
-            UIView *badge = box(row, UIView.class, CGRectMake(16, 31, 13, 13), @"Components.UI.ExplicitIcon");
+            UIView *badge = box(row, UIView.class, place(CGRectMake(16, 31, 13, 13)), @"Components.UI.ExplicitIcon");
             badge.backgroundColor = [UIColor colorWithWhite:0.7 alpha:1];
             badge.layer.cornerRadius = 2;
             UILabel *e = [[UILabel alloc] initWithFrame:badge.bounds];
@@ -705,9 +941,9 @@ static NSString *trailingLabel(UIView *root) {
             [badge addSubview:e];
             artistX = 33;
         }
-        label(row, CGRectMake(artistX, 30, W - 74 - artistX, 15.33), track[1], 11, UIColor.whiteColor, @"EncoreConsumerMobile.View.Granular.Subtitle");
+        label(row, place(CGRectMake(artistX, 30, W - 74 - artistX, 15.33)), track[1], 11, UIColor.whiteColor, @"EncoreConsumerMobile.View.Granular.Subtitle");
         NSString *menuID = barsCase && trackCells.count == 1 ? @"Components.UI.ContextMenuButton-000000000000000000000x" : @"Components.UI.ContextMenuButton-5673WA8EEUSPx1ir26lhGW";
-        actionButton(row, CGRectMake(W - 64, 4, 48, 48), menuID, @"ellipsis", @"More options");
+        actionButton(row, place(CGRectMake(W - 64, 4, 48, 48)), menuID, @"ellipsis", @"More options");
         [trackCells addObject:cell];
         y += 56;
     }
@@ -720,24 +956,68 @@ static NSString *trailingLabel(UIView *root) {
         UIView *paint = wrapper.subviews.firstObject;
         BOOL numbers = SGFlag(SGRKeyAlbumTrackNumbers, NO);
         BOOL coldOrdinal = [NSProcessInfo.processInfo.arguments containsObject:@"cold-ordinal"];
-        BOOL resolved = numbers && ![NSProcessInfo.processInfo.arguments containsObject:@"duplicate-uri"];
+        // `no-index`: the album's numbers asked for and never answered, as while they load or when they cannot be read.
+        BOOL noIndex = [NSProcessInfo.processInfo.arguments containsObject:@"no-index"];
+        BOOL resolved = numbers && !noIndex && ![NSProcessInfo.processInfo.arguments containsObject:@"duplicate-uri"];
+        // An emoji-only title beside the worded ones, the playing row's own with `emoji-title`; with `two-digits` the
+        // first row is track 1 of an album whose playing track is 10.
+        // Spotify sets an emoji-only title in the emoji face it draws it in, so the label's font is that face, not the
+        // text one of the worded titles (Spotify 9.2.2: "🪐" reports AppleColorEmoji where "Higher Power" reports SF).
+        void (^emojiTitle)(UILabel *) = ^(UILabel *label) {
+            UIFont *emoji = [UIFont fontWithName:@"AppleColorEmoji" size:label.font.pointSize];
+            label.attributedText = [[NSAttributedString alloc] initWithString:@"🌈🎶"
+                attributes:@{NSFontAttributeName: emoji, NSForegroundColorAttributeName: label.textColor}];
+            HARNESS_CHECK([label.font.fontName isEqual:@"AppleColorEmoji"]);
+        };
+        emojiTitle((UILabel *)byIdentifier(trackCells[3], @"EncoreConsumerMobile.View.Granular.Title-internal"));
+        if ([NSProcessInfo.processInfo.arguments containsObject:@"emoji-title"]) emojiTitle(title);
+        if ([NSProcessInfo.processInfo.arguments containsObject:@"two-digits"])
+            byIdentifier(trackCells[0], @"Components.UI.ContextMenuButton-5673WA8EEUSPx1ir26lhGW").accessibilityIdentifier =
+                @"Components.UI.ContextMenuButton-0000000000000000000001";
         SGRFixturePlayingTrack(@"spotify:track:5673WA8EEUSPx1ir26lhGW");
+        BOOL indented = [NSProcessInfo.processInfo.arguments containsObject:@"indented-title"];
+        // Spotify's indicator shown or taken away, with `indented-title` the title's room for it too.
+        void (^indicate)(BOOL) = ^(BOOL shown) {
+            if (indented) indentTitle(title, shown);
+            wrapper.hidden = !shown;
+        };
         void (^inspect)(void) = ^{
             [cell setNeedsLayout]; [cell layoutIfNeeded];
             CGRect baseline = title.bounds;
             CGPoint center = title.center;
-            UILabel *number = nil;
-            for (UIView *v in row.subviews)
-                if ([v isKindOfClass:UILabel.class] && [((UILabel *)v).text integerValue] > 0) number = (id)v;
-            HARNESS_CHECK(!barsIn(cell) && paint.alpha == .625 && (resolved ? number.alpha == .5625 : !number));
-            if (coldOrdinal) {
-                HARNESS_CHECK(number && ((BarsFixtureStatefulAnimationView *)paint).alphaWrites == 0);
+            void (^columnHolds)(NSString *) = ^(NSString *state) {
+                if (numbers) checkTextColumn(trackCells, trackCells[3], trackCells[6], state);
+            };
+            HARNESS_CHECK(!numberShown(row) && !barsIn(cell) && paint.alpha == .625);
+            HARNESS_CHECK(!numbers == !ordinalIn(row));
+            if (numbers) {
+                columnHolds(@"Spotify's indicator playing");
+                HARNESS_CHECK(fabs(CGRectGetMidX([wrapper convertRect:wrapper.bounds toView:row]) - CGRectGetMidX(ordinalIn(row).frame)) <= .5);
+                if ([NSProcessInfo.processInfo.arguments containsObject:@"two-digits"])
+                    HARNESS_CHECK([numberShown(trackCells[0].contentView.subviews.firstObject.subviews.firstObject).text isEqual:@"1"]);
+            } else for (UICollectionViewCell *other in trackCells) {
+                UIView *otherRow = other.contentView.subviews.firstObject.subviews.firstObject;
+                CGRect line = hairlineIn(otherRow).frame;
+                HARNESS_CHECK(CGRectGetMinX(line) == kRowMargin && CGRectGetMaxX(line) == CGRectGetWidth(otherRow.bounds) - kRowMargin);
+            }
+            if (numbers) {
+                indicate(NO);
+                [cell layoutIfNeeded];
+                columnHolds(@"not playing");
+            }
+            if (resolved) {
+                UILabel *number = ordinalIn(row);
+                HARNESS_CHECK(number.text.length && [number.textColor isEqual:SGRSecondary()] && number.alpha == .5625);
+                if ([NSProcessInfo.processInfo.arguments containsObject:@"two-digits"]) HARNESS_CHECK([number.text isEqual:@"10"]);
+                CGFloat gap = row.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft ?
+                    CGRectGetMinX(number.frame) - textLeadIn(title, row) : textLeadIn(title, row) - CGRectGetMaxX(number.frame);
+                HARNESS_CHECK(fabs(gap - 6) < .1);
                 ColdOrdinalWitness *witness = [ColdOrdinalWitness new];
                 [number addObserver:witness forKeyPath:@"alpha" options:0 context:NULL];
                 [cell setNeedsLayout]; [cell layoutIfNeeded];
                 [number removeObserver:witness forKeyPath:@"alpha"];
                 HARNESS_CHECK(witness.writes == 0);
-                HARNESS_CHECK(number.alpha == .5625 && ((BarsFixtureStatefulAnimationView *)paint).alphaWrites == 0);
+                HARNESS_CHECK(number.alpha == .5625);
                 title.alpha = 1;
                 [cell setNeedsLayout]; [cell layoutIfNeeded];
                 HARNESS_CHECK(number.alpha == 1);
@@ -745,30 +1025,100 @@ static NSString *trailingLabel(UIView *root) {
                 [cell setNeedsLayout]; [cell layoutIfNeeded];
                 HARNESS_CHECK(number.alpha == title.alpha);
             }
-            CGFloat ordinalAlpha = number.alpha;
+            if (numbers) {
+                indicate(YES);
+                [cell layoutIfNeeded];
+                [title.superview setNeedsLayout]; [title.superview layoutIfNeeded];
+                HARNESS_CHECK(!numberShown(row) && CGRectEqualToRect(baseline, title.bounds) && CGPointEqualToPoint(center, title.center));
+            }
+            if (coldOrdinal) {
+                HARNESS_CHECK(((BarsFixtureStatefulAnimationView *)paint).alphaWrites == 0);
+                NSLayoutConstraint *trailing = nil;
+                for (NSLayoutConstraint *edge in title.superview.constraints)
+                    if (edge.firstItem == title && edge.firstAttribute == NSLayoutAttributeTrailing) trailing = edge;
+                HARNESS_CHECK(trailing);
+                // A title too narrow for the column keeps Spotify's frame, with no number and no bars beside it.
+                trailing.constant = 19 - CGRectGetWidth(title.superview.bounds);
+                [title.superview setNeedsLayout];
+                [cell setNeedsLayout]; [cell layoutIfNeeded];
+                CGRect narrow = title.frame;
+                HARNESS_CHECK(CGRectGetWidth(narrow) == 19 && !ordinalIn(row));
+                // Its hairline under it, at the margin, and not at the column its text did not move to.
+                HARNESS_CHECK(leadIn(title, row) == kRowMargin && CGRectGetMinX(hairlineIn(row).frame) == kRowMargin);
+                barsToggle(YES);
+                HARNESS_CHECK(!barsIn(cell) && !ordinalIn(row) && CGRectEqualToRect(title.frame, narrow));
+                HARNESS_CHECK(CGRectGetMinX(hairlineIn(row).frame) == kRowMargin);
+                HARNESS_CHECK(paint.alpha == .625 && ((BarsFixtureStatefulAnimationView *)paint).alphaWrites == 0);
+                trailing.constant = 0;
+                [title.superview layoutIfNeeded];
+            }
             barsToggle(YES);
             SGRPlayingBarsView *bars = barsIn(cell);
+            UILabel *number = ordinalIn(row);
             HARNESS_CHECK(bars && bars.backgroundColor.CGColor && CGColorGetAlpha(bars.backgroundColor.CGColor) == 0);
             HARNESS_CHECK(paint.alpha == 0 && (!resolved || number.alpha == 0));
             HARNESS_CHECK(CGColorEqualToColor(bars.layer.sublayers.firstObject.backgroundColor, SGRAccent().CGColor));
             [title.superview setNeedsLayout]; [title.superview layoutIfNeeded];
-            CGRect drawn = [title convertRect:title.bounds toView:row];
             CGFloat gap = row.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft ?
-                CGRectGetMinX(bars.frame) - CGRectGetMaxX(drawn) : CGRectGetMinX(drawn) - CGRectGetMaxX(bars.frame);
+                CGRectGetMinX(bars.frame) - textLeadIn(title, row) : textLeadIn(title, row) - CGRectGetMaxX(bars.frame);
             HARNESS_CHECK(fabs(gap - 6) < .1 && CGRectGetWidth(bars.frame) >= 14);
+            if (numbers) {
+                columnHolds(@"bars playing over Spotify's indicator");
+                HARNESS_CHECK(CGRectGetMinX(bars.frame) == CGRectGetMinX(ordinalIn(row).frame) &&
+                              CGRectGetWidth(bars.frame) == CGRectGetWidth(ordinalIn(row).frame));
+            }
             checkAccentDelivery(bars, YES, ^{
                 barsToggle(NO);
-                HARNESS_CHECK(!barsIn(cell) && paint.alpha == .625 && (!resolved || number.alpha == ordinalAlpha));
+                HARNESS_CHECK(!barsIn(cell) && paint.alpha == .625 && !numberShown(row));
                 HARNESS_CHECK(CGRectEqualToRect(baseline,title.bounds) && CGPointEqualToPoint(center,title.center));
+                columnHolds(@"Spotify's indicator playing again");
                 barsToggle(YES);
                 wrapper.alpha = 0;
                 [cell setNeedsLayout]; [cell layoutIfNeeded];
                 HARNESS_CHECK((barsIn(cell) != nil) == resolved);
+                columnHolds(@"bars playing alone");
+                UIView *artists = byIdentifier(trackCells[3], @"EncoreConsumerMobile.View.Granular.Subtitle");
+                HARNESS_CHECK(!numbers || !CGAffineTransformIsIdentity(artists.transform));
                 [cell prepareForReuse];
                 HARNESS_CHECK(!barsIn(cell) && paint.alpha == .625 && !number.superview);
+                HARNESS_CHECK(CGAffineTransformIsIdentity(wrapper.transform) && CGRectEqualToRect(title.frame, title.superview.bounds));
+                [trackCells[3] prepareForReuse];
+                HARNESS_CHECK(CGAffineTransformIsIdentity(artists.transform) && !ordinalIn(artists.superview));
                 barsToggle(NO);
-                NSLog(@"[harness] PASS album playing bars");
-                exit(0);
+                void (^finish)(void) = ^{ NSLog(@"[harness] PASS album playing bars"); exit(0); };
+                if (coldOrdinal) {
+                    UICollectionViewCell *next = trackCells[1];
+                    UIView *nextRow = byIdentifier(next, @"Components.UI.RetrievalRowElementUI");
+                    UILabel *nextTitle = (id)byIdentifier(nextRow, @"EncoreConsumerMobile.View.Granular.Title-internal");
+                    HARNESS_CHECK(numberShown(nextRow));
+                    CGRect resting = nextTitle.frame;
+                    UIView *inserted = barsSignal(nextRow, YES);
+                    SGRFixturePlayingTrack(@"spotify:track:000000000000000000000x");
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        [next layoutIfNeeded];
+                        HARNESS_CHECK(!numberShown(nextRow) && ordinalIn(nextRow) && CGRectEqualToRect(nextTitle.frame, resting));
+                        HARNESS_CHECK(((BarsFixtureStatefulAnimationView *)inserted.subviews.firstObject).alphaWrites == 0);
+                        [inserted removeFromSuperview];
+                        UIView *nested = box(nextRow, UIView.class, nextRow.bounds, nil);
+                        SGRFixturePlayingTrack(@"spotify:track:5673WA8EEUSPx1ir26lhGW");
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            [next layoutIfNeeded];
+                            for (UIView *host in @[nextRow, nested]) {
+                                HARNESS_CHECK(numberShown(nextRow) && !byIdentifier(nextRow, @"Components.UI.PlayIndicator"));
+                                CGRect inset = nextTitle.frame;
+                                UIView *late = barsSignal(host, YES);
+                                [next layoutIfNeeded];
+                                HARNESS_CHECK(!numberShown(nextRow) && CGRectEqualToRect(nextTitle.frame, inset));
+                                BarsFixtureStatefulAnimationView *paint = (id)late.subviews.firstObject;
+                                HARNESS_CHECK(paint.alpha == .625 && paint.alphaWrites == 0);
+                                [late removeFromSuperview];
+                                [next layoutIfNeeded];
+                                HARNESS_CHECK(numberShown(nextRow) && CGRectEqualToRect(nextTitle.frame, inset));
+                            }
+                            finish();
+                        });
+                    });
+                } else finish();
             });
         };
         if (numbers) {
@@ -777,6 +1127,13 @@ static NSString *trailingLabel(UIView *root) {
                 if (!coldOrdinal) barsToggle(YES);
                 UIView *pending = barsIn(cell);
                 HARNESS_CHECK(coldOrdinal ? !pending && paint.alpha == .625 : pending && paint.alpha == 0);
+                if (noIndex) {
+                    // No numbers yet: the bars' column alone, the same idle and playing.
+                    checkTextColumn(trackCells, trackCells[3], trackCells[6], @"bars playing, numbers not known");
+                    barsToggle(NO);
+                    inspect();
+                    return;
+                }
                 barsIndexReply();
                 barsIndexReply = nil;
                 UIView *witness = byIdentifier(trackCells[1], @"Components.UI.RetrievalRowElementUI");
@@ -889,6 +1246,98 @@ static NSString *trailingLabel(UIView *root) {
         NSLog(@"[harness] reused, laid out again: row %@", rowState(trackCells[0]));
     });
 
+<<<<<<< HEAD
+=======
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"verify-loaded-credit"])
+        layoutWhen(@"loaded credit cell mounted", ^BOOL { return trackCells[1].window != nil; }, ^{
+            verifyLoadedCredit(trackCells[1]);
+        });
+
+    if ([NSProcessInfo.processInfo.arguments containsObject:@"verify-show"]) layoutWhen(@"album controls mounted", ^BOOL {
+        return trailingButton(page).window != nil;
+    }, ^{
+        UIStackView *row = (id)self->_actionRow;
+        UIView *pinned = byIdentifier(page, @"Retrine.Album.Download");
+        UIControl *gear = (id)box(row, UIControl.class, CGRectMake(0,0,44,44), @"SettingsButton");
+        gear.accessibilityLabel = @"설정";
+        __block BOOL opened = NO;
+        [gear addAction:[UIAction actionWithHandler:^(UIAction *action) { opened = YES; }] forControlEvents:UIControlEventTouchUpInside];
+        UIButton *bell = (id)box(row, UIButton.class, gear.frame, @"Components.UI.NotificationButton");
+        UIImage *normalArt = [UIImage systemImageNamed:@"waveform"], *selectedArt = [UIImage systemImageNamed:@"speaker.wave.3.fill"];
+        [bell setImage:normalArt forState:UIControlStateNormal];
+        [bell setImage:selectedArt forState:UIControlStateSelected];
+        bell.accessibilityLabel = @"새 에피소드";
+        bell.accessibilityValue = @"꺼짐";
+        __weak UIControl *weakBell = bell;
+        [bell addAction:[UIAction actionWithHandler:^(UIAction *action) {
+            weakBell.selected = !weakBell.selected;
+            weakBell.accessibilityValue = weakBell.selected ? @"켜짐" : @"꺼짐";
+        }] forControlEvents:UIControlEventTouchUpInside];
+        [row setNeedsLayout]; [row layoutIfNeeded];
+        SGRHeaderInfo *info = (id)trailingButton(page).superview;
+        UIControl *leading = [info valueForKey:@"shuffle"], *capsule = [info valueForKey:@"play"], *trailing = trailingButton(page);
+        HARNESS_CHECK(![leading.accessibilityLabel isEqual:@"설정"] && !capsule.hidden);
+        root.spt_pageURI = [NSURL URLWithString:@"spotify:show:0sf12qNH5qcw8qpgymFOqD"];
+        [row setNeedsLayout]; [row layoutIfNeeded];
+        HARNESS_CHECK(pinned.window && !pinned.hidden);
+        HARNESS_CHECK([leading.accessibilityLabel isEqual:@"설정"] && capsule.hidden && !trailing.hidden);
+        [leading sendActionsForControlEvents:UIControlEventTouchUpInside];
+        HARNESS_CHECK(opened && [trailing.accessibilityValue isEqual:@"꺼짐"]);
+        UIControl *follow = (id)box(row, UIControl.class, gear.frame, @"Curation.FollowButtonElementKit.FollowButton");
+        follow.accessibilityLabel = @"팔로우";
+        __weak UIControl *weakFollow = follow;
+        [follow addAction:[UIAction actionWithHandler:^(UIAction *action) { weakFollow.accessibilityLabel = @"팔로잉"; }] forControlEvents:UIControlEventTouchUpInside];
+        [row setNeedsLayout]; [row layoutIfNeeded];
+        HARNESS_CHECK(!capsule.hidden && [capsule.accessibilityLabel isEqual:@"팔로우"]);
+        [capsule sendActionsForControlEvents:UIControlEventTouchUpInside];
+        HARNESS_CHECK([capsule.accessibilityLabel isEqual:@"팔로잉"]);
+        UIImageView *icon = (id)checkFind(trailing, ^BOOL(UIView *v) {
+            return [v isKindOfClass:UIImageView.class] && [((UIImageView *)v).image isEqual:normalArt];
+        });
+        HARNESS_CHECK(icon);
+        [trailing sendActionsForControlEvents:UIControlEventTouchUpInside];
+        [row setNeedsLayout]; [row layoutIfNeeded];
+        HARNESS_CHECK([trailing.accessibilityValue isEqual:@"켜짐"] && (trailing.accessibilityTraits & UIAccessibilityTraitSelected));
+        HARNESS_CHECK([icon.image isEqual:selectedArt]);
+        [bell setImage:nil forState:UIControlStateNormal];
+        [bell setImage:nil forState:UIControlStateSelected];
+        HARNESS_CHECK(!bell.currentImage);
+        [row setNeedsLayout]; [row layoutIfNeeded];
+        HARNESS_CHECK([icon.image isEqual:[UIImage systemImageNamed:@"bell.fill"]]);
+        [trailing sendActionsForControlEvents:UIControlEventTouchUpInside];
+        [row setNeedsLayout]; [row layoutIfNeeded];
+        HARNESS_CHECK([icon.image isEqual:[UIImage systemImageNamed:@"bell"]]);
+        root.spt_pageURI = [NSURL URLWithString:@"spotify:album:3OxfaVgvTxUTy7276t7SPU"];
+        [row setNeedsLayout]; [row layoutIfNeeded];
+        HARNESS_CHECK(!capsule.hidden && ![capsule.accessibilityLabel isEqual:@"팔로잉"]);
+        HARNESS_CHECK(![leading.accessibilityLabel isEqual:@"설정"] && ![trailing.accessibilityLabel isEqual:@"새 에피소드"]);
+        HARNESS_CHECK(!trailing.accessibilityValue && !(trailing.accessibilityTraits & UIAccessibilityTraitSelected));
+        UIView *supp = box(page, _TtC12Element_List21SupplementaryItemView.class, CGRectMake(0,0,150,40), nil);
+        UIView *heading = box(supp, UIView.class, CGRectZero, @"Components.UI.SortAndFilterHeading");
+        [supp setNeedsLayout]; [supp layoutIfNeeded];
+        heading.frame = supp.bounds;
+        SGRAlbumSetCoverColor(page, UIColor.redColor);
+        CheckPixel red = checkPixel(checkRender(heading), CGPointMake(12,12));
+        HARNESS_CHECK(red.r > .9 && red.g < .1 && red.a > .99);
+        SGRArtworkField *unrelated = [SGRArtworkField new];
+        unrelated.overrideColor = UIColor.greenColor;
+        red = checkPixel(checkRender(heading), CGPointMake(12,12));
+        HARNESS_CHECK(red.r > .9 && red.g < .1);
+        SGRAlbumSetCoverColor(page, UIColor.blueColor);
+        CheckPixel blue = checkPixel(checkRender(heading), CGPointMake(12,12));
+        HARNESS_CHECK(blue.b > .9 && blue.r < .1 && blue.a > .99);
+        UIView *insetPage = box(root.view, UIView.class, CGRectMake(0,H/2,W,H/2), nil);
+        static char cornerKey;
+        UIView *corner = SGRPinnedMore(insetPage, &cornerKey, follow);
+        HARNESS_CHECK(CGRectContainsRect(insetPage.bounds, corner.frame));
+        insetPage.frame = root.view.bounds;
+        SGRPinnedMore(insetPage, &cornerKey, follow);
+        HARNESS_CHECK(corner.frame.origin.y == root.view.window.safeAreaInsets.top);
+        NSLog(@"[harness] PASS show controls, pinned filter and inset page");
+        exit(0);
+    });
+
+>>>>>>> 85210b6fb039a6ea04e9445d83a56e1264d63ab3
     // `verify-badge`: a row that draws its explicit badge again after the title keeps that picture while the
     // source badge looks the same, and draws it anew for a size, appearance or badge change and after reuse; reused
     // for a row with no badge it has none. Exits nonzero on failure.
@@ -1266,7 +1715,10 @@ static NSString *trailingLabel(UIView *root) {
     BOOL square = [veil isEqualToString:@"veil-card"];
     if (veil)
         veilRun(root.view, @"album", veil, NO, !square, 2.5,
-                square ? ^UIView *(UIView *hero) { return veilFind(hero.subviews.firstObject, @"UIImageView"); } : nil,
+                ^UIView *(UIView *hero) {
+                    UIView *content = [hero valueForKey:@"content"];
+                    return square ? [hero valueForKey:@"picture"] : content.subviews.firstObject;
+                },
                 ^(CGFloat d) { scroll.contentOffset = CGPointMake(0, d); });
     return YES;
 }
