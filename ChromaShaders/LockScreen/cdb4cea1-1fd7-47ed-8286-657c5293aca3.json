@@ -1,0 +1,18 @@
+{
+  "style": {
+    "id": "cdb4cea1-1fd7-47ed-8286-657c5293aca3",
+    "name": "Elif POLAT",
+    "author": "listener-c42731",
+    "css": ".card{display:flex;flex-direction:column;align-items:center;gap:2cqw;padding:calc(var(--safe-top) + 56cqw) 10cqw 0;text-align:center;background:#0e0e0e}.card::after{content:\"\";position:absolute;z-index:1;left:25cqw;top:calc(var(--safe-top) + 4cqw);width:50cqw;height:50cqw;border-radius:50%;background:repeating-radial-gradient(circle,#151515 0 .6cqw,#222 .6cqw 1cqw)}.bg{inset:auto;z-index:2;left:40.5cqw;top:calc(var(--safe-top) + 19.5cqw);width:19cqw;height:19cqw;border-radius:50%}.line{font:italic calc(8cqw * var(--fit))/1.05 \"Instrument Serif\",serif;text-wrap:balance}.next{font:4.6cqw/1.25 \"Instrument Serif\",serif;opacity:.45}.prev,.tr,.meta{display:none}",
+    "template": null,
+    "fonts": [
+      "Instrument Serif"
+    ],
+    "engine": 1,
+    "versionId": "cea9a58a-5c7b-4bfa-9333-0b3dba7c540f",
+    "version": 1,
+    "favourites": 4,
+    "favourite": false,
+    "publishedAt": "2026-10-31T12:05:46Z"
+  }
+}

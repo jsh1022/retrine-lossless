@@ -1,0 +1,18 @@
+{
+  "style": {
+    "id": "07fd17e2-580b-4719-98d8-6cb6341c73f0",
+    "name": "Receipt",
+    "author": "Darkk",
+    "css": ".bg{background:#26241f}.card{display:flex;flex-direction:column;gap:2.4cqw;padding:calc(var(--safe-top) + 9cqw) 15cqw 0;color:#1d1b18;font:4cqw/1.45 \"Space Mono\",monospace;text-transform:uppercase}.card::before{content:\"\";position:absolute;z-index:1;left:8cqw;right:8cqw;top:calc(var(--safe-top) + 3cqw);bottom:calc(var(--safe-bottom) - 2cqw);background:#f3efe6}.meta{padding-bottom:2.4cqw;border-bottom:.5cqw dashed}.meta .artist::before{content:\" / \"}.prev::before,.line::before,.next::before{content:attr(data-time) \"  \";opacity:.5}.line{font-weight:700}.next{opacity:.45}.tr{display:none}.card::after{content:\"#\" attr(data-index) \" of \" attr(data-count);position:relative;z-index:2;margin-top:2cqw;text-align:center;opacity:.5}",
+    "template": null,
+    "fonts": [
+      "Space Mono"
+    ],
+    "engine": 1,
+    "versionId": "1c5caca2-aee7-45d2-8968-c5ed96e710fa",
+    "version": 1,
+    "favourites": 7,
+    "favourite": false,
+    "publishedAt": "2026-10-14T11:27:55Z"
+  }
+}

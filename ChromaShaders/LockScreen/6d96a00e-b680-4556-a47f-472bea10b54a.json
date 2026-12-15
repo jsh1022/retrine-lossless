@@ -1,0 +1,18 @@
+{
+  "style": {
+    "id": "6d96a00e-b680-4556-a47f-472bea10b54a",
+    "name": "Starburst",
+    "author": "Darkk",
+    "css": ".card{display:flex;flex-direction:column;align-items:center;text-align:center;gap:2cqw;padding:calc(var(--safe-top) + 58cqw) 8cqw 0}.card::before{content:\"\";position:absolute;inset:-10cqw;z-index:0;background:var(--cover) center / cover;filter:blur(8cqw) brightness(.5) saturate(1.3)}.bg{inset:auto;z-index:1;left:23cqw;top:calc(var(--safe-top) + 3cqw);width:54cqw;height:54cqw;rotate:8deg;clip-path:polygon(100% 50%,89.6% 60.6%,93.3% 75%,79% 79%,75% 93.3%,60.6% 89.6%,50% 100%,39.4% 89.6%,25% 93.3%,21% 79%,6.7% 75%,10.4% 60.6%,0 50%,10.4% 39.4%,6.7% 25%,21% 21%,25% 6.7%,39.4% 10.4%,50% 0,60.6% 10.4%,75% 6.7%,79% 21%,93.3% 25%,89.6% 39.4%)}.line{font:800 calc(6.8cqw * var(--fit))/1.08 \"Geist\",sans-serif;letter-spacing:-.2cqw;text-wrap:balance}.next{font:600 4.4cqw/1.25 \"Geist\",sans-serif;opacity:.5}.prev,.tr,.meta{display:none}",
+    "template": null,
+    "fonts": [
+      "Geist"
+    ],
+    "engine": 1,
+    "versionId": "b8780b35-0ed8-4c8f-83fb-3d1945ff1971",
+    "version": 1,
+    "favourites": 0,
+    "favourite": false,
+    "publishedAt": "2026-10-14T11:31:29Z"
+  }
+}

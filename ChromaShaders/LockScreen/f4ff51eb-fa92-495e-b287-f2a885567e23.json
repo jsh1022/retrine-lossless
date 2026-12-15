@@ -1,0 +1,18 @@
+{
+  "style": {
+    "id": "f4ff51eb-fa92-495e-b287-f2a885567e23",
+    "name": "Print",
+    "author": "Darkk",
+    "css": ".card{background:#f1e9db;display:flex;flex-direction:column;justify-content:flex-end;align-items:flex-start;padding:var(--safe-top) 6cqw var(--safe-bottom)}.bg{filter:grayscale(1) contrast(1.8) brightness(.9);mask:radial-gradient(circle,#000 0 42%,transparent 48%) 0 0 / 2.4cqw 2.4cqw}.line{font:900 calc(8cqw * var(--fit))/1.32 \"Playfair Display\",serif;color:#f1e9db}.w{background:#111;padding:0 1.2cqw;box-decoration-break:clone}.meta{position:absolute;top:calc(var(--safe-top) + 2cqw);left:6cqw;padding:.8cqw 2cqw;background:#e24b4a;font:700 3.2cqw system-ui;text-transform:uppercase;letter-spacing:.4cqw}.meta .artist,.prev,.next,.tr{display:none}",
+    "template": null,
+    "fonts": [
+      "Playfair Display"
+    ],
+    "engine": 1,
+    "versionId": "7c479c31-eb37-4b72-aaab-ddade8cd984e",
+    "version": 1,
+    "favourites": 1,
+    "favourite": false,
+    "publishedAt": "2026-10-14T11:30:38Z"
+  }
+}

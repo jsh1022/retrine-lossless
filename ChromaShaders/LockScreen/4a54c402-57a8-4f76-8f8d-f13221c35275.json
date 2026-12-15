@@ -1,0 +1,18 @@
+{
+  "style": {
+    "id": "4a54c402-57a8-4f76-8f8d-f13221c35275",
+    "name": "Stickers",
+    "author": "Darkk",
+    "css": ".bg{filter:saturate(1.4)}.card{display:flex;align-items:center;padding:var(--safe-top) 6cqw var(--safe-bottom)}.line{width:100%;display:flex;flex-wrap:wrap;justify-content:center;gap:3cqw 1.5cqw;font:800 calc(8.5cqw * var(--fit))/1 \"Syne\",sans-serif;text-transform:lowercase}.w{padding:1.6cqw 3cqw 2.2cqw;background:#fff;color:#111;rotate:3deg}.w:nth-child(3n+1){background:var(--accent);rotate:-5deg}.w:nth-child(3n){background:#111;color:#fff;rotate:-2deg}.prev,.next,.tr,.meta{display:none}",
+    "template": null,
+    "fonts": [
+      "Syne"
+    ],
+    "engine": 1,
+    "versionId": "f9e2229c-655c-48ed-b349-50a8c781910d",
+    "version": 1,
+    "favourites": 8,
+    "favourite": false,
+    "publishedAt": "2026-10-14T11:28:00Z"
+  }
+}

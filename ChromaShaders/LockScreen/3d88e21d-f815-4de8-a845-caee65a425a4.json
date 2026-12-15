@@ -1,0 +1,18 @@
+{
+  "style": {
+    "id": "3d88e21d-f815-4de8-a845-caee65a425a4",
+    "name": "Line number",
+    "author": "Darkk",
+    "css": ".bg{background:#f2efe8}.card{padding:calc(var(--safe-top) + 44cqw) 8cqw 0;color:#111;font:600 calc(7cqw * var(--fit))/1.12 \"Geist\",sans-serif;letter-spacing:-.2cqw}.card::before{content:attr(data-index);position:absolute;z-index:1;left:5cqw;top:calc(var(--safe-top) - 2cqw);font:900 44cqw/1 \"Geist\",sans-serif;letter-spacing:-3cqw;color:var(--accent)}.next{margin-top:3cqw;font-size:4.4cqw;opacity:.4}.meta{position:absolute;left:8cqw;right:8cqw;bottom:calc(var(--safe-bottom) - 3cqw);height:.8cqw;font-size:0;background:rgba(0,0,0,.1)}.meta::after{content:\"\";position:absolute;inset:0;right:calc((1 - var(--progress)) * 100%);background:#111}.prev,.tr{display:none}",
+    "template": null,
+    "fonts": [
+      "Geist"
+    ],
+    "engine": 1,
+    "versionId": "ac5be6dc-3bd6-4ac7-8c9f-bfcc01f6207a",
+    "version": 1,
+    "favourites": 3,
+    "favourite": false,
+    "publishedAt": "2026-10-14T11:29:02Z"
+  }
+}

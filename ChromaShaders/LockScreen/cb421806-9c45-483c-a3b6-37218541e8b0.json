@@ -1,0 +1,18 @@
+{
+  "style": {
+    "id": "cb421806-9c45-483c-a3b6-37218541e8b0",
+    "name": "Tiles",
+    "author": "Darkk",
+    "css": ".card{background:#0b0b0d;display:flex;flex-direction:column;justify-content:flex-end;gap:2cqw;padding:0 6cqw var(--safe-bottom)}.bg,.card::after{inset:auto;left:6cqw;top:calc(var(--safe-top) + 2cqw);width:88cqw;height:50cqw}.card::after{content:\"\";position:absolute;z-index:1;background:repeating-linear-gradient(90deg,transparent 0 20cqw,#0b0b0d 0 22.67cqw),repeating-linear-gradient(transparent 0 15cqw,#0b0b0d 0 17.5cqw)}.line{font:700 calc(6.6cqw * var(--fit))/1.1 \"Geist\",sans-serif;letter-spacing:-.2cqw}.next{font:600 4.4cqw/1.25 \"Geist\",sans-serif;opacity:.45}.prev,.tr,.meta{display:none}",
+    "template": null,
+    "fonts": [
+      "Geist"
+    ],
+    "engine": 1,
+    "versionId": "0fb90734-6871-426d-9fc8-86d33d5f3e73",
+    "version": 1,
+    "favourites": 3,
+    "favourite": false,
+    "publishedAt": "2026-10-14T11:30:29Z"
+  }
+}

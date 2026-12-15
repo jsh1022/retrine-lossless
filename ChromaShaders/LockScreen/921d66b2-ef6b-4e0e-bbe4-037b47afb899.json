@@ -1,0 +1,18 @@
+{
+  "style": {
+    "id": "921d66b2-ef6b-4e0e-bbe4-037b47afb899",
+    "name": "Polaroid",
+    "author": "Darkk",
+    "css": ".card{background:#2a2420}.card::before{content:\"\";position:absolute;z-index:1;left:18cqw;top:calc(var(--safe-top) + 3cqw);width:64cqw;height:78cqw;background:#f6f3ec;rotate:-4deg;box-shadow:0 2cqw 6cqw rgba(0,0,0,.5)}.bg{inset:auto;z-index:2;left:22cqw;top:calc(var(--safe-top) + 7cqw);width:56cqw;height:56cqw;rotate:-4deg;transform-origin:28cqw 35cqw;filter:sepia(.3) contrast(1.05) saturate(1.2)}.line{position:absolute;left:22cqw;top:calc(var(--safe-top) + 65cqw);width:56cqw;rotate:-4deg;transform-origin:28cqw -23cqw;font:500 calc(6cqw * var(--fit))/1.05 \"Caveat\",cursive;color:#2b2a33;text-align:center}.card::after{content:\"\";position:absolute;z-index:3;left:40cqw;top:var(--safe-top);width:20cqw;height:6cqw;background:rgba(255,248,225,.6);rotate:3deg}.prev,.next,.tr,.meta{display:none}",
+    "template": null,
+    "fonts": [
+      "Caveat"
+    ],
+    "engine": 1,
+    "versionId": "3133be2b-ada5-422a-a994-8753fe52e2ce",
+    "version": 1,
+    "favourites": 3,
+    "favourite": false,
+    "publishedAt": "2026-10-14T11:30:24Z"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "style": {
+    "id": "5e61c82d-6b97-4567-9eda-507356396e74",
+    "name": "Truetone",
+    "author": "listener-1fdc1e",
+    "css": ".card{background:#1b2a6b;display:flex;flex-direction:column;justify-content:flex-end;gap:3cqw;padding:var(--safe-top) 7cqw var(--safe-bottom)}.bg{filter:none;mix-blend-mode:normal}.card::after{content:\"\";position:absolute;inset:0;z-index:1;background:linear-gradient(to top,rgba(0,0,0,.65) 0%,rgba(0,0,0,.25) 45%,transparent 75%)}.line{font:800 calc(8.5cqw * var(--fit))/1.05 \"Geist\",sans-serif;letter-spacing:-.3cqw}.next{font:600 4.6cqw/1.2 \"Geist\",sans-serif;opacity:.55}.prev,.tr,.meta{display:none}",
+    "template": null,
+    "fonts": [
+      "Geist"
+    ],
+    "engine": 1,
+    "versionId": "0d990ccd-1032-40d6-9be7-32c37e9f0700",
+    "version": 1,
+    "favourites": 10,
+    "favourite": false,
+    "publishedAt": "2026-10-25T12:02:11Z"
+  }
+}

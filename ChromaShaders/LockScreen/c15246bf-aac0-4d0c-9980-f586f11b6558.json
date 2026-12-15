@@ -1,0 +1,18 @@
+{
+  "style": {
+    "id": "c15246bf-aac0-4d0c-9980-f586f11b6558",
+    "name": "Poster",
+    "author": "Darkk",
+    "css": ".bg{background:var(--accent)}.card{display:flex;flex-direction:column;justify-content:flex-end;padding:var(--safe-top) 6cqw var(--safe-bottom);color:#16110d}.line{font:700 calc(16cqw * var(--fit))/.92 \"Oswald\",sans-serif;text-transform:uppercase;letter-spacing:-.2cqw}.w:nth-child(even){color:#fff}.meta{order:2;margin-top:4cqw;font:600 3.4cqw/1.2 system-ui;text-transform:uppercase;letter-spacing:.4cqw}.meta .artist::before{content:\" \u2014 \"}.prev,.next,.tr{display:none}.card[data-kind=intro] .line,.card[data-kind=gap] .line{font-size:30cqw}",
+    "template": null,
+    "fonts": [
+      "Oswald"
+    ],
+    "engine": 1,
+    "versionId": "6e573b48-b396-4980-aa28-ddda7450f419",
+    "version": 1,
+    "favourites": 4,
+    "favourite": false,
+    "publishedAt": "2026-10-14T11:27:52Z"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "style": {
+    "id": "a1f57698-821f-41e4-8652-beaa333837c9",
+    "name": "Window",
+    "author": "Darkk",
+    "css": ".card{background:#efe7da;color:#1d1a2e;display:flex;flex-direction:column;align-items:center;padding:calc(var(--safe-top) + 60cqw) 9cqw 0;text-align:center}.bg{inset:auto;left:25cqw;top:calc(var(--safe-top) + 4cqw);width:50cqw;height:52cqw;border-radius:25cqw 25cqw 0 0}.card::before{content:\"\";position:absolute;z-index:1;left:23cqw;top:calc(var(--safe-top) + 2cqw);width:54cqw;height:56cqw;border:.5cqw solid #1d1a2e;border-radius:27cqw 27cqw 0 0}.line{font:italic calc(7.4cqw * var(--fit))/1.08 \"Instrument Serif\",serif;text-wrap:balance}.meta{order:2;margin-top:3cqw;font:600 3cqw system-ui;letter-spacing:.8cqw;text-transform:uppercase;opacity:.6}.meta .artist::before{content:\" \u00b7 \"}.prev,.next,.tr{display:none}",
+    "template": null,
+    "fonts": [
+      "Instrument Serif"
+    ],
+    "engine": 1,
+    "versionId": "565bede6-b5de-46a9-9845-f47c004fa11a",
+    "version": 1,
+    "favourites": 0,
+    "favourite": false,
+    "publishedAt": "2026-10-14T11:31:44Z"
+  }
+}

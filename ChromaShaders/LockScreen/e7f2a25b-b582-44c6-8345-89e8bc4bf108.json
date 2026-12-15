@@ -1,0 +1,18 @@
+{
+  "style": {
+    "id": "e7f2a25b-b582-44c6-8345-89e8bc4bf108",
+    "name": "RGB Split",
+    "author": "Darkk",
+    "css": ".card{background:#000;display:flex;flex-direction:column;justify-content:flex-end;gap:2.5cqw;padding:var(--safe-top) 7cqw var(--safe-bottom)}.bg{background:var(--cover) center / cover #f00;background-blend-mode:multiply}.card::before,.card::after{content:\"\";position:absolute;inset:0;z-index:1;mix-blend-mode:screen}.card::before{background:var(--cover) center / cover #0f0;background-blend-mode:multiply;translate:2.5cqw 0}.card::after{background:var(--cover) center / cover #00f;background-blend-mode:multiply;translate:-2.5cqw 0}.line{font:700 calc(7cqw * var(--fit))/1.1 \"Space Mono\",monospace;text-transform:uppercase;text-shadow:.7cqw 0 rgba(255,0,0,.8),-.7cqw 0 rgba(0,255,255,.8)}.next{font:4.2cqw/1.3 \"Space Mono\",monospace;opacity:.55}.prev,.tr,.meta{display:none}",
+    "template": null,
+    "fonts": [
+      "Space Mono"
+    ],
+    "engine": 1,
+    "versionId": "81d94cbb-c5e1-4b60-ac2e-1ce1911d5385",
+    "version": 1,
+    "favourites": 2,
+    "favourite": false,
+    "publishedAt": "2026-10-14T11:32:14Z"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "style": {
+    "id": "4e51ec44-29cc-4dec-b261-1b0b592290ed",
+    "name": "Cover in letters",
+    "author": "Darkk",
+    "css": ".bg{filter:blur(10cqw) brightness(.3);transform:scale(1.4)}.card{display:flex;flex-direction:column;justify-content:center;padding:var(--safe-top) 6cqw var(--safe-bottom)}.line{font:700 calc(15cqw * var(--fit))/.92 \"Oswald\",sans-serif;text-transform:uppercase;background:var(--cover) center / cover;background-clip:text;color:transparent;filter:brightness(1.4) saturate(1.3)}.meta{order:2;margin-top:3cqw;font:600 3.4cqw system-ui;letter-spacing:.4cqw;text-transform:uppercase;opacity:.7}.meta .artist::before{content:\" \u2014 \"}.prev,.next,.tr{display:none}",
+    "template": null,
+    "fonts": [
+      "Oswald"
+    ],
+    "engine": 1,
+    "versionId": "140f7e17-a150-42ca-9b10-f310f4267b28",
+    "version": 1,
+    "favourites": 15,
+    "favourite": false,
+    "publishedAt": "2026-10-14T11:31:41Z"
+  }
+}

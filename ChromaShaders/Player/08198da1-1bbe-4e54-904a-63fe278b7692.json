@@ -1,0 +1,269 @@
+{
+  "shader": {
+    "id": "08198da1-1bbe-4e54-904a-63fe278b7692",
+    "versionId": "f3b6451d-a042-45ab-9f9e-f1bf339f91df",
+    "version": 2,
+    "name": "Xbox 360",
+    "description": "Xbox 360 blades: silver blades slide behind a green globe, the cover wraps over it and an X power ring burns round it. The bass hammers it all, and a spectrum rides above the playtime bar.",
+    "uses": [
+      "smooth",
+      "layout",
+      "state",
+      "previous",
+      "mips",
+      "params32"
+    ],
+    "fps": 60,
+    "scale": 0.6,
+    "author": "plank",
+    "favourites": 0,
+    "favouritedByMe": false,
+    "mine": false,
+    "hasThumb": true,
+    "thumbTake": 1,
+    "sample": null,
+    "publishedAt": "2026-12-11T02:58:44Z",
+    "updatedAt": "2026-12-11T04:44:50Z",
+    "manifest": {
+      "fps": 60,
+      "name": "Xbox 360",
+      "uses": [
+        "smooth",
+        "layout",
+        "state",
+        "previous",
+        "mips",
+        "params32"
+      ],
+      "scale": 0.6,
+      "params": [
+        {
+          "id": "kick",
+          "max": 2,
+          "min": 0,
+          "slot": 0,
+          "step": 0.05,
+          "type": "float",
+          "group": "Bass",
+          "label": "Bass punch",
+          "default": 1.2
+        },
+        {
+          "id": "shake",
+          "max": 1,
+          "min": 0,
+          "slot": 1,
+          "step": 0.05,
+          "type": "float",
+          "group": "Bass",
+          "label": "Bass shake",
+          "default": 0.3
+        },
+        {
+          "id": "trails",
+          "max": 1,
+          "min": 0,
+          "slot": 2,
+          "step": 0.05,
+          "type": "float",
+          "group": "Bass",
+          "label": "Motion trails",
+          "default": 0.3
+        },
+        {
+          "id": "speed",
+          "max": 2,
+          "min": 0,
+          "slot": 3,
+          "step": 0.05,
+          "type": "float",
+          "group": "Background",
+          "label": "Flow speed",
+          "default": 1
+        },
+        {
+          "id": "blades",
+          "max": 1.5,
+          "min": 0,
+          "slot": 4,
+          "step": 0.05,
+          "type": "float",
+          "group": "Background",
+          "label": "Blade shine",
+          "default": 0.9
+        },
+        {
+          "id": "orb",
+          "max": 2,
+          "min": 0,
+          "slot": 5,
+          "step": 0.05,
+          "type": "float",
+          "group": "Background",
+          "label": "Orb glow",
+          "default": 1
+        },
+        {
+          "id": "particles",
+          "max": 1.5,
+          "min": 0,
+          "slot": 6,
+          "step": 0.05,
+          "type": "float",
+          "group": "Background",
+          "label": "Particles",
+          "default": 1
+        },
+        {
+          "id": "pulse",
+          "max": 1,
+          "min": 0,
+          "slot": 7,
+          "step": 0.05,
+          "type": "float",
+          "group": "Bass",
+          "label": "Bass glow follow",
+          "default": 1
+        },
+        {
+          "id": "globe",
+          "max": 1.2,
+          "min": 0.6,
+          "slot": 8,
+          "step": 0.02,
+          "type": "float",
+          "group": "Globe",
+          "label": "Globe size",
+          "default": 1
+        },
+        {
+          "id": "spiral",
+          "max": 2.5,
+          "min": 0.5,
+          "slot": 9,
+          "step": 0.05,
+          "type": "float",
+          "group": "Globe",
+          "label": "Spiral size",
+          "default": 1
+        },
+        {
+          "id": "ring",
+          "max": 2,
+          "min": 0,
+          "slot": 10,
+          "step": 0.05,
+          "type": "float",
+          "group": "Globe",
+          "label": "X ring",
+          "default": 1
+        },
+        {
+          "id": "glow",
+          "max": 2,
+          "min": 0,
+          "slot": 11,
+          "step": 0.05,
+          "type": "float",
+          "group": "Globe",
+          "label": "Glow",
+          "default": 1
+        },
+        {
+          "id": "viz",
+          "max": 2,
+          "min": 0,
+          "slot": 12,
+          "step": 0.05,
+          "type": "float",
+          "group": "Spectrum",
+          "label": "Spectrum",
+          "default": 1.15
+        },
+        {
+          "id": "vizHeight",
+          "max": 2,
+          "min": 0.5,
+          "slot": 13,
+          "step": 0.05,
+          "type": "float",
+          "group": "Spectrum",
+          "label": "Spectrum height",
+          "default": 1
+        },
+        {
+          "id": "ghost",
+          "max": 1,
+          "min": 0,
+          "slot": 14,
+          "step": 0.05,
+          "type": "float",
+          "group": "Spectrum",
+          "label": "Spectrum ghost",
+          "default": 0
+        },
+        {
+          "id": "brightness",
+          "max": 2,
+          "min": 0,
+          "slot": 15,
+          "step": 0.05,
+          "type": "float",
+          "group": "Finish",
+          "label": "Brightness",
+          "default": 1
+        },
+        {
+          "id": "grain",
+          "max": 1,
+          "min": 0,
+          "slot": 16,
+          "step": 0.05,
+          "type": "float",
+          "group": "Finish",
+          "label": "Grain",
+          "default": 0.5
+        },
+        {
+          "id": "coverColor",
+          "max": 1,
+          "min": 0,
+          "slot": 17,
+          "step": 0.05,
+          "type": "float",
+          "group": "Colour",
+          "label": "Copy cover colours",
+          "default": 0
+        },
+        {
+          "id": "tint",
+          "slot": 18,
+          "type": "color",
+          "group": "Colour",
+          "label": "Xbox green",
+          "default": "#7dff3a"
+        },
+        {
+          "id": "accent",
+          "slot": 21,
+          "type": "color",
+          "group": "Colour",
+          "label": "Highlight colour",
+          "default": "#ffffff"
+        },
+        {
+          "id": "bg",
+          "slot": 24,
+          "type": "color",
+          "group": "Colour",
+          "label": "Backdrop colour",
+          "default": "#0a110c"
+        }
+      ],
+      "contract": 1,
+      "description": "Xbox 360 blades: silver blades slide behind a green globe, the cover wraps over it and an X power ring burns round it. The bass hammers it all, and a spectrum rides above the playtime bar."
+    },
+    "naga": "30.0.1",
+    "msl": "// language: metal2.4\n#include <metal_stdlib>\n#include <simd/simd.h>\n\nusing metal::uint;\nstruct DefaultConstructible {\n    template<typename T>\n    operator T() && {\n        return T {};\n    }\n};\n\nstruct type_4 {\n    metal::float4 inner[3];\n};\nstruct type_5 {\n    metal::float4 inner[4];\n};\nstruct type_6 {\n    metal::float4 inner[96];\n};\nstruct type_7 {\n    metal::float4 inner[32];\n};\nstruct type_8 {\n    metal::float4 inner[8];\n};\nstruct type_11 {\n    metal::float4 inner[2];\n};\nstruct ChromaFrame {\n    metal::float2 resolution;\n    metal::float2 focus;\n    float focusRadius;\n    float time;\n    float deltaTime;\n    uint frameIndex;\n    float motion;\n    float level;\n    float bass;\n    float mid;\n    float treble;\n    float beat;\n    float beatCount;\n    float bpm;\n    float energy;\n    float brightness;\n    float position;\n    float duration;\n    float progress;\n    float playing;\n    float sinceTrackChange;\n    float trackSeed;\n    metal::float2 tilt;\n    float clipReady;\n    float textReady;\n    metal::float4 textAspect;\n    metal::float4 color0_;\n    metal::float4 color1_;\n    metal::float4 color2_;\n    metal::float4 accent;\n    type_4 key;\n    type_5 paramSlots;\n    float lyricsReady;\n    float lyricsTiming;\n    float lyricIndex;\n    float lyricCount;\n    type_5 lyricLines;\n    type_6 lyricWords;\n    metal::float4 safeArea;\n    float isTablet;\n    float aspectRatio;\n    float pixelsPerPoint;\n    float landscape;\n    type_5 paramSlotsMore;\n    type_5 touches;\n    type_5 touchTimes;\n    metal::float4 tap;\n    float touchCount;\n    float touchDown;\n    float sinceTouch;\n    float pinch;\n    type_7 elementRects;\n    type_7 elementStates;\n    metal::float2 tiltSmooth;\n    float levelSmooth;\n    float bassSmooth;\n    type_8 labelRects;\n    type_8 labelSizes;\n    float tapCount;\n    float downCount;\n    float upCount;\n    int tapElement;\n    float newTaps;\n    float newDowns;\n    float newUps;\n    int downElement;\n    metal::int4 touchElements;\n    type_11 labelChars;\n};\nstruct ChromaParams {\n    float kick;\n    float shake;\n    float trails;\n    float speed;\n    float blades;\n    float orb;\n    float particles;\n    float pulse;\n    float globe;\n    float spiral;\n    float ring;\n    float glow;\n    float viz;\n    float vizHeight;\n    float ghost;\n    float brightness;\n    float grain;\n    float coverColor;\n    char _pad18[8];\n    metal::float3 tint;\n    metal::float3 accent;\n    metal::float3 bg;\n};\n\nint naga_f2i32(float value) {\n    return static_cast<int>(metal::clamp(value, -2147483600.0, 2147483500.0));\n}\n\nfloat chromaSpectrum(\n    float x,\n    metal::texture2d<float, metal::access::sample> chromaSoundTexture\n) {\n    float p_3 = metal::clamp(x, 0.0, 1.0) * 127.0;\n    int i_2 = metal::min(naga_f2i32(p_3), 126);\n    metal::int2 _e11 = metal::int2(i_2, 0);\n    metal::float4 _e13 = (uint(0) < chromaSoundTexture.get_num_mip_levels() && metal::all(metal::uint2(_e11) < metal::uint2(chromaSoundTexture.get_width(0), chromaSoundTexture.get_height(0))) ? chromaSoundTexture.read(metal::uint2(_e11), 0): DefaultConstructible());\n    float a = _e13.x;\n    metal::int2 _e19 = metal::int2(as_type<int>(as_type<uint>(i_2) + as_type<uint>(1)), 0);\n    metal::float4 _e21 = (uint(0) < chromaSoundTexture.get_num_mip_levels() && metal::all(metal::uint2(_e19) < metal::uint2(chromaSoundTexture.get_width(0), chromaSoundTexture.get_height(0))) ? chromaSoundTexture.read(metal::uint2(_e19), 0): DefaultConstructible());\n    float b = _e21.x;\n    return metal::mix(a, b, p_3 - static_cast<float>(i_2));\n}\n\nfloat chromaWave(\n    float x_1,\n    metal::texture2d<float, metal::access::sample> chromaSoundTexture\n) {\n    float p_4 = metal::clamp(x_1, 0.0, 1.0) * 255.0;\n    int i_3 = metal::min(naga_f2i32(p_4), 254);\n    metal::int2 _e11 = metal::int2(i_3, 1);\n    metal::float4 _e13 = (uint(0) < chromaSoundTexture.get_num_mip_levels() && metal::all(metal::uint2(_e11) < metal::uint2(chromaSoundTexture.get_width(0), chromaSoundTexture.get_height(0))) ? chromaSoundTexture.read(metal::uint2(_e11), 0): DefaultConstructible());\n    float a_1 = _e13.x;\n    metal::int2 _e19 = metal::int2(as_type<int>(as_type<uint>(i_3) + as_type<uint>(1)), 1);\n    metal::float4 _e21 = (uint(0) < chromaSoundTexture.get_num_mip_levels() && metal::all(metal::uint2(_e19) < metal::uint2(chromaSoundTexture.get_width(0), chromaSoundTexture.get_height(0))) ? chromaSoundTexture.read(metal::uint2(_e19), 0): DefaultConstructible());\n    float b_1 = _e21.x;\n    return metal::mix(a_1, b_1, p_4 - static_cast<float>(i_3));\n}\n\nmetal::float2 chromaPoint(\n    metal::float2 uv,\n    constant ChromaFrame& frame\n) {\n    metal::float2 _e3 = frame.focus;\n    metal::float2 _e7 = frame.resolution;\n    float _e12 = frame.resolution.x;\n    float _e16 = frame.resolution.y;\n    return ((uv - _e3) * _e7) / metal::float2(0.5 * metal::min(_e12, _e16));\n}\n\nfloat chromaPixel(\n    constant ChromaFrame& frame\n) {\n    float _e3 = frame.resolution.x;\n    float _e7 = frame.resolution.y;\n    return 2.0 / metal::min(_e3, _e7);\n}\n\nmetal::float4 chromaCover(\n    metal::float2 uv_1,\n    metal::sampler chromaSampler,\n    metal::texture2d<float, metal::access::sample> chromaCoverTexture\n) {\n    metal::float4 _e9 = chromaCoverTexture.sample(chromaSampler, metal::float2(uv_1.x, 1.0 - uv_1.y), metal::level(0.0));\n    return _e9;\n}\n\nmetal::float4 chromaCoverBlur(\n    metal::float2 uv_2,\n    float blur,\n    metal::sampler chromaSampler,\n    metal::texture2d<float, metal::access::sample> chromaCoverTexture\n) {\n    float level = metal::clamp(blur, 0.0, 1.0) * static_cast<float>(chromaCoverTexture.get_num_mip_levels() - 1u);\n    metal::float4 _e18 = chromaCoverTexture.sample(chromaSampler, metal::float2(uv_2.x, 1.0 - uv_2.y), metal::level(level));\n    return _e18;\n}\n\nmetal::float4 chromaClip(\n    metal::float2 uv_3,\n    metal::sampler chromaSampler,\n    metal::texture2d<float, metal::access::sample> chromaClipTexture\n) {\n    metal::float4 _e9 = chromaClipTexture.sample(chromaSampler, metal::float2(uv_3.x, 1.0 - uv_3.y), metal::level(0.0));\n    return _e9;\n}\n\nmetal::float4 chromaArtwork(\n    metal::float2 uv_4,\n    constant ChromaFrame& frame,\n    metal::sampler chromaSampler,\n    metal::texture2d<float, metal::access::sample> chromaCoverTexture,\n    metal::texture2d<float, metal::access::sample> chromaClipTexture\n) {\n    metal::float2 size = static_cast<metal::float2>(metal::uint2(chromaClipTexture.get_width(), chromaClipTexture.get_height()));\n    metal::float2 square = (((uv_4 - metal::float2(0.5)) * metal::min(size.x, size.y)) / size) + metal::float2(0.5);\n    metal::float4 _e15 = chromaCover(uv_4, chromaSampler, chromaCoverTexture);\n    metal::float4 _e16 = chromaClip(square, chromaSampler, chromaClipTexture);\n    float _e19 = frame.clipReady;\n    return metal::mix(_e15, _e16, _e19);\n}\n\nfloat chromaText(\n    metal::float2 p,\n    int row,\n    constant ChromaFrame& frame,\n    metal::sampler chromaSampler,\n    metal::texture2d<float, metal::access::sample> chromaTextTexture\n) {\n    bool local = {};\n    bool local_1 = {};\n    bool local_2 = {};\n    int r = metal::clamp(row, 0, 2);\n    metal::float2 size_1 = static_cast<metal::float2>(metal::uint2(chromaTextTexture.get_width(), chromaTextTexture.get_height()));\n    float height = size_1.y / 3.0;\n    float top = static_cast<float>(r) * height;\n    float y = metal::clamp(top + ((1.0 - p.y) * height), top + 0.5, (top + height) - 0.5);\n    metal::float4 _e34 = chromaTextTexture.sample(chromaSampler, metal::float2((p.x * height) / size_1.x, y / size_1.y), metal::level(0.0));\n    float coverage = _e34.x;\n    if (p.x >= 0.0) {\n        float _e45 = uint(r) < 4 ? frame.textAspect[r] : DefaultConstructible();\n        local = p.x <= _e45;\n    } else {\n        local = false;\n    }\n    bool _e48 = local;\n    if (_e48) {\n        local_1 = p.y >= 0.0;\n    } else {\n        local_1 = false;\n    }\n    bool _e55 = local_1;\n    if (_e55) {\n        local_2 = p.y <= 1.0;\n    } else {\n        local_2 = false;\n    }\n    bool inside = local_2;\n    return inside ? coverage : 0.0;\n}\n\nmetal::float4 chromaPrevious(\n    metal::float2 uv_5,\n    metal::sampler chromaSampler,\n    metal::texture2d<float, metal::access::sample> chromaPreviousTexture\n) {\n    metal::float4 _e9 = chromaPreviousTexture.sample(chromaSampler, metal::float2(uv_5.x, 1.0 - uv_5.y), metal::level(0.0));\n    return _e9;\n}\n\nint naga_mod(int lhs, int rhs) {\n    int divisor = metal::select(rhs, 1, (lhs == (-2147483647 - 1) & rhs == -1) | (rhs == 0));\n    return lhs - (lhs / divisor) * divisor;\n}\n\nint naga_div(int lhs, int rhs) {\n    return lhs / metal::select(rhs, 1, (lhs == (-2147483647 - 1) & rhs == -1) | (rhs == 0));\n}\n\nfloat chromaKey(\n    int i,\n    constant ChromaFrame& frame\n) {\n    int k = naga_mod(as_type<int>(as_type<uint>(naga_mod(i, 12)) + as_type<uint>(12)), 12);\n    int _e10 = naga_div(k, 4);\n    int _e13 = naga_mod(k, 4);\n    float _e15 = uint(_e13) < 4 && uint(_e10) < 3 ? frame.key.inner[_e10][_e13] : DefaultConstructible();\n    return _e15;\n}\n\nfloat chromaParam(\n    int i_1,\n    constant ChromaFrame& frame\n) {\n    if (i_1 >= 16) {\n        int m = as_type<int>(as_type<uint>(metal::min(i_1, 31)) - as_type<uint>(16));\n        int _e10 = naga_div(m, 4);\n        int _e13 = naga_mod(m, 4);\n        float _e15 = uint(_e13) < 4 && uint(_e10) < 4 ? frame.paramSlotsMore.inner[_e10][_e13] : DefaultConstructible();\n        return _e15;\n    }\n    int k_1 = metal::clamp(i_1, 0, 15);\n    int _e22 = naga_div(k_1, 4);\n    int _e25 = naga_mod(k_1, 4);\n    float _e27 = uint(_e25) < 4 && uint(_e22) < 4 ? frame.paramSlots.inner[_e22][_e25] : DefaultConstructible();\n    return _e27;\n}\n\nmetal::float4 chromaElement(\n    int id_1,\n    constant ChromaFrame& frame\n) {\n    int _e5 = metal::clamp(id_1, 0, 31);\n    metal::float4 _e7 = uint(_e5) < 32 ? frame.elementRects.inner[_e5] : DefaultConstructible();\n    return _e7;\n}\n\nmetal::float4 chromaElementState(\n    int id_2,\n    constant ChromaFrame& frame\n) {\n    int _e5 = metal::clamp(id_2, 0, 31);\n    metal::float4 _e7 = uint(_e5) < 32 ? frame.elementStates.inner[_e5] : DefaultConstructible();\n    return _e7;\n}\n\nfloat chromaElementSdf(\n    metal::float2 uv_6,\n    int id_3,\n    float radius,\n    constant ChromaFrame& frame\n) {\n    bool local_3 = {};\n    metal::float4 _e3 = chromaElement(id_3, frame);\n    if (!((_e3.z <= 0.0))) {\n        local_3 = _e3.w <= 0.0;\n    } else {\n        local_3 = true;\n    }\n    bool _e14 = local_3;\n    if (_e14) {\n        return 10000.0;\n    }\n    metal::float2 _e18 = frame.resolution;\n    float _e22 = frame.resolution.x;\n    float _e26 = frame.resolution.y;\n    metal::float2 toPoint = _e18 / metal::float2(0.5 * metal::min(_e22, _e26));\n    metal::float2 extent = (0.5 * _e3.zw) * toPoint;\n    metal::float2 p_5 = ((uv_6 - _e3.xy) - (0.5 * _e3.zw)) * toPoint;\n    float r_1 = metal::clamp(radius, 0.0, metal::min(extent.x, extent.y));\n    metal::float2 q_1 = (metal::abs(p_5) - extent) + metal::float2(r_1);\n    return (metal::length(metal::max(q_1, metal::float2(0.0))) + metal::min(metal::max(q_1.x, q_1.y), 0.0)) - r_1;\n}\n\nfloat chromaInside(\n    metal::float2 uv_7,\n    int id_4,\n    constant ChromaFrame& frame\n) {\n    bool local_4 = {};\n    bool local_5 = {};\n    bool local_6 = {};\n    metal::float4 _e2 = chromaElement(id_4, frame);\n    if (_e2.z > 0.0) {\n        local_4 = _e2.w > 0.0;\n    } else {\n        local_4 = false;\n    }\n    bool _e12 = local_4;\n    if (_e12) {\n        local_5 = metal::all(uv_7 >= _e2.xy);\n    } else {\n        local_5 = false;\n    }\n    bool _e19 = local_5;\n    if (_e19) {\n        local_6 = metal::all(uv_7 <= (_e2.xy + _e2.zw));\n    } else {\n        local_6 = false;\n    }\n    bool inside_1 = local_6;\n    return inside_1 ? 1.0 : 0.0;\n}\n\nmetal::float2 chromaElementUv(\n    metal::float2 uv_8,\n    int id_5,\n    constant ChromaFrame& frame\n) {\n    metal::float4 _e2 = chromaElement(id_5, frame);\n    return (uv_8 - _e2.xy) / metal::max(_e2.zw, metal::float2(0.000001));\n}\n\nmetal::float4 chromaState(\n    uint slot,\n    metal::texture2d<float, metal::access::sample> chromaStateTexture\n) {\n    metal::int2 _e6 = metal::int2(static_cast<int>(metal::min(slot, 15u)), 0);\n    metal::float4 _e8 = (uint(0) < chromaStateTexture.get_num_mip_levels() && metal::all(metal::uint2(_e6) < metal::uint2(chromaStateTexture.get_width(0), chromaStateTexture.get_height(0))) ? chromaStateTexture.read(metal::uint2(_e6), 0): DefaultConstructible());\n    return _e8;\n}\n\nfloat chromaHash(\n    metal::float2 q\n) {\n    metal::float2 p_1 = {};\n    p_1 = metal::fract(q * metal::float2(123.34, 456.21));\n    metal::float2 _e7 = p_1;\n    metal::float2 _e8 = p_1;\n    metal::float2 _e9 = p_1;\n    p_1 = _e7 + metal::float2(metal::dot(_e8, _e9 + metal::float2(45.32)));\n    float _e17 = p_1.x;\n    float _e19 = p_1.y;\n    return metal::fract(_e17 * _e19);\n}\n\nfloat chromaNoise(\n    metal::float2 p_2\n) {\n    metal::float2 i_4 = metal::floor(p_2);\n    metal::float2 u = metal::fract(p_2);\n    metal::float2 w = (u * u) * (metal::float2(3.0) - (2.0 * u));\n    float _e10 = chromaHash(i_4);\n    float _e15 = chromaHash(i_4 + metal::float2(1.0, 0.0));\n    float _e20 = chromaHash(i_4 + metal::float2(0.0, 1.0));\n    float _e25 = chromaHash(i_4 + metal::float2(1.0, 1.0));\n    return metal::mix(metal::mix(_e10, _e15, w.x), metal::mix(_e20, _e25, w.x), w.y);\n}\n\nChromaParams chromaReadParams(\n    constant ChromaFrame& frame\n) {\n    float _e4 = frame.paramSlots.inner[0].x;\n    float _e9 = frame.paramSlots.inner[0].y;\n    float _e14 = frame.paramSlots.inner[0].z;\n    float _e19 = frame.paramSlots.inner[0].w;\n    float _e24 = frame.paramSlots.inner[1].x;\n    float _e29 = frame.paramSlots.inner[1].y;\n    float _e34 = frame.paramSlots.inner[1].z;\n    float _e39 = frame.paramSlots.inner[1].w;\n    float _e44 = frame.paramSlots.inner[2].x;\n    float _e49 = frame.paramSlots.inner[2].y;\n    float _e54 = frame.paramSlots.inner[2].z;\n    float _e59 = frame.paramSlots.inner[2].w;\n    float _e64 = frame.paramSlots.inner[3].x;\n    float _e69 = frame.paramSlots.inner[3].y;\n    float _e74 = frame.paramSlots.inner[3].z;\n    float _e79 = frame.paramSlots.inner[3].w;\n    float _e84 = frame.paramSlotsMore.inner[0].x;\n    float _e89 = frame.paramSlotsMore.inner[0].y;\n    float _e94 = frame.paramSlotsMore.inner[0].z;\n    float _e99 = frame.paramSlotsMore.inner[0].w;\n    float _e104 = frame.paramSlotsMore.inner[1].x;\n    float _e110 = frame.paramSlotsMore.inner[1].y;\n    float _e115 = frame.paramSlotsMore.inner[1].z;\n    float _e120 = frame.paramSlotsMore.inner[1].w;\n    float _e126 = frame.paramSlotsMore.inner[2].x;\n    float _e131 = frame.paramSlotsMore.inner[2].y;\n    float _e136 = frame.paramSlotsMore.inner[2].z;\n    return ChromaParams {_e4, _e9, _e14, _e19, _e24, _e29, _e34, _e39, _e44, _e49, _e54, _e59, _e64, _e69, _e74, _e79, _e84, _e89, {}, metal::float3(_e94, _e99, _e104), metal::float3(_e110, _e115, _e120), metal::float3(_e126, _e131, _e136)};\n}\n\nfloat Z(\n    metal::float2 G\n) {\n    metal::float3 W = {};\n    W = metal::fract(static_cast<metal::float3>(G.xyx) * 0.1031);\n    metal::float3 _e7 = W;\n    metal::float3 _e8 = W;\n    metal::float3 _e9 = W;\n    W = _e7 + metal::float3(metal::dot(_e8, _e9.yzx + metal::float3(33.33)));\n    float _e18 = W.x;\n    float _e20 = W.y;\n    float _e23 = W.z;\n    return metal::fract((_e18 + _e20) * _e23);\n}\n\nfloat l(\n    constant ChromaFrame& frame\n) {\n    float _e3 = frame.resolution.x;\n    float _e7 = frame.resolution.y;\n    return _e3 / metal::max(_e7, 1.0);\n}\n\nfloat o(\n    thread ChromaParams& params\n) {\n    float _e2 = params.globe;\n    return metal::clamp(_e2, 0.5, 1.8);\n}\n\nfloat E(\n    thread ChromaParams& params\n) {\n    float _e2 = params.glow;\n    return metal::clamp(_e2, 0.0, 2.0);\n}\n\nfloat O(\n    constant ChromaFrame& frame\n) {\n    metal::float4 A = frame.elementRects.inner[0];\n    float _e5 = l(frame);\n    return metal::max(metal::min(A.z * _e5, A.w) * 0.5, 0.001);\n}\n\nfloat h(\n    float C,\n    constant ChromaFrame& frame,\n    thread ChromaParams& params\n) {\n    float _e1 = O(frame);\n    float _e2 = o(params);\n    return (_e1 * _e2) * (1.035 + (0.02 * metal::clamp(C, 0.0, 1.5)));\n}\n\nfloat X(\n    float C_1\n) {\n    return 0.006 + (0.008 * metal::clamp(C_1, 0.0, 1.5));\n}\n\nfloat S(\n    float C_2,\n    constant ChromaFrame& frame,\n    thread ChromaParams& params\n) {\n    float _e1 = O(frame);\n    float _e2 = o(params);\n    return (_e1 * _e2) * (1.155 + (0.02 * metal::clamp(C_2, 0.0, 1.5)));\n}\n\nfloat M(\n    int J,\n    metal::texture2d<float, metal::access::sample> chromaStateTexture\n) {\n    int C_3 = metal::clamp(J, 0, 15);\n    uint P_1 = static_cast<uint>(naga_div(C_3, 4));\n    int K = as_type<int>(as_type<uint>(C_3) - as_type<uint>(as_type<int>(as_type<uint>(naga_div(C_3, 4)) * as_type<uint>(4))));\n    metal::float4 _e14 = chromaState(P_1 + 1u, chromaStateTexture);\n    if (K == 0) {\n        return _e14.x;\n    }\n    if (K == 1) {\n        return _e14.y;\n    }\n    if (K == 2) {\n        return _e14.z;\n    }\n    return _e14.w;\n}\n\nmetal::float3 U(\n    metal::float2 F,\n    float j,\n    float e,\n    metal::float3 Q,\n    float V\n) {\n    metal::float3 Y = metal::float3(0.0);\n    int J_1 = 0;\n    metal::float2 G_2 = F * (1.0 - (0.03 * e));\n    uint2 loop_bound = uint2(4294967295u);\n    bool loop_init = true;\n    while(true) {\n        if (metal::all(loop_bound == uint2(0u))) { break; }\n        loop_bound -= uint2(loop_bound.y == 0u, 1u);\n        if (!loop_init) {\n            int _e136 = J_1;\n            J_1 = as_type<int>(as_type<uint>(_e136) + as_type<uint>(1));\n        }\n        loop_init = false;\n        int _e15 = J_1;\n        if (_e15 < 3) {\n        } else {\n            break;\n        }\n        {\n            int _e18 = J_1;\n            float D = static_cast<float>(_e18);\n            float B = j + (D * 0.9);\n            float Tx = 0.16 + (0.1 * e);\n            float ZB = (((-0.9 + (D * 0.92)) + (G_2.x * (0.5 + (0.16 * e)))) + (Tx * metal::sin((G_2.x * 1.9) + B))) + ((Tx * 0.6) * metal::sin(((G_2.x * 1.1) - (B * 0.6)) + (D * 1.3)));\n            float nk = G_2.y - ZB;\n            float hz = 0.34 - (D * 0.05);\n            float Iw = nk / hz;\n            float il_1 = metal::exp(-(Iw) * Iw);\n            float xo = 0.1 + (0.48 * metal::smoothstep(-(hz), hz, nk));\n            float rh = 0.62 + (0.38 * metal::sin(((G_2.x * 3.0) - (B * 1.0)) + (D * 2.3)));\n            metal::float3 _e89 = Y;\n            Y = _e89 + (((metal::mix(metal::float3(xo), (Q * xo) * 1.4, 0.28) * il_1) * rh) * (0.55 + (0.6 * e)));\n            float Tw = (nk + (hz * 0.92)) / 0.01;\n            float Lk = (nk - (hz * 0.92)) / 0.014;\n            float Dt = metal::exp(-(Tw) * Tw) + metal::exp(-(Lk) * Lk);\n            metal::float3 _e121 = Y;\n            Y = _e121 + (((metal::mix(metal::float3(0.8, 0.9, 0.85), Q, 0.35) * Dt) * (0.2 + (0.42 * e))) * rh);\n        }\n    }\n    metal::float3 _e139 = Y;\n    return _e139 * V;\n}\n\nmetal::float3 un(\n    metal::float2 G_1,\n    float rt,\n    float e_1,\n    metal::float3 Q_1,\n    float V_1,\n    float Hz,\n    constant ChromaFrame& frame,\n    thread ChromaParams& params\n) {\n    float Dn = 0.0;\n    int J_2 = 0;\n    metal::float3 Y_1 = {};\n    float Dq = metal::length(G_1);\n    float C_4 = metal::clamp(e_1, 0.0, 1.5);\n    float _e12 = frame.focusRadius;\n    float _e20 = o(params);\n    float Kc = (metal::max(_e12, 0.2) * (0.92 + (0.14 * e_1))) * _e20;\n    float _e24 = frame.focusRadius;\n    float _e27 = o(params);\n    float _e36 = params.spiral;\n    float Li = metal::max(((metal::max(_e24, 0.2) * _e27) * (1.75 + (0.1 * C_4))) * metal::clamp(_e36, 0.5, 2.5), 0.001);\n    float CE = Dq / Li;\n    float Tv = metal::exp(-((Dq / (Kc * 1.45))) * (Dq / (Kc * 1.45)));\n    float gh = (metal::atan2(G_1.y, G_1.x) / 6.2831855) + 0.5;\n    uint2 loop_bound_1 = uint2(4294967295u);\n    bool loop_init_1 = true;\n    while(true) {\n        if (metal::all(loop_bound_1 == uint2(0u))) { break; }\n        loop_bound_1 -= uint2(loop_bound_1.y == 0u, 1u);\n        if (!loop_init_1) {\n            int _e91 = J_2;\n            J_2 = as_type<int>(as_type<uint>(_e91) + as_type<uint>(1));\n        }\n        loop_init_1 = false;\n        int _e64 = J_2;\n        if (_e64 < 3) {\n        } else {\n            break;\n        }\n        {\n            int _e67 = J_2;\n            float D_1 = static_cast<float>(_e67);\n            float DP = metal::sin(((((gh + (D_1 * 0.333)) * 6.2831855) * 2.0) + (CE * 6.0)) - rt);\n            float _e81 = Dn;\n            Dn = _e81 + (metal::smoothstep(0.55, 1.0, DP) * metal::exp(-(CE) * 1.7));\n        }\n    }\n    float _e94 = Dn;\n    Dn = _e94 * (1.0 - metal::smoothstep(1.2, 2.05, Dq));\n    Y_1 = (Q_1 * Tv) * (0.37 * Hz);\n    metal::float3 _e106 = Y_1;\n    metal::float3 _e109 = params.accent;\n    float _e112 = Dn;\n    Y_1 = _e106 + (((metal::mix(Q_1, _e109, 0.55) * _e112) * 0.128) * Hz);\n    metal::float3 _e118 = Y_1;\n    return _e118 * V_1;\n}\n\nmetal::float4 II(\n    metal::float2 ic,\n    float e_2,\n    metal::float3 Q_2,\n    float wC,\n    constant ChromaFrame& frame,\n    metal::sampler chromaSampler,\n    metal::texture2d<float, metal::access::sample> chromaCoverTexture,\n    metal::texture2d<float, metal::access::sample> chromaClipTexture,\n    thread ChromaParams& params\n) {\n    metal::float3 Y_2 = {};\n    metal::float3 il = {};\n    metal::float4 A_1 = frame.elementRects.inner[0];\n    if (A_1.z <= 0.0005) {\n        return metal::float4(0.0);\n    }\n    float _e16 = frame.resolution.y;\n    float Gf = 1.0 / metal::max(_e16, 1.0);\n    float _e21 = l(frame);\n    metal::float2 gQ_1 = (A_1.xy + (A_1.zw * 0.5)) * metal::float2(_e21, 1.0);\n    metal::float2 Of = (ic * metal::float2(_e21, 1.0)) - gQ_1;\n    float _e34 = h(e_2, frame, params);\n    float vx = metal::length(Of);\n    float nk_1 = vx / _e34;\n    float mO = _e34 * 0.06;\n    float zN = metal::max(1.0 - metal::smoothstep(1.0 - (Gf / _e34), 1.0 + (Gf / _e34), nk_1), metal::smoothstep(_e34 - Gf, _e34 + Gf, vx) * (1.0 - metal::smoothstep((_e34 + mO) - Gf, (_e34 + mO) + Gf, vx)));\n    if (zN <= 0.0) {\n        return metal::float4(0.0);\n    }\n    float uR = 1.0 - metal::smoothstep(1.0 - (Gf / _e34), 1.0 + (Gf / _e34), nk_1);\n    metal::float2 Iw_1 = Of / metal::float2(_e34);\n    float xS = metal::sqrt(metal::max(1.0 - (metal::min(nk_1, 1.0) * metal::min(nk_1, 1.0)), 0.0));\n    float kK = metal::clamp(0.5 + metal::mix(Iw_1.x * 0.5, metal::asin(metal::clamp(Iw_1.x, -1.0, 1.0)) / 3.1415927, 0.28), 0.0, 1.0);\n    float sc = metal::clamp(0.5 + metal::mix(Iw_1.y * 0.5, metal::asin(metal::clamp(Iw_1.y, -1.0, 1.0)) / 3.1415927, 0.28), 0.0, 1.0);\n    metal::float4 _e119 = chromaArtwork(metal::float2(kK, sc), frame, chromaSampler, chromaCoverTexture, chromaClipTexture);\n    metal::float3 HT = _e119.xyz;\n    metal::float3 Tr = metal::float3(Iw_1.x, Iw_1.y, xS);\n    metal::float3 ud = metal::float3(-0.42118093, 0.52146214, 0.74208075);\n    metal::float3 sb = metal::normalize(ud + metal::float3(0.0, 0.0, 1.0));\n    float Kf = metal::clamp(metal::dot(Tr, ud), 0.0, 1.0);\n    float WM = metal::pow(metal::max(metal::dot(Tr, sb), 0.0), 44.0);\n    float Gx = metal::pow(1.0 - xS, 3.0);\n    Y_2 = HT * (0.3 + (1.0 * Kf));\n    metal::float3 _e153 = Y_2;\n    Y_2 = _e153 + ((Q_2 * metal::smoothstep(0.0, 0.85, -(Iw_1.y))) * 0.16);\n    metal::float3 _e163 = Y_2;\n    metal::float3 _e166 = params.accent;\n    Y_2 = _e163 + ((_e166 * WM) * (0.2 + (0.24 * e_2)));\n    metal::float3 _e174 = Y_2;\n    metal::float3 _e177 = params.accent;\n    float _e184 = E(params);\n    Y_2 = _e174 + (((metal::mix(Q_2, _e177, 0.2) * Gx) * (0.394 * wC)) * _e184);\n    metal::float3 _e187 = Y_2;\n    float _e194 = E(params);\n    Y_2 = _e187 + (((Q_2 * metal::smoothstep(0.55, 1.2, e_2)) * 0.057) * _e194);\n    metal::float3 _e197 = Y_2;\n    float _e209 = E(params);\n    Y_2 = _e197 + ((((Q_2 * metal::exp(-(metal::max(vx - _e34, 0.0)) * 12.0)) * 0.223) * wC) * _e209);\n    float gh_1 = metal::atan2(Of.y, Of.x);\n    float DR = metal::clamp((0.42 + (0.3 * metal::sin(gh_1 + 1.2))) + (0.35 * metal::smoothstep(_e34, _e34 + mO, vx)), 0.0, 1.0);\n    il = metal::mix(metal::float3(0.09, 0.11, 0.1), metal::float3(0.9, 0.97, 0.92), DR);\n    metal::float3 _e240 = il;\n    il = metal::mix(_e240, Q_2, 0.22);\n    metal::float3 _e243 = il;\n    il = _e243 * (0.85 + (0.35 * e_2));\n    metal::float3 _e249 = il;\n    metal::float3 _e250 = Y_2;\n    metal::float3 Ev = metal::mix(_e249, _e250, uR);\n    return metal::float4(Ev * zN, zN);\n}\n\nmetal::float3 UX(\n    metal::float2 ic_1,\n    float e_3,\n    metal::float3 Q_3,\n    float wC_1,\n    float V_2,\n    constant ChromaFrame& frame,\n    metal::texture2d<float, metal::access::sample> chromaSoundTexture,\n    thread ChromaParams& params\n) {\n    metal::float4 A_2 = frame.elementRects.inner[0];\n    if (A_2.z <= 0.0005) {\n        return metal::float3(0.0);\n    }\n    float _e14 = l(frame);\n    metal::float2 gQ_2 = (A_2.xy + (A_2.zw * 0.5)) * metal::float2(_e14, 1.0);\n    metal::float2 Of_1 = (ic_1 * metal::float2(_e14, 1.0)) - gQ_2;\n    float _e27 = S(e_3, frame, params);\n    float nk_2 = metal::abs(metal::length(Of_1) - _e27);\n    float _e31 = X(e_3);\n    float Iw_2 = nk_2 / _e31;\n    float il_2 = metal::exp(-(Iw_2) * Iw_2);\n    if (il_2 < 0.002) {\n        return metal::float3(0.0);\n    }\n    float gh_2 = (metal::atan2(Of_1.y, Of_1.x) / 6.2831855) + 0.5;\n    float aw = (gh_2 * 4.0) + 0.5;\n    float vK = metal::fract(aw);\n    float XZ = metal::smoothstep(0.0, 0.055, vK) * (1.0 - metal::smoothstep(0.945, 1.0, vK));\n    int C_5 = naga_f2i32(metal::clamp(metal::floor(aw), 0.0, 3.0));\n    float _e71 = chromaSpectrum(0.03 + (static_cast<float>(C_5) * 0.05), chromaSoundTexture);\n    float ER = (0.24 + (0.55 * _e71)) + (0.95 * e_3);\n    float _e85 = E(params);\n    float Hz_1 = ((metal::exp(-(nk_2) * 22.0) * 0.057) * _e85) * wC_1;\n    metal::float3 _e90 = params.accent;\n    return ((((metal::mix(Q_3, _e90, 0.28) * il_2) + (Q_3 * Hz_1)) * XZ) * ER) * V_2;\n}\n\nmetal::float3 oa(\n    metal::float2 ic_2,\n    float e_4,\n    metal::float3 zU,\n    float V_3,\n    constant ChromaFrame& frame,\n    metal::texture2d<float, metal::access::sample> chromaSoundTexture,\n    metal::texture2d<float, metal::access::sample> chromaStateTexture,\n    thread ChromaParams& params\n) {\n    float Jg = {};\n    metal::float3 gQ = {};\n    metal::float3 Y_3 = {};\n    metal::float4 A_3 = frame.elementRects.inner[6];\n    metal::float4 VS = frame.elementStates.inner[6];\n    if (A_3.z <= 0.001) {\n        return metal::float3(0.0);\n    }\n    float _e20 = frame.resolution.y;\n    float Gf_1 = 1.0 / metal::max(_e20, 1.0);\n    float Mi = (ic_2.x - A_3.x) / A_3.z;\n    float DB = metal::smoothstep(-0.003, 0.003, ic_2.x - A_3.x) * (1.0 - metal::smoothstep(A_3.z - 0.003, A_3.z + 0.003, ic_2.x - A_3.x));\n    float ve = metal::smoothstep(0.0, 0.3, VS.x);\n    float RH = metal::clamp(metal::floor(Mi * 32.0), 0.0, 32.0 - 1.0);\n    float AX = static_cast<float>(naga_f2i32(RH));\n    float wn = A_3.z / 32.0;\n    float tQ = A_3.x + ((AX + 0.5) * wn);\n    float wu = wn * 0.34;\n    float mw = (A_3.y + A_3.w) + (A_3.w * 1.7);\n    float _e80 = params.vizHeight;\n    float CG = 0.07 * metal::clamp(_e80, 0.5, 2.0);\n    Jg = mw + CG;\n    metal::float4 Jb = frame.elementRects.inner[0];\n    if (Jb.z > 0.0005) {\n        float _e96 = l(frame);\n        float _e104 = o(params);\n        float dm = (metal::max(metal::min(Jb.z * _e96, Jb.w) * 0.5, 0.001) * _e104) * 1.19;\n        Jg = ((Jb.y + (Jb.w * 0.5)) - dm) - (A_3.w * 1.5);\n    }\n    float _e122 = Jg;\n    float QT = metal::clamp(metal::min(metal::min(A_3.z * 0.155, CG), _e122 - mw), 0.0, CG);\n    float za = (AX + 0.5) / 32.0;\n    float _e135 = chromaSpectrum(metal::clamp(za - 0.016, 0.0, 1.0), chromaSoundTexture);\n    float _e136 = chromaSpectrum(za, chromaSoundTexture);\n    float _e142 = chromaSpectrum(metal::clamp(za + 0.016, 0.0, 1.0), chromaSoundTexture);\n    float WM_1 = metal::max(_e136, (_e135 + _e142) * 0.5);\n    float bF = 1.0 + (1.65 * metal::pow(metal::max(1.0 - za, 0.0), 2.0));\n    float Xk = metal::clamp(metal::pow(metal::max(WM_1, 0.0), 1.15) * bF, 0.0, 1.7);\n    float _e168 = M(naga_div(naga_f2i32(RH), 2), chromaStateTexture);\n    float As = metal::clamp((_e168 * bF) * 1.2, 0.0, 1.55);\n    float zF = (QT * (0.035 + (0.965 * Xk))) * (0.75 + (0.45 * e_4));\n    float GX = ic_2.y - mw;\n    float Bm = metal::abs(ic_2.x - tQ);\n    float P_2 = 1.0 - metal::smoothstep(wu - Gf_1, wu + Gf_1, Bm);\n    float Ud = (P_2 * metal::smoothstep(-(Gf_1), Gf_1, GX)) * (1.0 - metal::smoothstep(zF - (Gf_1 * 1.2), zF + (Gf_1 * 0.4), GX));\n    float wK = metal::clamp(GX / metal::max(zF, 0.0001), 0.0, 1.0);\n    metal::float3 _e218 = params.accent;\n    gQ = metal::mix(zU * 0.6, metal::mix(zU, _e218, 0.55), metal::smoothstep(0.25, 1.0, wK));\n    metal::float3 _e226 = gQ;\n    gQ = _e226 * (0.7 + (0.55 * wK));\n    float hp = mw + (QT * metal::clamp(As, 0.0, 1.25));\n    float Gs = (ic_2.y - hp) / (Gf_1 * 1.5);\n    float UL = P_2 * metal::exp(-(Gs) * Gs);\n    float Hz_2 = (P_2 * metal::exp(-(metal::abs(GX - (zF * 0.5))) / metal::max(zF * 1.2, Gf_1 * 2.0))) * 0.2;\n    metal::float3 _e261 = gQ;\n    metal::float3 _e266 = params.accent;\n    Y_3 = (_e261 * (Ud + Hz_2)) + ((metal::mix(zU, _e266, 0.65) * UL) * 0.9);\n    float Jv = mw - (A_3.w * 0.35);\n    float Em = (ic_2.y - Jv) / (Gf_1 * 1.2);\n    float nq = metal::exp(-(Em) * Em) * DB;\n    float NB = 0.26 + (0.4 * metal::smoothstep(0.0, 1.0, Mi));\n    metal::float3 _e294 = Y_3;\n    Y_3 = _e294 + (((metal::mix(metal::float3(NB), zU, 0.38) * nq) * (0.55 + (0.65 * e_4))) * 0.75);\n    metal::float3 _e307 = Y_3;\n    return ((_e307 * DB) * ve) * V_3;\n}\n\nmetal::float4 chromaUpdate(\n    uint P,\n    metal::float4 Xs,\n    constant ChromaFrame& frame,\n    metal::texture2d<float, metal::access::sample> chromaSoundTexture,\n    metal::texture2d<float, metal::access::sample> chromaStateTexture,\n    thread ChromaParams& params\n) {\n    metal::float4 tr = {};\n    float _e4 = frame.deltaTime;\n    float Td = metal::clamp(_e4, 0.0, 0.05);\n    if (P == 0u) {\n        float _e12 = frame.playing;\n        float fY = 0.25 + (0.75 * _e12);\n        float _e19 = frame.bass;\n        float FI = metal::smoothstep(0.3, 0.92, _e19) * fY;\n        float _e26 = frame.beat;\n        float _e29 = frame.bass;\n        float OY = (_e26 * (0.55 + (0.45 * _e29))) * fY;\n        float AV = Xs.x * metal::exp(-(Td) * 4.2);\n        float ao = metal::max(metal::max(FI, OY), AV);\n        float e_5 = metal::mix(Xs.x, ao, metal::clamp(Td * 7.0, 0.0, 1.0));\n        float _e54 = frame.bassSmooth;\n        float Mk = metal::mix(Xs.y, _e54, metal::clamp(Td * 6.0, 0.0, 1.0));\n        return metal::float4(e_5, Mk, 0.0, 0.0);\n    }\n    if (P == 5u) {\n        metal::float4 _e67 = chromaState(0u, chromaStateTexture);\n        float Mk_1 = metal::clamp(_e67.y, 0.0, 1.0);\n        float _e74 = params.speed;\n        float Vz = metal::clamp(_e74, 0.0, 2.0);\n        return metal::float4(Xs.x + ((Td * Vz) * (0.16 + (0.36 * Mk_1))), Xs.y + ((Td * Vz) * (0.32 + (0.9 * Mk_1))), Xs.z + ((Td * Vz) * (0.2 + (0.58 * Mk_1))), Xs.w + ((Td * Vz) * (0.55 + (0.75 * Mk_1))));\n    }\n    if (P == 6u) {\n        float _e115 = frame.playing;\n        float fY_1 = 0.25 + (0.75 * _e115);\n        float AV_1 = Xs.x * metal::exp(-(Td) * 6.0);\n        float _e128 = frame.beat;\n        return metal::float4(metal::max(_e128 * fY_1, AV_1), 0.0, 0.0, 0.0);\n    }\n    if (P == 7u) {\n        float _e139 = frame.playing;\n        float fY_2 = 0.25 + (0.75 * _e139);\n        float _e146 = frame.bass;\n        float ao_1 = metal::clamp(metal::smoothstep(0.25, 0.85, _e146) * fY_2, 0.0, 1.0);\n        float xu = metal::clamp(Td * 24.0, 0.0, 1.0);\n        float VM = metal::clamp(Td * 32.0, 0.0, 0.55);\n        return metal::float4(metal::mix(Xs.x, ao_1, (ao_1 > Xs.x) ? xu : VM), 0.0, 0.0, 0.0);\n    }\n    if (P <= 4u) {\n        float VM_1 = metal::exp(-(Td) * 1.7);\n        float My = (static_cast<float>(P) - 1.0) * 4.0;\n        tr = Xs * VM_1;\n        float _e188 = tr.x;\n        float _e193 = chromaSpectrum((My + 0.5) / 16.0, chromaSoundTexture);\n        tr.x = metal::max(_e188, _e193);\n        float _e197 = tr.y;\n        float _e202 = chromaSpectrum((My + 1.5) / 16.0, chromaSoundTexture);\n        tr.y = metal::max(_e197, _e202);\n        float _e206 = tr.z;\n        float _e211 = chromaSpectrum((My + 2.5) / 16.0, chromaSoundTexture);\n        tr.z = metal::max(_e206, _e211);\n        float _e215 = tr.w;\n        float _e220 = chromaSpectrum((My + 3.5) / 16.0, chromaSoundTexture);\n        tr.w = metal::max(_e215, _e220);\n        metal::float4 _e222 = tr;\n        return _e222;\n    }\n    return Xs;\n}\n\nmetal::float4 chroma(\n    metal::float2 ic_3,\n    constant ChromaFrame& frame,\n    metal::sampler chromaSampler,\n    metal::texture2d<float, metal::access::sample> chromaCoverTexture,\n    metal::texture2d<float, metal::access::sample> chromaClipTexture,\n    metal::texture2d<float, metal::access::sample> chromaSoundTexture,\n    metal::texture2d<float, metal::access::sample> chromaPreviousTexture,\n    metal::texture2d<float, metal::access::sample> chromaStateTexture,\n    thread ChromaParams& params\n) {\n    metal::float3 Y_4 = {};\n    metal::float4 _e2 = chromaState(0u, chromaStateTexture);\n    float _e6 = params.kick;\n    float e_6 = metal::clamp(_e2.x * _e6, 0.0, 1.6);\n    metal::float4 _e12 = chromaState(6u, chromaStateTexture);\n    float FI_1 = metal::clamp(_e12.x, 0.0, 1.0);\n    metal::float4 _e18 = chromaState(7u, chromaStateTexture);\n    float LH = metal::clamp(_e18.x, 0.0, 1.0);\n    float _e25 = params.pulse;\n    float EX = metal::mix(0.45, LH, metal::clamp(_e25, 0.0, 1.0));\n    float _e33 = params.coverColor;\n    float XK = metal::clamp(_e33, 0.0, 1.0);\n    metal::float3 _e39 = params.tint;\n    metal::float4 _e42 = frame.color0_;\n    metal::float3 Q_4 = metal::mix(_e39, _e42.xyz, XK);\n    metal::float3 zU_1 = metal::mix(metal::float3(0.5, 0.95, 0.28), Q_4, 0.8);\n    float _e53 = frame.time;\n    float _e56 = frame.trackSeed;\n    float DG = _e53 + (_e56 * 10.0);\n    metal::float4 _e61 = chromaState(5u, chromaStateTexture);\n    metal::float2 kc = metal::float2(metal::sin(DG * 37.0), metal::cos(DG * 41.0));\n    float _e71 = params.shake;\n    float _e83 = frame.playing;\n    float OS = (_e71 * ((0.0003 + (0.0016 * e_6)) + ((0.012 * FI_1) * FI_1))) * (0.35 + (0.65 * _e83));\n    metal::float2 Ys = metal::clamp(ic_3 + (kc * OS), metal::float2(0.0), metal::float2(1.0));\n    metal::float2 _e96 = chromaPoint(Ys, frame);\n    float Dq_1 = metal::length(_e96);\n    metal::float3 _e100 = params.bg;\n    metal::float4 _e103 = frame.color2_;\n    metal::float3 WK = metal::mix(_e100, _e103.xyz, XK);\n    Y_4 = metal::mix(WK * 0.3, WK * 0.8, metal::smoothstep(0.0, 1.0, Ys.y));\n    metal::float2 uF = metal::clamp((Ys * 0.9) + metal::float2(0.05), metal::float2(0.0), metal::float2(1.0));\n    metal::float3 _e126 = Y_4;\n    metal::float4 _e128 = chromaCoverBlur(uF, 0.92, chromaSampler, chromaCoverTexture);\n    float _e135 = params.orb;\n    Y_4 = _e126 + ((_e128.xyz * (0.2 * EX)) * _e135);\n    metal::float3 _e138 = Y_4;\n    float _e142 = params.blades;\n    metal::float3 _e143 = U(_e96, _e61.x, e_6, zU_1, _e142);\n    Y_4 = _e138 + _e143;\n    metal::float3 _e145 = Y_4;\n    float _e159 = params.orb;\n    float _e161 = E(params);\n    Y_4 = _e145 + (((((zU_1 * metal::exp(-(Dq_1) * (1.15 + (0.35 * LH)))) * (0.247 * EX)) * _e159) * _e161) * 0.29);\n    metal::float2 Vz_1 = (_e96 * 4.6) + metal::float2(0.0, -(_e61.z));\n    metal::float2 AX_1 = metal::floor(Vz_1);\n    float _e175 = Z(AX_1);\n    float _e180 = Z(AX_1 + metal::float2(7.0, 3.0));\n    metal::float2 vK_1 = metal::fract(Vz_1) - ((metal::float2(_e175, _e180) * 0.7) + metal::float2(0.15));\n    float _e190 = params.particles;\n    float Rg = metal::mix(1.0, 0.42, metal::clamp(_e190, 0.0, 1.5) / 1.5);\n    float _e203 = Z(AX_1 + metal::float2(2.0, 11.0));\n    float mK = metal::step(Rg, _e203);\n    float HX = 1.0 - metal::smoothstep(0.9, 1.7, metal::length(_e96));\n    metal::float3 _e211 = Y_4;\n    metal::float3 _e214 = params.accent;\n    float _e230 = params.orb;\n    Y_4 = _e211 + (((((metal::mix(zU_1, _e214, 0.4) * metal::exp(-(metal::dot(vK_1, vK_1)) * 720.0)) * mK) * HX) * (0.6 * EX)) * _e230);\n    metal::float3 _e233 = Y_4;\n    float _e237 = params.orb;\n    float _e238 = E(params);\n    metal::float3 _e240 = un(_e96, _e61.y, LH, zU_1, _e237 * _e238, EX, frame, params);\n    Y_4 = _e233 + _e240;\n    metal::float4 _e242 = II(Ys, LH, zU_1, EX, frame, chromaSampler, chromaCoverTexture, chromaClipTexture, params);\n    metal::float3 _e243 = Y_4;\n    Y_4 = (_e243 * (1.0 - _e242.w)) + _e242.xyz;\n    metal::float3 _e250 = Y_4;\n    float _e253 = params.orb;\n    float _e256 = params.ring;\n    float _e258 = E(params);\n    metal::float3 _e260 = UX(Ys, LH, zU_1, EX, (_e253 * _e256) * _e258, frame, chromaSoundTexture, params);\n    Y_4 = _e250 + _e260;\n    metal::float3 _e262 = Y_4;\n    float _e269 = E(params);\n    Y_4 = _e262 + (((zU_1 * 0.0107) * metal::smoothstep(0.55, 1.3, LH)) * _e269);\n    float _e274 = params.trails;\n    float ka = metal::clamp(_e274 * (0.1 + (0.35 * e_6)), 0.0, 0.6);\n    if (ka > 0.002) {\n        metal::float4 uu = frame.elementRects.inner[6];\n        float dL = uu.y + (uu.w * 2.7);\n        float lW = metal::smoothstep(uu.x - 0.02, uu.x + 0.02, ic_3.x) * (1.0 - metal::smoothstep((uu.x + uu.z) - 0.02, (uu.x + uu.z) + 0.02, ic_3.x));\n        float Fm = metal::smoothstep((uu.y + uu.w) - 0.006, (uu.y + uu.w) + 0.002, ic_3.y) * (1.0 - metal::smoothstep(dL + 0.22, dL + 0.24, ic_3.y));\n        float bm = lW * Fm;\n        metal::float4 _e348 = chromaPrevious(metal::clamp(ic_3 + ((kc * OS) * 1.7), metal::float2(0.0), metal::float2(1.0)), chromaSampler, chromaPreviousTexture);\n        metal::float3 Do = _e348.xyz;\n        metal::float3 _e350 = Y_4;\n        metal::float3 _e351 = Y_4;\n        float _e357 = params.ghost;\n        Y_4 = metal::mix(_e350, metal::max(_e351, Do * 0.96), ka * (1.0 - (bm * (1.0 - metal::clamp(_e357, 0.0, 1.0)))));\n    }\n    metal::float3 _e368 = Y_4;\n    float _e371 = params.viz;\n    metal::float3 _e372 = oa(ic_3, e_6, zU_1, _e371, frame, chromaSoundTexture, chromaStateTexture, params);\n    Y_4 = _e368 + _e372;\n    metal::float3 _e374 = Y_4;\n    metal::float2 _e377 = frame.resolution;\n    float _e379 = Z(ic_3 * _e377);\n    float _e387 = params.grain;\n    Y_4 = _e374 + ((metal::float3(_e379 - 0.5) * 0.02) * _e387);\n    metal::float3 _e390 = Y_4;\n    Y_4 = _e390 * (1.0 - (0.32 * metal::smoothstep(0.6, 1.95, Dq_1)));\n    metal::float3 _e399 = Y_4;\n    float _e402 = params.brightness;\n    Y_4 = _e399 * metal::clamp(_e402, 0.0, 2.0);\n    metal::float3 _e407 = Y_4;\n    return metal::float4(metal::clamp(_e407, metal::float3(0.0), metal::float3(1.0)), 1.0);\n}\n\nstruct chromaVertexInput {\n};\nstruct chromaVertexOutput {\n    metal::float4 member [[position]];\n};\nvertex chromaVertexOutput chromaVertex(\n  uint id [[vertex_id]]\n) {\n    metal::float2 p_6 = metal::float2(static_cast<float>((id << 1u) & 2u), static_cast<float>(id & 2u));\n    return chromaVertexOutput { metal::float4((p_6 * 2.0) - metal::float2(1.0), 0.0, 1.0) };\n}\n\n\nstruct chromaFragmentInput {\n};\nstruct chromaFragmentOutput {\n    metal::float4 member_1 [[color(0)]];\n};\nfragment chromaFragmentOutput chromaFragment(\n  metal::float4 position [[position]]\n, constant ChromaFrame& frame [[buffer(0)]]\n, metal::texture2d<float, metal::access::sample> chromaCoverTexture [[texture(0)]]\n, metal::texture2d<float, metal::access::sample> chromaClipTexture [[texture(1)]]\n, metal::texture2d<float, metal::access::sample> chromaSoundTexture [[texture(3)]]\n, metal::texture2d<float, metal::access::sample> chromaPreviousTexture [[texture(4)]]\n, metal::texture2d<float, metal::access::sample> chromaStateTexture [[texture(6)]]\n) {\n    constexpr metal::sampler chromaSampler(\n        metal::s_address::clamp_to_edge,\n        metal::t_address::clamp_to_edge,\n        metal::r_address::clamp_to_edge,\n        metal::mag_filter::linear,\n        metal::min_filter::linear,\n        metal::mip_filter::linear,\n        metal::coord::normalized\n    );\n    ChromaParams params = {};\n    ChromaParams _e2 = chromaReadParams(frame);\n    params = _e2;\n    float _e7 = frame.resolution.x;\n    float _e13 = frame.resolution.y;\n    metal::float2 uv_9 = metal::float2(position.x / _e7, 1.0 - (position.y / _e13));\n    metal::float4 _e18 = chroma(uv_9, frame, chromaSampler, chromaCoverTexture, chromaClipTexture, chromaSoundTexture, chromaPreviousTexture, chromaStateTexture, params);\n    metal::float3 colour = _e18.xyz;\n    metal::bool3 nan = (as_type<metal::uint3>(colour) & metal::uint3(2147483647u)) > metal::uint3(2139095040u);\n    return chromaFragmentOutput { metal::float4(metal::select(metal::clamp(colour, metal::float3(0.0), metal::float3(1.0)), metal::float3(0.0), nan), 1.0) };\n}\n\nuint naga_f2u32(float value) {\n    return static_cast<uint>(metal::clamp(value, 0.0, 4294967000.0));\n}\n\n\nstruct chromaStateFragmentInput {\n};\nstruct chromaStateFragmentOutput {\n    metal::float4 member_2 [[color(0)]];\n};\nfragment chromaStateFragmentOutput chromaStateFragment(\n  metal::float4 position_1 [[position]]\n, constant ChromaFrame& frame [[buffer(0)]]\n, metal::texture2d<float, metal::access::sample> chromaSoundTexture [[texture(3)]]\n, metal::texture2d<float, metal::access::sample> chromaStateTexture [[texture(6)]]\n) {\n    ChromaParams params = {};\n    ChromaParams _e2 = chromaReadParams(frame);\n    params = _e2;\n    uint slot_1 = naga_f2u32(position_1.x);\n    metal::int2 _e8 = metal::int2(static_cast<int>(slot_1), 0);\n    metal::float4 old = (uint(0) < chromaStateTexture.get_num_mip_levels() && metal::all(metal::uint2(_e8) < metal::uint2(chromaStateTexture.get_width(0), chromaStateTexture.get_height(0))) ? chromaStateTexture.read(metal::uint2(_e8), 0): DefaultConstructible());\n    metal::float4 _e11 = chromaUpdate(slot_1, old, frame, chromaSoundTexture, chromaStateTexture, params);\n    metal::bool4 bad = (as_type<metal::uint4>(_e11) & metal::uint4(2147483647u)) >= metal::uint4(2139095040u);\n    return chromaStateFragmentOutput { metal::select(_e11, metal::float4(0.0), bad) };\n}\n"
+  }
+}

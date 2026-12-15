@@ -313,6 +313,11 @@ if [ "$PIXIE" = 1 ]; then
 fi
 
 if [ "$CLOVER" = 1 ]; then
+  if [ -d "$ROOT/ChromaShaders" ]; then
+    echo "==> bundling ChromaShaders"
+    rm -rf "$APP/ChromaShaders"
+    cp -R "$ROOT/ChromaShaders" "$APP/ChromaShaders"
+  fi
   python3 -B "$ROOT/scripts/clover.py" verify "$APP"
 fi
 

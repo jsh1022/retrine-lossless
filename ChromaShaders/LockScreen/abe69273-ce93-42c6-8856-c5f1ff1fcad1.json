@@ -1,0 +1,18 @@
+{
+  "style": {
+    "id": "abe69273-ce93-42c6-8856-c5f1ff1fcad1",
+    "name": "Duotone",
+    "author": "Darkk",
+    "css": ".card{background:#1b2a6b;display:flex;flex-direction:column;justify-content:flex-end;gap:3cqw;padding:var(--safe-top) 7cqw var(--safe-bottom)}.bg{filter:grayscale(1) contrast(1.25);mix-blend-mode:screen}.card::after{content:\"\";position:absolute;inset:0;z-index:1;background:var(--accent);mix-blend-mode:multiply}.line{font:800 calc(8.5cqw * var(--fit))/1.05 \"Geist\",sans-serif;letter-spacing:-.3cqw}.next{font:600 4.6cqw/1.2 \"Geist\",sans-serif;opacity:.55}.prev,.tr,.meta{display:none}",
+    "template": null,
+    "fonts": [
+      "Geist"
+    ],
+    "engine": 1,
+    "versionId": "05d01be5-9622-4fae-8e76-8708a60ca967",
+    "version": 1,
+    "favourites": 18,
+    "favourite": false,
+    "publishedAt": "2026-10-14T11:29:13Z"
+  }
+}
