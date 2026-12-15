@@ -14,7 +14,7 @@ static NSString *str(id v) { return [v isKindOfClass:NSString.class] ? v : @""; 
 static NSDictionary *dict(id v) { return [v isKindOfClass:NSDictionary.class] ? v : @{}; }
 static NSArray *array(id v) { return [v isKindOfClass:NSArray.class] ? v : @[]; }
 static BOOL truth(id v) { return ([v isKindOfClass:NSNumber.class] || [v isKindOfClass:NSString.class]) && [v boolValue]; }
-NSArray<NSString *> *SGHostedProviderIdentifiers(void) { return @[@"qobuz",@"deezer",@"amazon"]; }
+NSArray<NSString *> *SGHostedProviderIdentifiers(void) { return @[@"qobuz",@"tidal",@"deezer",@"amazon"]; }
 BOOL SGHostedProvider(NSString *p) { return p && [SGHostedProviderIdentifiers() containsObject:p]; }
 NSString *SGHostedProviderName(NSString *p) { return @{@"qobuz":@"Qobuz",@"tidal":@"Tidal",@"deezer":@"Deezer",@"amazon":@"Amazon Music"}[p ?: @""] ?: @"내장 소스"; }
 // Adapter protocol versions, not a claim to be an official Qobuz/Tidal application.
@@ -504,7 +504,24 @@ static NSDictionary *hostedSearch(NSString *p, NSString *query, BOOL byISRC, SGH
             queryURL(@"https://api.deezer.com/search",@{@"q":query,@"limit":@"10"});
         reply=send(makeRequest(url,nil));
     } else {
-        return nil;
+        // Public signed-out catalogue credentials used by Laya; never a user's account/token.
+        static NSString *token; static NSDate *until;
+        if (!token.length || until.timeIntervalSinceNow<=0) {
+            NSMutableURLRequest *r=makeRequest(@"https://auth.tidal.com/v1/oauth2/token",nil); r.HTTPMethod=@"POST";
+            NSURLComponents *form=[NSURLComponents new]; form.queryItems=@[
+                [NSURLQueryItem queryItemWithName:@"client_id" value:@"txNoH4kkV41MfH25"],
+                [NSURLQueryItem queryItemWithName:@"client_secret" value:@"dQjy0MinCEvxi1O4UmxvxWnDjt4cgHBPw8ll6nYBk98="],
+                [NSURLQueryItem queryItemWithName:@"grant_type" value:@"client_credentials"]];
+            r.HTTPBody=utf(form.percentEncodedQuery); [r setValue:@"application/x-www-form-urlencoded" forHTTPHeaderField:@"Content-Type"];
+            NSDictionary *auth=send(r); token=str(auth[@"access_token"]);
+            until=[NSDate dateWithTimeIntervalSinceNow:MAX(60,[auth[@"expires_in"] doubleValue]-60)];
+        }
+        if (!token.length) { if(error && !*error)*error=@"Tidal 공개 카탈로그 인증에 실패했습니다."; return nil; }
+        NSString *url=byISRC ? queryURL(@"https://tidal.com/v1/tracks",@{@"isrc":query,@"countryCode":@"US"}) :
+            queryURL(@"https://tidal.com/v1/search/tracks",@{@"query":query,@"limit":@"10",@"offset":@"0",@"countryCode":@"US",@"locale":@"en_US",@"deviceType":@"BROWSER"});
+        NSMutableURLRequest *r=makeRequest(url,nil);
+        [r setValue:[@"Bearer " stringByAppendingString:token] forHTTPHeaderField:@"Authorization"]; reply=send(r);
+        if ([reply[@"_http"] integerValue]==401) token=nil;
     }
     if (!reply || [reply[@"_http"] integerValue]>=300) return nil;
     NSMutableArray *rows=[NSMutableArray array];
