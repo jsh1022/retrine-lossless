@@ -39,6 +39,7 @@ NSString *const SGWGKindSOCKS5 = @"socks5";
 #pragma mark - State
 
 static atomic_int gState = SGWGStateOff;
+static atomic_bool gAmazonOnly;
 static atomic_bool gActive;       // armed before checking any capability
 static atomic_bool gReady, gGuardsReady, gNativeGuardsReady, gEngineReady;
 static atomic_bool gHealthyPaused;
@@ -160,6 +161,7 @@ static NSString *FailureReasonLabel(SGWGFailureReason reason) {
 SGWGState SGWGCurrentState(void) { return (SGWGState)atomic_load(&gState); }
 OSStatus SGWGFailedCredentialStatus(void) { return (OSStatus)atomic_load(&gCredentialStatus); }
 BOOL SGWGActiveThisLaunch(void) { return gActive; }
+BOOL SGWGAmazonOnlyThisLaunch(void) { return gAmazonOnly; }
 BOOL SGWGReady(void) {
     return atomic_load_explicit(&gReady, memory_order_acquire) && atomic_load(&gEngineReady);
 }
@@ -498,6 +500,10 @@ id SGWGCreateNativeProxyConfig(void) {
     return !SGWGReady() && [super canInitWithRequest:request];
 }
 @end
+
+id SGWGCreateAmazonProxyConfig(void) {
+    return gAmazonOnly ? SGWGCreateNativeProxyConfig() : nil;
+}
 
 static void ApplyProxy(NSURLSessionConfiguration *config) {
     if (objc_getAssociatedObject(config, &kLyricsDirectConfiguration) || !gActive || ![config isKindOfClass:NSURLSessionConfiguration.class]) return;
@@ -1216,7 +1222,7 @@ BOOL SGWGDeleteProfile(NSString **reason) {
 #pragma mark - Engine
 
 NSDictionary *SGWGEngineStatus(void) {
-    if (!gActive || ![gKind isEqualToString:SGWGKindWireGuard]) return @{@"running": @NO};
+    if ((!gActive && !gAmazonOnly) || ![gKind isEqualToString:SGWGKindWireGuard]) return @{@"running": @NO};
     const struct SGWGAPI *api = EngineAPI();
     return api ? JSONFromGo(api->status()) : @{@"running": @NO, @"error": gEngineLoadError};
 }
@@ -1226,6 +1232,7 @@ static void CancelPauseDebounce(void);
 static void UpdateRecoveryTimer(void);
 
 static uint64_t PendingRecoveryNotice(void) {
+    if (gAmazonOnly) return 0;
     os_unfair_lock_lock(&gReadinessLock);
     uint64_t outage = !SGWGHealthy() && gPresentedOutage != gOutage ? gOutage : 0;
     os_unfair_lock_unlock(&gReadinessLock);
@@ -1341,6 +1348,12 @@ static BOOL PrepareStart(void) {
     if (prev == SGWGFailureImagesPending || prev == SGWGFailureMissingBuildRecord ||
         prev == SGWGFailureVersionMismatch || prev == SGWGFailureImageUUIDMismatch)
         atomic_store(&gFailureReason, SGWGFailureNone);
+    if (gAmazonOnly) {
+        // A separate listener is used only after the normal host admission check.
+        static dispatch_once_t amazonOnce;
+        dispatch_once(&amazonOnce, ^{ ObservePath(); });
+        return SGWGIsSupportedOS();
+    }
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         SGWGInstallTransportPatches();
@@ -1503,7 +1516,7 @@ static void RetryBootstrap(void) {
 }
 
 void SGWGRequestRebind(NSString *reason) {
-    if (!gActive) return;
+    if (!gActive && !gAmazonOnly) return;
     dispatch_async(gQueue, ^{
         if (gBlockAll || ![gKind isEqualToString:SGWGKindWireGuard]) return;
         if (gOfflinePaused || (gPathKnown && !gPathSatisfied)) return;
@@ -1708,10 +1721,10 @@ static void RetryPendingStart(BOOL credentialsChanged) {
 }
 
 static void CredentialsChanged(NSString *kind) {
-    if (!gActive) return;
+    if (!gActive && !gAmazonOnly) return;
     dispatch_async(gQueue, ^{
         // Saved settings do not hot-swap a running route or undo a refusal.
-        if (gBlockAll || ![kind isEqual:gKind] || ![SGWGSettingKind() isEqual:gKind]) return;
+        if (gBlockAll || ![kind isEqual:gKind] || (!gAmazonOnly && ![SGWGSettingKind() isEqual:gKind])) return;
         if (gStarting) gProfileChangedDuringStart = YES;
         else RetryPendingStart(YES);
     });
@@ -1899,13 +1912,13 @@ void SGWGRefreshReadiness(void) {
         : gOfflineStartDeferred);
     os_unfair_lock_unlock(&gReadinessLock);
     // Patching can itself load an image. Validate outside the lock, then commit only that generation.
-    BOOL native = SGWGInstallNativePatches();
+    BOOL native = !gAmazonOnly && SGWGInstallNativePatches();
     BOOL guards = gSessionGuards && native;
     SGWGAdmissionStatus admission = gBlockAll ? SGWGAdmissionImageUUIDMismatch : SGWGInspectAdmission();
     BOOL pending = !gBlockAll && admission == SGWGAdmissionPendingImages;
     BOOL admitted = !gBlockAll && admission == SGWGAdmissionOK;
-    BOOL ready = guards && SGWGIsSupportedOS() && admitted && available && !gBlockAll;
-    BOOL healthyPaused = guards && SGWGIsSupportedOS() && admitted && !gBlockAll && pausedCandidate;
+    BOOL ready = (gAmazonOnly || guards) && SGWGIsSupportedOS() && admitted && available && !gBlockAll;
+    BOOL healthyPaused = (gAmazonOnly || guards) && SGWGIsSupportedOS() && admitted && !gBlockAll && pausedCandidate;
     BOOL healthy = ready || healthyPaused;
     os_unfair_lock_lock(&gReadinessLock);
     BOOL current = generation == gReadinessGeneration;
@@ -2002,6 +2015,18 @@ __attribute__((constructor)) static void SGWGInit(void) {
         gEnginePathOverridesAtLaunch = SGWGProcessOverrides();
         gQueue = dispatch_queue_create("retrine.wireguard", DISPATCH_QUEUE_SERIAL);
         dispatch_queue_set_specific(gQueue, &kQueueKey, &kQueueKey, NULL);
+        if ([NSUserDefaults.standardUserDefaults boolForKey:SGWGKeyAmazonOnly]) {
+            gAmazonOnly = true;
+            gKind = SGWGKindWireGuard;
+            if (!SGWGIsSupportedOS()) { atomic_store(&gState, SGWGStateUnsupported); return; }
+            if (!ReserveListener()) { RefuseListener(); return; }
+            RandomHex(gUser);
+            RandomHex(gPass);
+            ObserveLifecycle();
+            atomic_store(&gState, SGWGStateStarting);
+            dispatch_async(gQueue, ^{ InstallRecoveryTimer(); StartEngine(); });
+            return;
+        }
         if (!SGWGSettingEnabled()) return;
         atomic_store(&gActive, true);
         gKind = SGWGSettingKind();

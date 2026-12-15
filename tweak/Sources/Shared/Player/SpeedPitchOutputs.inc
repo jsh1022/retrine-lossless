@@ -16,6 +16,7 @@ static Output *outputFor(AudioUnit unit) {
     for (int i = 0; !output && i < kMaxOutputs; i++) {
         if (atomic_load(&sg_outputs[i].unit)) continue;
         output = &sg_outputs[i];
+        atomic_store(&output->identity, ++sg_outputIdentity);
         atomic_store(&output->source, NULL);
         atomic_store(&output->taken, false);
         atomic_store(&output->running, false);

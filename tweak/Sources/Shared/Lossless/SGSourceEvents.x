@@ -1,7 +1,9 @@
 // Application discontinuities invalidate the source selector's epoch, so a lossless anchor stops at once. Runs
 // with lossless on, and in driver (FLEX) builds, whose anchor log records these events.
+#import "Shared/AudioSources/SGAddons.h"
 #import "Core/SGCore.h"
 #import "SGLossless.h"
+#import "SGWiredOutput.h"
 #import <AVFoundation/AVFoundation.h>
 #import <mach/mach_time.h>
 #import "Shared/Player/PlayerState.h"
@@ -10,13 +12,12 @@
 #import "SGAnchor.h"
 
 static void event(NSString *kind, NSString *evidence) {
+    if ([kind isEqual:@"track"] || [kind isEqual:@"skip"] || [kind isEqual:@"stop"] ||
+        [kind isEqual:@"route"] || [kind hasPrefix:@"sing_"])
+        SGLosslessForgetAlignment();
     SGPlayerInvalidateSource();
-    SGLosslessSourceChanged();
     uint64_t epoch = SGPlayerSourceEpoch(), host = mach_absolute_time();
-    dispatch_block_t log = ^{
-        SGAnchorLog(kind, evidence, epoch, host);
-        [NSNotificationCenter.defaultCenter postNotificationName:SGLosslessSourceDidChange object:nil];
-    };
+    dispatch_block_t log = ^{ SGAnchorLog(kind, evidence, epoch, host); };
     if (NSThread.isMainThread) log();
     else dispatch_async(dispatch_get_main_queue(), log);
 }
@@ -82,7 +83,7 @@ static void event(NSString *kind, NSString *evidence) {
 
 %ctor {
     #if !SG_DRIVER
-    if (!SGHidden(SGKeyLossless)) return;
+    if (!SGHidden(SGKeyLossless) && !SGFlag(SGKeyAddons, NO)) return;
     #endif
     %init;
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -102,6 +103,9 @@ static void event(NSString *kind, NSString *evidence) {
         }];
         [NSNotificationCenter.defaultCenter addObserverForName:AVAudioSessionRouteChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
             event(@"route", [NSString stringWithFormat:@"reason_%lu", (unsigned long)[note.userInfo[AVAudioSessionRouteChangeReasonKey] unsignedIntegerValue]]);
+            // Release the old wired preference even while paused or with no replacement file.
+            // Never wait for Core Audio reconfiguration on the posting thread or main.
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ SGWiredOutputRouteDidChange(); });
         }];
     });
 }
