@@ -2482,7 +2482,7 @@ See [the migration and verification notes](retrine-lossless-migration.ko.md) for
   reported position alone never authorizes replacement. Same-track alignment reuse revalidates its source epoch.
 - **Playback:** a worker fills bounded PCM ahead of render; missing or invalid data retains Spotify audio.
   The source selector stays before Sing. Karaoke and non-1x speed keep Spotify's sound.
-- **Preparation:** next three tracks, with the existing cellular/Low Data Mode policy and cancellation.
+- **Preparation:** only the immediate next track, in full on Wi-Fi, with the existing cellular/Low Data Mode policy and cancellation.
   Foreground requests take priority. The optional parallel comparison is limited to ten seconds and uses
   decoder measurements, never provider quality labels, before selecting a candidate.
 - **Output:** wired source-rate negotiation retains Retrine's output lifecycle and DSP admission. Matching

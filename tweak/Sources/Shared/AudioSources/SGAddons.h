@@ -10,7 +10,7 @@
 typedef NS_ENUM(NSInteger, SGAddonPlaybackStrategy) {
     SGAddonPlaybackFast, SGAddonPlaybackContinuous, SGAddonPlaybackPrefer,
 };
-enum { SGAddonPrefetchMaxTracks = 3 };
+enum { SGAddonPrefetchMaxTracks = 1 };
 SGAddonPlaybackStrategy SGAddonPlaybackMode(void);
 BOOL SGAddonAllowsCurrentLookup(void);
 // Main thread. Entries have uri/title/artist/duration and optional display metadata for Amazon.

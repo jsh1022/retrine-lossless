@@ -3751,7 +3751,7 @@
 "settings.audio_sources.addon_wireguard.title" = "애드온용 WireGuard";
 "settings.audio_sources.auth.connecting" = "인증 서버에 연결 중입니다. 인증 정보는 이 기기의 Keychain에 저장됩니다.";
 "settings.audio_sources.auth.wireguard_unavailable" = "웹 인증 화면은 앱 내부 WireGuard를 지원하지 않습니다. 인증하려면 WireGuard를 끄고 이 페이지를 다시 여세요. 음원 요청은 현재 네트워크 정책을 따릅니다.";
-"settings.audio_sources.continuous.footer" = "Wi-Fi에서는 다음 곡 전체와 그다음 두 곡의 앞부분을 최대 2 MiB씩 준비합니다. 자동 전환을 꺼도 사전 준비는 계속됩니다.";
+"settings.audio_sources.continuous.footer" = "Wi-Fi에서는 바로 다음 곡만 전체를 미리 준비합니다. 자동 전환을 꺼도 사전 준비는 계속됩니다.";
 "settings.audio_sources.continuous.title" = "연속 재생";
 "settings.audio_sources.credentials_backup.footer" = "음원 URL과 WireGuard 키는 설정 백업에서 제외됩니다.";
 "settings.audio_sources.current_output.title" = "현재 출력";

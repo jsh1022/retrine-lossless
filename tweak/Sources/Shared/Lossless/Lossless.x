@@ -274,10 +274,10 @@ static NSDictionary *addonSpotifyMetadata(SPTPlayerTrack *track) {
     // Use Spotify's already shuffled/queued order; never infer a playlist order ourselves.
     NSMutableArray *upcomingTracks = [NSMutableArray array];
     for (id value in [future isKindOfClass:NSArray.class] ? future : @[]) {
-        if (![value isKindOfClass:objc_getClass("SPTPlayerTrack")]) continue;
+        if (![value isKindOfClass:objc_getClass("SPTPlayerTrack")]) break;
         SPTPlayerTrack *item = value;
         NSString *uri = SGURIString(item.URI);
-        if (!uri.length || !item.trackTitle.length || !item.artistName.length) continue;
+        if (!uri.length || !item.trackTitle.length || !item.artistName.length) break;
         [upcomingTracks addObject:@{@"uri":uri, @"title":item.trackTitle, @"artist":item.artistName,
                                     @"duration":@([item.metadata[@"duration"] doubleValue] / 1000),@"spotifyMetadata":addonSpotifyMetadata(item)}];
         if (upcomingTracks.count == SGAddonPrefetchMaxTracks) break;

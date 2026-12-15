@@ -433,7 +433,7 @@
 "settings.audio_sources.addon_wireguard.title" = "WireGuard for addons";
 "settings.audio_sources.auth.connecting" = "Connecting to the authentication server. Credentials are stored in this device's Keychain.";
 "settings.audio_sources.auth.wireguard_unavailable" = "The web authentication screen does not support app-local WireGuard. Turn WireGuard off and reopen this page to authenticate. Source requests continue to follow the current network policy.";
-"settings.audio_sources.continuous.footer" = "On Wi-Fi, prepare the next track in full and up to 2 MiB of each of the following two tracks. Prefetch continues when automatic switching is off.";
+"settings.audio_sources.continuous.footer" = "On Wi-Fi, prefetch the next track in full. No later tracks are prefetched. Prefetch continues when automatic switching is off.";
 "settings.audio_sources.continuous.title" = "Continuous playback";
 "settings.audio_sources.credentials_backup.footer" = "Source URLs and WireGuard keys are excluded from settings backups.";
 "settings.audio_sources.current_output.title" = "Current output";
