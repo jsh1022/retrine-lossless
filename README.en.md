@@ -183,8 +183,14 @@ Put the decrypted `.ipa` in `ipa/` (`Spotify-9.2.2.ipa` is picked first if prese
 make release                 # out/retrine-<version>-pixie.ipa on 9.2.2
 make release PIXIE=0         # without Pixie: out/retrine-<version>.ipa
 make release NO_PLUGINS=1    # remove every app extension
+make release CLOVER=1        # optional Clover shaders: out/*-clover.ipa
 make install                 # build, sign with your certificate and install on the device
 ```
+
+[Clover](https://github.com/SpyGdev/Clover/tree/3c1fc529d5a4b653ba562360229e7c3407057da1) is off by default.
+`CLOVER=1` fetches pinned sources and builds the companion on an Apple Silicon Mac with full Xcode (iPhoneOS 26+ SDK), Rust, Cargo and matching `rust-src`. It cannot be combined with `PREBUILT`.
+Clover targets Retrine 1.0.2-beta.2; beta.4 support is experimental. Enable **Mod Settings → Clover** and try Prism or **Import shader from Files** with your own shaders.
+For the player and full-screen lyrics, enable **Redesigned UI** and restart Spotify. Lock Screen artwork requires iOS 26+.
 
 On Linux, assemble without compiling from the `retrine-prebuilt-kit.tar.gz` attached to a release, downloaded together
 with its `retrine-prebuilt-kit.tar.gz.sha256` into one folder; your sources must match that release's tag. It needs python3, unzip, ldid (`bash scripts/install-ldid.sh <dir>`) and cyan, plus `lief` in

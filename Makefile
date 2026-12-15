@@ -11,6 +11,8 @@ WIREGUARD ?= 1
 export WIREGUARD
 PIXIE ?= 1
 export PIXIE
+CLOVER ?= 0
+export CLOVER
 ifeq ($(origin IPA),file)
 # Explicit IPA= and environment inputs still win over the Pixie primary target and worktree fallback.
 ifeq ($(PIXIE),1)

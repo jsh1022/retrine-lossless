@@ -2,6 +2,7 @@
 # Builds the spotifyglass tweak and injects it (plus FLEX) into a decrypted Spotify IPA.
 #
 #   scripts/pipeline.sh <decrypted.ipa> [-o out.ipa|out.app] [--no-flex] [--require-pixie|--no-pixie] [--install] [--name N] [--icon P.png] [--keep-watch] [--no-plugins] [--clean] [--prebuilt KIT]
+#   CLOVER=1 adds the pinned Clover shader companion (native Apple Silicon Mac builds only).
 #   Pixie is included by default; omit it with --no-pixie (make: PIXIE=0).
 #   Pixie는 기본으로 포함됩니다. 제외하려면 --no-pixie (make: PIXIE=0)를 쓰세요.
 #
@@ -60,6 +61,13 @@ done
 [ -n "$IN" ] || { echo "no IPA: put a decrypted Spotify .ipa in ipa/, or pass one (make build IPA=path.ipa)" >&2; exit 1; }
 [ -f "$IN" ] || { echo "no such file: $IN" >&2; exit 1; }
 
+CLOVER="${CLOVER:-0}"
+case "$CLOVER" in
+  0) ;;
+  1) [ -z "$PREBUILT" ] || { echo "CLOVER=1 needs a native Mac build without PREBUILT" >&2; exit 1; } ;;
+  *) echo "CLOVER must be 0 or 1" >&2; exit 1 ;;
+esac
+
 KIT_ARG=()
 if [ -n "$PREBUILT" ]; then
   [ -d "$PREBUILT" ] || { echo "no such kit: $PREBUILT" >&2; exit 1; }
@@ -114,6 +122,7 @@ fi
 # a fork left behind by a release is named for the version it really is.
 if [ -z "$OUT" ] && [ "$INSTALL" = 0 ]; then
   OUT="$ROOT/out/${PIXIE_NAME:-retrine-$MOD_VERSION.ipa}"
+  if [ "$CLOVER" = 1 ]; then OUT="${OUT%.ipa}-clover.ipa"; fi
   python3 -B - "$ROOT/NativeDownloads/tools" "$IN" "$OUT" <<'PY'
 import sys
 from pathlib import Path
@@ -166,6 +175,12 @@ cp -R "$STAGE" "$WORK/Retrine.bundle"
 python3 -B "$ROOT/scripts/extract-flags.py" "$IN" -o "$WORK/Retrine.bundle/flags.plist"
 FILES=("$TWEAK_DYLIB" "$WORK/Retrine.bundle")
 [ "$WITH_FLEX" = 1 ] && FILES+=("$FLEX_DEB")
+
+if [ "$CLOVER" = 1 ]; then
+  echo "==> building the Clover shader companion"
+  python3 -B "$ROOT/scripts/clover.py" build "$IN" "$TWEAK_DYLIB" "$WORK"
+  FILES+=("$WORK/Shaders.dylib")
+fi
 
 # Source-built Live Activity, share-sheet action and Safari extensions.
 if [ "$NO_PLUGINS" = 1 ]; then
@@ -295,6 +310,10 @@ fi
 if [ "$PIXIE" = 1 ]; then
   echo "==> adding the guarded Pixie companion"
   python3 -B "$ROOT/NativeDownloads/tools/build_retrine_9190.py" "$APP" --in-place ${KIT_ARG[@]+"${KIT_ARG[@]}"}
+fi
+
+if [ "$CLOVER" = 1 ]; then
+  python3 -B "$ROOT/scripts/clover.py" verify "$APP"
 fi
 
 if [[ -n "$OUT" && "$OUT" != *.app ]]; then
