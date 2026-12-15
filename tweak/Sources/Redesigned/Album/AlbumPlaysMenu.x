@@ -26,15 +26,24 @@ static const CGFloat kSideMargin = 16, kVerticalPadding = 12;
 
 static NSString *sg_markedAlbum, *sg_markedTitle;
 static SGRAlbumCountPage *sg_markedSpotifyPage;
+static NSString *(^sg_markedTrackText)(void);
 static CFTimeInterval sg_markedAt;
 static char kTrackKey, kInfoKey;
 static NSMutableSet<NSString *> *sg_logged;
 
 void SGRAlbumPlaysMarkMenu(NSString *album, NSString *title) {
+    sg_markedTrackText = nil;
     sg_markedSpotifyPage = nil;
     BOOL marked = album.length && title.length;
     sg_markedAlbum = marked ? [album copy] : nil;
     sg_markedTitle = marked ? [title copy] : nil;
+    sg_markedAt = CACurrentMediaTime();
+}
+
+void SGRTrackPlaysMarkMenu(NSString *(^text)(void)) {
+    sg_markedAlbum = sg_markedTitle = nil;
+    sg_markedSpotifyPage = nil;
+    sg_markedTrackText = [text copy];
     sg_markedAt = CACurrentMediaTime();
 }
 
@@ -117,10 +126,14 @@ static void install(UIViewController *sheet);
 static NSArray *trackFor(UIViewController *sheet) {
     id decided = objc_getAssociatedObject(sheet, &kTrackKey);
     if (decided) return decided == NSNull.null ? nil : decided;
-    NSArray *track = sg_markedAlbum && CACurrentMediaTime() - sg_markedAt <= kMarkWindow
-        ? @[sg_markedAlbum, sg_markedTitle, sg_markedSpotifyPage ?: (id)NSNull.null] : nil;
+    NSArray *track = nil;
+    if (CACurrentMediaTime() - sg_markedAt <= kMarkWindow) {
+        if (sg_markedTrackText) track = @[(id)NSNull.null, (id)NSNull.null, (id)NSNull.null, sg_markedTrackText];
+        else if (sg_markedAlbum && sg_markedTitle) track = @[sg_markedAlbum, sg_markedTitle, sg_markedSpotifyPage ?: (id)NSNull.null];
+    }
     sg_markedAlbum = sg_markedTitle = nil;
     sg_markedSpotifyPage = nil;
+    sg_markedTrackText = nil;
     objc_setAssociatedObject(sheet, &kTrackKey, track ?: (id)NSNull.null, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return track;
 }
@@ -145,6 +158,9 @@ static void setSlot(UITableView *table, BOOL footer, UIView *view) {
 }
 
 static void install(UIViewController *sheet) {
+    // Album and playlist have independent placement switches. Work only on
+    // a marked song's sheet, even when album menu counts are off.
+    if (!sg_markedAlbum && !sg_markedTrackText && !objc_getAssociatedObject(sheet, &kTrackKey)) return;
     UIView *root = sheet.viewIfLoaded;
     NSArray *track = root ? trackFor(sheet) : nil;
     if (!track) return;
@@ -158,7 +174,10 @@ static void install(UIViewController *sheet) {
     CGFloat width = table.bounds.size.width;
     if (width <= 0) return;
     NSString *text;
-    if (track[2] != NSNull.null) {
+    if (track.count > 3 && track[3] != NSNull.null) {
+        NSString *(^textBlock)(void) = track[3];
+        text = textBlock();
+    } else if (track[2] != NSNull.null) {
         SGRAlbumCountPage *page = track[2];
         text = [page.albumURI isEqual:track[0]] ? SGRAlbumSpotifyPlaysText(page.counts[track[1]]) : nil;
     } else text = SGRAlbumPlaysText(SGRAlbumPlayCount(track[0], track[1]));
@@ -211,7 +230,6 @@ static void install(UIViewController *sheet) {
 
 %ctor {
     if (!SGRedesignedUI()) return;
-    if (SGRAlbumPlayCountsWhere() != SGRAlbumPlayCountsInMenu) return;
     %init;
     // Posted on the main thread (AlbumPlays.m).
     [NSNotificationCenter.defaultCenter addObserverForName:SGRAlbumPlayCountsDidChangeNotification object:nil queue:nil usingBlock:^(NSNotification *note) {

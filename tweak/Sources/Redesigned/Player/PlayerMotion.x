@@ -348,6 +348,12 @@ static void layOut(void) {
     CGRect frame = CGRectMake(0, 0, size.width, MAX(size.height, screen) + field.bleed.bottom);
     if (!CGRectEqualToRect(sg_motion.frame, frame)) sg_motion.frame = frame;
     sg_motion.screenHeight = screen;
+    static BOOL knownFill, lastFill;
+    BOOL fill = SGFlag(SGRKeyPlayerFillArtwork, NO);
+    if (!knownFill || fill != lastFill) {
+        knownFill = YES; lastFill = fill;
+        [sg_motion setNeedsLayout];
+    }
     // A field Spotify built again is covered too.
     field.covered = sg_covering;
 }
@@ -517,12 +523,16 @@ static BOOL animatedBackground(void) {
     return SGRPlayerBackground() == SGRPlayerBackgroundAnimated && !videoShowing();
 }
 
+static BOOL staticCoverWanted(void) {
+    return animatedBackground() && SGFlag(SGRKeyPlayerStaticCover, NO);
+}
+
 static BOOL clipWanted(void) {
-    return animatedBackground() && motionAllowed();
+    return animatedBackground() && !staticCoverWanted() && motionAllowed();
 }
 
 static BOOL stillWanted(void) {
-    return animatedBackground() && SGRPlayerStillOn();
+    return animatedBackground() && (SGRPlayerStillOn() || SGFlag(SGRKeyPlayerStaticCover, NO));
 }
 
 static BOOL showStill(void);
@@ -667,7 +677,8 @@ static BOOL showStill(void) {
     BOOL showing = sg_stillOf && [sg_shown isEqualToString:sg_track];
     BOOL artworkValid = [uri isEqualToString:sg_track] && picture.CGImage &&
         picture.size.width * picture.scale >= kStillLeastPixels;
-    BOOL eligible = showing || [sg_noClip isEqualToString:sg_track] ||
+    BOOL staticCover = staticCoverWanted();
+    BOOL eligible = showing || staticCover || [sg_noClip isEqualToString:sg_track] ||
         [sg_handoverTimedOut isEqualToString:sg_track] || !motionAllowed();
     if (!stillWanted() || !artworkValid || !eligible) {
         // Revoke immediately if the still mode turned off or the current track's artwork became invalid/removed;
@@ -688,6 +699,11 @@ static BOOL showStill(void) {
     sg_stillOf = identity;
     SGLog(@"redesign player: no clip for %@, its cover as the still, %.0f px wide", sg_track, picture.size.width * picture.scale);
     return YES;
+}
+
+void SGRPlayerStaticCoverUpdate(void) {
+    if (!SGFlag(SGRKeyPlayerStaticCover, NO) && sg_stillOf && !SGRPlayerStillOn()) clear(YES);
+    [sg_follower restart];
 }
 
 void SGRPlayerStillChanged(void) {
@@ -774,8 +790,15 @@ static BOOL beginTrack(NSString *track) {
     BOOL held = [track isEqualToString:sg_shown] && brieflyUnseen() &&
         ((sg_motionFile && clipWanted()) || (sg_stillOf && stillWanted()));
     if (!visible && held) return NO;
+    BOOL staticCover = visible && staticCoverWanted();
     BOOL wanted = visible && clipWanted();
     BOOL still = visible && stillWanted();
+    if (staticCover) {
+        if (![sg_shown isEqualToString:track]) clear(NO);
+        // Suppressing motion is not a failure to find the track's clip.
+        if (!showStill() && sg_motionFile) clear(YES);
+        return NO;
+    }
     // The same track walked again (Notification Center, the player seen again, a setting) keeps its answer until the
     // walk gives a new one (`found`), so Still or Colors, the full-screen cover or the Visualizer stay up instead of
     // Fluid showing and the blur and palette being read again in between. Another track has no answer yet, and the
