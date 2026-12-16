@@ -266,12 +266,12 @@ static BOOL writeReady(AVAssetWriter *writer, AVAssetWriterInput *input, CMTime 
 static BOOL writeLayoutPartial(NSURL *partial, CGImageRef backdrop, CGImageRef cover, NSString *previous, NSString *line,
                                  NSString *translation, NSString *next, CGSize size, SGLyricsClipStyle style,
                                  SGLyricsClipLayout layout, SGLyricsClipTextSize textSize, SGLyricsClipFont face,
-                                 int32_t fps, BOOL (^current)(void)) {
+                                 int32_t fps, BOOL breathe, BOOL (^current)(void)) {
     if (current && !current()) return NO;
     AVAssetWriter *writer = [AVAssetWriter assetWriterWithURL:partial fileType:AVFileTypeMPEG4 error:nil];
     if (!writer) return NO;
-    // A scene has no backdrop to breathe: one frame, held as long as the loop.
-    int32_t frames = style == SGLyricsClipAnimated && !SGLyricsClipIsScene(layout) ? kLoopSeconds * fps : 1;
+    // Scenes and fixed-scale cards hold one frame for the full artwork loop.
+    int32_t frames = style == SGLyricsClipAnimated && breathe && !SGLyricsClipIsScene(layout) ? kLoopSeconds * fps : 1;
     CMTime length = CMTimeMake(style == SGLyricsClipAnimated ? kLoopSeconds : kStillSeconds, 1);
     AVAssetWriterInput *input = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:@{
         AVVideoCodecKey: AVVideoCodecTypeH264,
@@ -357,16 +357,24 @@ BOOL SGLyricsClipWriteWithFont(NSURL *file, CGImageRef backdrop, CGImageRef cove
                                  NSString *translation, NSString *next, CGSize size, SGLyricsClipStyle style,
                                  SGLyricsClipLayout layout, SGLyricsClipTextSize textSize, SGLyricsClipFont face, BOOL (^current)(void)) {
     return publishClip(file, ^BOOL(NSURL *partial) {
-        return writeLayoutPartial(partial, backdrop, cover, previous, line, translation, next, size, style, layout, textSize, face, kFPS, current);
+        return writeLayoutPartial(partial, backdrop, cover, previous, line, translation, next, size, style, layout, textSize, face, kFPS, YES, current);
+    });
+}
+
+static BOOL writeBackdrop(NSURL *file, CGImageRef backdrop, CGSize size, int32_t fps, BOOL breathe, BOOL (^current)(void)) {
+    if (!backdrop || fps <= 0) return NO;
+    return publishClip(file, ^BOOL(NSURL *partial) {
+        return writeLayoutPartial(partial, backdrop, NULL, nil, nil, nil, nil, size, SGLyricsClipAnimated,
+                                  SGLyricsClipLeft, SGLyricsClipTextMedium, (SGLyricsClipFont){0}, fps, breathe, current);
     });
 }
 
 BOOL SGLyricsClipWriteBackdrop(NSURL *file, CGImageRef backdrop, CGSize size, int32_t fps, BOOL (^current)(void)) {
-    if (!backdrop || fps <= 0) return NO;
-    return publishClip(file, ^BOOL(NSURL *partial) {
-        return writeLayoutPartial(partial, backdrop, NULL, nil, nil, nil, nil, size, SGLyricsClipAnimated,
-                                  SGLyricsClipLeft, SGLyricsClipTextMedium, (SGLyricsClipFont){0}, fps, current);
-    });
+    return writeBackdrop(file, backdrop, size, fps, YES, current);
+}
+
+BOOL SGLyricsClipWriteStillBackdrop(NSURL *file, CGImageRef backdrop, CGSize size, int32_t fps, BOOL (^current)(void)) {
+    return writeBackdrop(file, backdrop, size, fps, NO, current);
 }
 
 // Over moving artwork. The video is read as BGRA, the dimming and the words are drawn into each frame where

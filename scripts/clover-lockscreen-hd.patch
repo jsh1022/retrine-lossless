@@ -40,7 +40,7 @@ index f214262..bc06533 100644
                      done = YES;
                  }];
 diff --git a/harness/shader-port/companion/LockScreen.m b/harness/shader-port/companion/LockScreen.m
-index 5d5a49f..ea65f66 100644
+index 5d5a49f..d6e4261 100644
 --- a/harness/shader-port/companion/LockScreen.m
 +++ b/harness/shader-port/companion/LockScreen.m
 @@ -1,4 +1,5 @@
@@ -49,7 +49,17 @@ index 5d5a49f..ea65f66 100644
  #import "Shared/ShaderPort/SGPortCards.h"
  #import <CommonCrypto/CommonDigest.h>
  #import <MediaPlayer/MediaPlayer.h>
-@@ -189,7 +190,7 @@ static UIImage *coverFor(SPTPlayerTrack *track) {
+@@ -6,8 +7,7 @@
+ static void (*setExtras)(NSString *, NSDictionary *, NSString *);
+ static void (*posterFor)(NSURL *, void (^)(UIImage *));
+ static NSInteger (*msToChange)(NSArray *, NSInteger, NSInteger);
+-static BOOL (*writeStill)(NSURL *, CGImageRef, NSString *, NSString *, CGSize, NSInteger);
+-static BOOL (*writeBackdrop)(NSURL *, CGImageRef, CGSize, int32_t, BOOL (^)(void));
++static BOOL (*writeCard)(NSURL *, CGImageRef, CGSize, int32_t, BOOL (^)(void));
+ static NSString *const owner = @"shaders.companion";
+ static NSString *const artistOwner = @"shaders.artist";
+ static NSString *heldArtist, *heldTitle;
+@@ -189,12 +189,12 @@ static UIImage *coverFor(SPTPlayerTrack *track) {
      MPMediaItemArtwork *art = info[MPMediaItemPropertyArtwork];
      if ([track.trackTitle isEqual:info[MPMediaItemPropertyTitle]] &&
          [track.artistName isEqual:info[MPMediaItemPropertyArtist]] && [art isKindOfClass:MPMediaItemArtwork.class])
@@ -58,28 +68,56 @@ index 5d5a49f..ea65f66 100644
      return fallbackCover;
  }
  
-@@ -227,7 +228,9 @@ static void updateCard(SPTPlayerState *state) API_AVAILABLE(ios(26.0)) {
+ static void updateCard(SPTPlayerState *state) API_AVAILABLE(ios(26.0)) {
+-    if (!writeStill && !writeBackdrop) {
++    if (!writeCard) {
+         selected.clipStatus = @"Card encoder unavailable on this host";
+         return;
+     }
+@@ -227,7 +227,9 @@ static void updateCard(SPTPlayerState *state) API_AVAILABLE(ios(26.0)) {
      if (!jpeg) return;
      uint8_t digest[CC_SHA256_DIGEST_LENGTH];
      CC_SHA256(jpeg.bytes, (CC_LONG)jpeg.length, digest);
 -    NSMutableString *identifier = [NSMutableString stringWithString:@"shaders-card-"];
-+    // Even when the snapshot comes back at the old size, do not reuse the old encoded clip.
-+    NSMutableString *identifier = [NSMutableString stringWithFormat:@"shaders-card-%dx%d-%d-",
-+        SGPortLockVideoWidth, SGPortLockVideoHeight, SGPortLockVideoFPS];
++    // Old cached movies include the breathing animation, even at the same resolution.
++    NSMutableString *identifier = [NSMutableString stringWithFormat:@"shaders-card-still-%dx%d-",
++        SGPortLockVideoWidth, SGPortLockVideoHeight];
      for (NSUInteger i = 0; i < sizeof(digest); i++) [identifier appendFormat:@"%02x", digest[i]];
      if ([published isEqual:identifier] || pendingCard) return;
      pendingCard = identifier;
-@@ -237,8 +240,8 @@ static void updateCard(SPTPlayerState *state) API_AVAILABLE(ios(26.0)) {
+@@ -237,9 +239,10 @@ static void updateCard(SPTPlayerState *state) API_AVAILABLE(ios(26.0)) {
          NSURL *file = SGMotionMadeFile(identifier);
          BOOL ready = file && [NSFileManager.defaultManager fileExistsAtPath:file.path];
          if (!ready && image.CGImage && file) {
 -            CGSize size = CGSizeMake(480, 640);
 -            ready = writeBackdrop ? writeBackdrop(file, image.CGImage, size, 15, nil) :
+-                writeStill(file, image.CGImage, nil, nil, size, 0);
 +            CGSize size = CGSizeMake(SGPortLockVideoWidth, SGPortLockVideoHeight);
-+            ready = writeBackdrop ? writeBackdrop(file, image.CGImage, size, SGPortLockVideoFPS, nil) :
-                 writeStill(file, image.CGImage, nil, nil, size, 0);
++            // Lyrics are already in the snapshot. Hold one frame at a fixed scale so
++            // publishing the next line cannot reset a running zoom.
++            ready = writeCard(file, image.CGImage, size, SGPortLockVideoFPS, nil);
          }
          dispatch_async(dispatch_get_main_queue(), ^{
+             if (round != generation) return;
+@@ -271,7 +274,7 @@ static void update(void) {
+         return;
+     }
+     if (nativeChoiceChanged()) { yieldArtwork(); return; }
+-    if (!published && !triedMovie && (!pick.lockStyle || writeBackdrop || writeStill) &&
++    if (!published && !triedMovie && (!pick.lockStyle || writeCard) &&
+         UIApplication.sharedApplication.applicationState == UIApplicationStateActive &&
+         !NSProcessInfo.processInfo.lowPowerModeEnabled && takeArtwork()) {
+         dispatch_async(dispatch_get_main_queue(), ^{ update(); });
+@@ -317,8 +320,7 @@ void ShaderHostInstallLockScreen(void) {
+         posterFor = ShaderHostSymbol("SGMotionPoster");
+         if (!observe || !setExtras || !posterFor) return;
+         msToChange = ShaderHostSymbol("SGKaraokeMsToChange");
+-        writeStill = ShaderHostSymbol("SGLyricsClipWrite");
+-        writeBackdrop = ShaderHostSymbol("SGLyricsClipWriteBackdrop");
++        writeCard = ShaderHostSymbol("SGLyricsClipWriteStillBackdrop");
+         writer = dispatch_queue_create("shaders.companion.cards", DISPATCH_QUEUE_SERIAL);
+         static ShaderHostLockObserver *observer;
+         observer = [ShaderHostLockObserver new];
 diff --git a/tweak/Sources/Shared/ShaderPort/SGPortCards.m b/tweak/Sources/Shared/ShaderPort/SGPortCards.m
 index 96efead..56d87a4 100644
 --- a/tweak/Sources/Shared/ShaderPort/SGPortCards.m

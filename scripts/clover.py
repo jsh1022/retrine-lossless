@@ -20,6 +20,8 @@ def check_host(header, symbols):
     required = set(re.findall(r"\bX\((SG\w+)\)", header))
     if not required:
         raise ValueError("cannot read Clover's required host API")
+    # CSS lock-screen cards use the existing native still encoder, never the zooming wrapper.
+    required.add("SGLyricsClipWriteStillBackdrop")
     if {"_SGShaderPortSection", "_SGShaderPortSections"} & symbols:
         raise ValueError("Retrine already contains a shader library")
     missing = sorted(name for name in required if "_" + name not in symbols)

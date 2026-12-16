@@ -9,11 +9,14 @@ import clover
 class CloverTests(unittest.TestCase):
     def test_host_requires_all_exports(self):
         header = "X(SGOne) X(SGTwo)"
-        clover.check_host(header, {"_SGOne", "_SGTwo"})
+        exports = {"_SGOne", "_SGTwo", "_SGLyricsClipWriteStillBackdrop"}
+        clover.check_host(header, exports)
         with self.assertRaisesRegex(ValueError, "SGTwo"):
-            clover.check_host(header, {"_SGOne"})
+            clover.check_host(header, exports - {"_SGTwo"})
+        with self.assertRaisesRegex(ValueError, "SGLyricsClipWriteStillBackdrop"):
+            clover.check_host(header, {"_SGOne", "_SGTwo", "_SGLyricsClipWriteBackdrop"})
         with self.assertRaisesRegex(ValueError, "shader library"):
-            clover.check_host(header, {"_SGOne", "_SGTwo", "_SGShaderPortSections"})
+            clover.check_host(header, exports | {"_SGShaderPortSections"})
         with self.assertRaisesRegex(ValueError, "required host API"):
             clover.check_host("", set())
 
