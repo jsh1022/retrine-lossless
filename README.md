@@ -189,6 +189,8 @@ make install                 # 빌드 후 본인 인증서로 서명해 기기�
 [Clover](https://github.com/SpyGdev/Clover/tree/3c1fc529d5a4b653ba562360229e7c3407057da1)는 기본적으로 포함되지 않습니다.
 `CLOVER=1`은 Apple Silicon Mac에서 전체 Xcode(iPhoneOS 26 SDK 이상), Rust, Cargo와 Rust 버전에 맞는 `rust-src`가 필요합니다. 고정된 버전의 Clover를 내려받아 별도로 빌드합니다. `PREBUILT`와 함께 쓸 수 없습니다.
 Clover의 기준 버전은 Retrine 1.0.2-beta.2로, beta.4에서는 실험적 지원입니다. 설치 후 **모드 설정 → Clover**에서 켜고 Prism 데모를 선택하거나 **Import shader from Files**로 직접 준비한 셰이더를 가져오세요.
+
+이 테스트 브랜치에서는 Clover 잠금 화면 출력만 **720×960**으로 높입니다. 프레임 수는 15fps 그대로이며, 플레이어 셰이더에는 영향이 없습니다. 첫 생성에 시간이 더 걸릴 수 있습니다.
 플레이어와 전체 화면 가사에 적용하려면 **재설계 UI**를 켜고 앱을 다시 시작하세요. 잠금 화면은 iOS 26 이상에서 지원됩니다.
 
 Linux에서는 컴파일 없이 릴리스에 첨부된 `retrine-prebuilt-kit.tar.gz`와 `retrine-prebuilt-kit.tar.gz.sha256`을 같은 폴더에 받아 조립합니다. 소스가 그 릴리스 태그와 같아야 합니다.

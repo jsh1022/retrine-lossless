@@ -12,6 +12,7 @@ from macho_inspect import MachO
 
 SOURCE = "https://github.com/SpyGdev/Clover"
 REVISION = "3c1fc529d5a4b653ba562360229e7c3407057da1"
+LOCKSCREEN_PATCH = Path(__file__).resolve().with_name("clover-lockscreen-hd.patch")
 
 
 def check_host(header, symbols):
@@ -24,6 +25,11 @@ def check_host(header, symbols):
     missing = sorted(name for name in required if "_" + name not in symbols)
     if missing:
         raise ValueError("missing Retrine exports: " + ", ".join(missing))
+
+
+def apply_lockscreen_patch(src, patch=LOCKSCREEN_PATCH):
+    # Apply only to the verified upstream checkout; fail the build if the patch does not fit.
+    subprocess.run(["git", "-C", src, "apply", "--whitespace=error", patch], check=True)
 
 
 def build(ipa, host, work):
@@ -47,6 +53,8 @@ def build(ipa, host, work):
         raise ValueError("unexpected Clover revision")
     subprocess.run(git + ["checkout", "-q", "--detach", REVISION], check=True)
 
+    apply_lockscreen_patch(src)
+
     companion = src / "harness/shader-port/companion"
     exported = subprocess.check_output(["xcrun", "nm", "-arch", "arm64", "-gUj", host], text=True)
     check_host((companion / "Host.h").read_text(), set(exported.splitlines()))
@@ -55,7 +63,7 @@ def build(ipa, host, work):
                    env={**os.environ, "CLOVER_RUST_OUT": str(work / "rust")})
     bundle = work / "Retrine.bundle"
     shutil.copyfile(src / "LICENSE", bundle / "Clover-LICENSE.txt")
-    (bundle / "Clover-source.txt").write_text(f"Clover by SpyGdev (GPL-3.0)\n{SOURCE}/tree/{REVISION}\n")
+    (bundle / "Clover-source.txt").write_text(f"Clover by SpyGdev (GPL-3.0)\n{SOURCE}/tree/{REVISION}\nRetrine patch: scripts/clover-lockscreen-hd.patch\n")
 
 
 def verify(app):

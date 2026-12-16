@@ -1,0 +1,233 @@
+diff --git a/harness/shader-port/cards.m b/harness/shader-port/cards.m
+index f214262..bc06533 100644
+--- a/harness/shader-port/cards.m
++++ b/harness/shader-port/cards.m
+@@ -2,6 +2,7 @@
+ #import <WebKit/WebKit.h>
+ #import "Shared/ShaderPort/SGShaderPortStore.m"
+ #import "Shared/ShaderPort/SGPortCard.h"
++#import "Shared/ShaderPort/SGPortLockQuality.h"
+ 
+ static void waitFor(BOOL *done) {
+     NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:10];
+@@ -16,7 +17,10 @@ int main(int argc, char **argv) { @autoreleasepool {
+     WKWebViewConfiguration *config = [WKWebViewConfiguration new];
+     config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
+     config.defaultWebpagePreferences.allowsContentJavaScript = NO;
+-    WKWebView *web = [[WKWebView alloc] initWithFrame:NSMakeRect(0,0,480,640) configuration:config];
++    WKWebView *web = [[WKWebView alloc]
++        initWithFrame:NSMakeRect(0, 0, SGPortLockCardWidth, SGPortLockCardHeight) configuration:config];
++    WKSnapshotConfiguration *snapshot = [WKSnapshotConfiguration new];
++    snapshot.snapshotWidth = @(SGPortLockVideoWidth);
+     [web loadHTMLString:SGCardDocument baseURL:nil];
+     NSDate *limit = [NSDate dateWithTimeIntervalSinceNow:10];
+     while (web.loading && limit.timeIntervalSinceNow > 0)
+@@ -46,9 +50,13 @@ int main(int argc, char **argv) { @autoreleasepool {
+             [web callAsyncJavaScript:SGCardDraw arguments:@{@"setup":line ? setup : NSNull.null,@"d":d}
+                 inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld completionHandler:^(id height,NSError *error) {
+                 if (error) NSLog(@"%@ %@",shader.name,error);
+-                assert(!error && [height integerValue] == 640);
+-                [web takeSnapshotWithConfiguration:nil completionHandler:^(NSImage *image,NSError *failure) {
+-                    assert(!failure && image.size.width == 480);
++                assert(!error && [height integerValue] == SGPortLockCardHeight);
++                [web takeSnapshotWithConfiguration:snapshot completionHandler:^(NSImage *image,NSError *failure) {
++                    assert(!failure && image.size.width == SGPortLockVideoWidth &&
++                        image.size.height == SGPortLockVideoHeight);
++                    CGImageRef raster = [image CGImageForProposedRect:NULL context:nil hints:nil];
++                    assert(raster && CGImageGetWidth(raster) >= SGPortLockVideoWidth &&
++                        CGImageGetHeight(raster) >= SGPortLockVideoHeight);
+                     if (line) [unique addObject:image.TIFFRepresentation];
+                     done = YES;
+                 }];
+diff --git a/harness/shader-port/companion/LockScreen.m b/harness/shader-port/companion/LockScreen.m
+index 5d5a49f..ea65f66 100644
+--- a/harness/shader-port/companion/LockScreen.m
++++ b/harness/shader-port/companion/LockScreen.m
+@@ -1,4 +1,5 @@
+ #import "Host.h"
++#import "Shared/ShaderPort/SGPortLockQuality.h"
+ #import "Shared/ShaderPort/SGPortCards.h"
+ #import <CommonCrypto/CommonDigest.h>
+ #import <MediaPlayer/MediaPlayer.h>
+@@ -189,7 +190,7 @@ static UIImage *coverFor(SPTPlayerTrack *track) {
+     MPMediaItemArtwork *art = info[MPMediaItemPropertyArtwork];
+     if ([track.trackTitle isEqual:info[MPMediaItemPropertyTitle]] &&
+         [track.artistName isEqual:info[MPMediaItemPropertyArtist]] && [art isKindOfClass:MPMediaItemArtwork.class])
+-        fallbackCover = [art imageWithSize:CGSizeMake(480, 480)];
++        fallbackCover = [art imageWithSize:CGSizeMake(SGPortLockVideoHeight, SGPortLockVideoHeight)];
+     return fallbackCover;
+ }
+ 
+@@ -227,7 +228,9 @@ static void updateCard(SPTPlayerState *state) API_AVAILABLE(ios(26.0)) {
+     if (!jpeg) return;
+     uint8_t digest[CC_SHA256_DIGEST_LENGTH];
+     CC_SHA256(jpeg.bytes, (CC_LONG)jpeg.length, digest);
+-    NSMutableString *identifier = [NSMutableString stringWithString:@"shaders-card-"];
++    // Even when the snapshot comes back at the old size, do not reuse the old encoded clip.
++    NSMutableString *identifier = [NSMutableString stringWithFormat:@"shaders-card-%dx%d-%d-",
++        SGPortLockVideoWidth, SGPortLockVideoHeight, SGPortLockVideoFPS];
+     for (NSUInteger i = 0; i < sizeof(digest); i++) [identifier appendFormat:@"%02x", digest[i]];
+     if ([published isEqual:identifier] || pendingCard) return;
+     pendingCard = identifier;
+@@ -237,8 +240,8 @@ static void updateCard(SPTPlayerState *state) API_AVAILABLE(ios(26.0)) {
+         NSURL *file = SGMotionMadeFile(identifier);
+         BOOL ready = file && [NSFileManager.defaultManager fileExistsAtPath:file.path];
+         if (!ready && image.CGImage && file) {
+-            CGSize size = CGSizeMake(480, 640);
+-            ready = writeBackdrop ? writeBackdrop(file, image.CGImage, size, 15, nil) :
++            CGSize size = CGSizeMake(SGPortLockVideoWidth, SGPortLockVideoHeight);
++            ready = writeBackdrop ? writeBackdrop(file, image.CGImage, size, SGPortLockVideoFPS, nil) :
+                 writeStill(file, image.CGImage, nil, nil, size, 0);
+         }
+         dispatch_async(dispatch_get_main_queue(), ^{
+diff --git a/tweak/Sources/Shared/ShaderPort/SGPortCards.m b/tweak/Sources/Shared/ShaderPort/SGPortCards.m
+index 96efead..56d87a4 100644
+--- a/tweak/Sources/Shared/ShaderPort/SGPortCards.m
++++ b/tweak/Sources/Shared/ShaderPort/SGPortCards.m
+@@ -1,5 +1,6 @@
+ #import "SGPortCards.h"
+ #import "SGPortCard.h"
++#import "SGPortLockQuality.h"
+ #import "Shared/Lyrics/Lyrics.h"
+ #import "Shared/Player/PlayerState.h"
+ #import "Core/SGCore.h"
+@@ -112,7 +113,10 @@ static NSString *stamp(SGKaraokeLine *line) {
+         if (error || [height integerValue] <= 0) { [job failed:error]; return; }
+         job.setup = nil;
+         WKSnapshotConfiguration *config = [WKSnapshotConfiguration new];
+-        config.snapshotWidth = @(480 / MAX(1,job.web.traitCollection.displayScale));
++        // WKSnapshotConfiguration takes points; the snapshot is returned at device scale.
++        // Keep the WebView bounds unchanged so fixed-pixel style layouts do not move.
++        CGFloat scale = job.web.traitCollection.displayScale ?: job.web.contentScaleFactor;
++        config.snapshotWidth = @(SGPortLockVideoWidth / MAX(1, scale));
+         [job.web takeSnapshotWithConfiguration:config completionHandler:^(UIImage *image,NSError *failure) {
+             if (job != cards) return;
+             if (!image) { [job failed:failure]; return; }
+@@ -168,7 +172,8 @@ NSData *SGPortCardFor(SGPortShader *pick, NSArray<SGKaraokeLine *> *lines, UIIma
+                 WKWebViewConfiguration *config = [WKWebViewConfiguration new];
+                 config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
+                 config.defaultWebpagePreferences.allowsContentJavaScript = NO;
+-                job.web = [[WKWebView alloc] initWithFrame:CGRectMake(0,0,480,640) configuration:config];
++                job.web = [[WKWebView alloc]
++                    initWithFrame:CGRectMake(0, 0, SGPortLockCardWidth, SGPortLockCardHeight) configuration:config];
+                 job.web.navigationDelegate = job;
+                 [job.web loadHTMLString:SGCardDocument baseURL:nil];
+             });
+diff --git a/tweak/Sources/Shared/ShaderPort/SGPortLockQuality.h b/tweak/Sources/Shared/ShaderPort/SGPortLockQuality.h
+new file mode 100644
+index 0000000..61366fd
+--- /dev/null
++++ b/tweak/Sources/Shared/ShaderPort/SGPortLockQuality.h
+@@ -0,0 +1,17 @@
++#pragma once
++
++// Keep CSS at its authored size (some styles use absolute pixels), but sample
++// it more densely and hand iOS the same 3:4 raster as the Metal movie path.
++enum {
++    SGPortLockCardWidth = 480,
++    SGPortLockCardHeight = 640,
++    SGPortLockVideoWidth = 720,
++    SGPortLockVideoHeight = 960,
++    SGPortLockVideoFPS = 15,
++    // Keep roughly the same bits per pixel as 480x640 at 2 Mb/s.
++    SGPortLockMovieBitRate = 4500000,
++};
++
++_Static_assert(SGPortLockCardWidth * 4 == SGPortLockCardHeight * 3, "lock card requires 3:4 aspect");
++_Static_assert(SGPortLockVideoWidth * 4 == SGPortLockVideoHeight * 3, "lock video requires 3:4 aspect");
++_Static_assert(SGPortLockVideoWidth % 2 == 0 && SGPortLockVideoHeight % 2 == 0, "H.264 requires even dimensions");
+diff --git a/tweak/Sources/Shared/ShaderPort/SGShaderPortClip.m b/tweak/Sources/Shared/ShaderPort/SGShaderPortClip.m
+index dc86abe..1eb2c5e 100644
+--- a/tweak/Sources/Shared/ShaderPort/SGShaderPortClip.m
++++ b/tweak/Sources/Shared/ShaderPort/SGShaderPortClip.m
+@@ -1,11 +1,12 @@
+ // iOS asks for artwork while the app is backgrounded. Prepare an opaque local movie while active;
+ // no MediaPlayer request handler ever starts Metal. Serialize jobs and publish only complete files.
+ #import "SGPortRenderer.h"
++#import "SGPortLockQuality.h"
+ #import "Core/SGCore.h"
+ #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
+ #import <AVFoundation/AVFoundation.h>
+ 
+-enum { kWidth = 480, kHeight = 640, kFPS = 15, kSeconds = 6 };
++enum { kSeconds = 6 };
+ static NSOperationQueue *sg_queue;
+ static NSBlockOperation *sg_current;
+ 
+@@ -16,20 +17,20 @@ void SGShaderPortCancelLockClip(void) {
+ 
+ static BOOL writeMovie(NSURL *url, NSOperation *job, SGPortRenderer *renderer, SGPortFrame frame) {
+     MTLTextureDescriptor *descriptor = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:MTLPixelFormatBGRA8Unorm
+-        width:kWidth height:kHeight mipmapped:NO];
++        width:SGPortLockVideoWidth height:SGPortLockVideoHeight mipmapped:NO];
+     descriptor.storageMode = MTLStorageModeShared;
+     descriptor.usage = MTLTextureUsageRenderTarget;
+     id<MTLTexture> texture = [renderer.device newTextureWithDescriptor:descriptor];
+     if (!texture) return NO;
+     AVAssetWriter *writer = [AVAssetWriter assetWriterWithURL:url fileType:AVFileTypeMPEG4 error:nil];
+     AVAssetWriterInput *input = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:@{
+-        AVVideoCodecKey: AVVideoCodecTypeH264, AVVideoWidthKey: @(kWidth), AVVideoHeightKey: @(kHeight),
+-        AVVideoCompressionPropertiesKey: @{AVVideoAverageBitRateKey: @2000000, AVVideoMaxKeyFrameIntervalKey: @(kFPS)}
++        AVVideoCodecKey: AVVideoCodecTypeH264, AVVideoWidthKey: @(SGPortLockVideoWidth), AVVideoHeightKey: @(SGPortLockVideoHeight),
++        AVVideoCompressionPropertiesKey: @{AVVideoAverageBitRateKey: @(SGPortLockMovieBitRate), AVVideoMaxKeyFrameIntervalKey: @(SGPortLockVideoFPS)}
+     }];
+     AVAssetWriterInputPixelBufferAdaptor *adaptor = [AVAssetWriterInputPixelBufferAdaptor
+         assetWriterInputPixelBufferAdaptorWithAssetWriterInput:input sourcePixelBufferAttributes:@{
+             (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
+-            (id)kCVPixelBufferWidthKey: @(kWidth), (id)kCVPixelBufferHeightKey: @(kHeight)
++            (id)kCVPixelBufferWidthKey: @(SGPortLockVideoWidth), (id)kCVPixelBufferHeightKey: @(SGPortLockVideoHeight)
+         }];
+     if (![writer canAddInput:input]) return NO;
+     [writer addInput:input];
+@@ -37,7 +38,7 @@ static BOOL writeMovie(NSURL *url, NSOperation *job, SGPortRenderer *renderer, S
+     [writer startSessionAtSourceTime:kCMTimeZero];
+     double deadline = CACurrentMediaTime() + 30;
+     BOOL ok = YES;
+-    for (int i = 0; i < kFPS * kSeconds && ok; i++) @autoreleasepool {
++    for (int i = 0; i < SGPortLockVideoFPS * kSeconds && ok; i++) @autoreleasepool {
+         while (!input.readyForMoreMediaData && writer.status == AVAssetWriterStatusWriting &&
+                !job.cancelled && CACurrentMediaTime() < deadline) [NSThread sleepForTimeInterval:.002];
+         if (job.cancelled || CACurrentMediaTime() >= deadline || writer.status != AVAssetWriterStatusWriting) {
+@@ -45,8 +46,8 @@ static BOOL writeMovie(NSURL *url, NSOperation *job, SGPortRenderer *renderer, S
+             break;
+         }
+         frame.index = i;
+-        frame.delta = 1.f / kFPS;
+-        frame.time = (float)i / kFPS;
++        frame.delta = 1.f / SGPortLockVideoFPS;
++        frame.time = (float)i / SGPortLockVideoFPS;
+         frame.motion = frame.sinceTrackChange = frame.time;
+         id<MTLCommandBuffer> command = [renderer draw:frame into:texture opaque:YES];
+         if (!command || job.cancelled) { ok = NO; break; }
+@@ -65,9 +66,9 @@ static BOOL writeMovie(NSURL *url, NSOperation *job, SGPortRenderer *renderer, S
+         ok = CVPixelBufferLockBaseAddress(pixels, 0) == kCVReturnSuccess;
+         if (ok) {
+             [texture getBytes:CVPixelBufferGetBaseAddress(pixels) bytesPerRow:CVPixelBufferGetBytesPerRow(pixels)
+-                   fromRegion:MTLRegionMake2D(0, 0, kWidth, kHeight) mipmapLevel:0];
++                   fromRegion:MTLRegionMake2D(0, 0, SGPortLockVideoWidth, SGPortLockVideoHeight) mipmapLevel:0];
+             CVPixelBufferUnlockBaseAddress(pixels, 0);
+-            ok = [adaptor appendPixelBuffer:pixels withPresentationTime:CMTimeMake(i, kFPS)];
++            ok = [adaptor appendPixelBuffer:pixels withPresentationTime:CMTimeMake(i, SGPortLockVideoFPS)];
+         }
+         CVPixelBufferRelease(pixels);
+     }
+@@ -102,7 +103,7 @@ void SGShaderPortLockClip(SGPortShader *shader, NSString *uri, void (^done)(NSUR
+         feed.color1 = live.color1;
+         feed.color2 = live.color2;
+     }
+-    SGPortFrame frame = SGPortSnapshot(CGSizeMake(kWidth, kHeight), 1, NO);
++    SGPortFrame frame = SGPortSnapshot(CGSizeMake(SGPortLockVideoWidth, SGPortLockVideoHeight), 1, NO);
+     // A repeatable loop, not a second playback clock. Cache by track, shader and visual inputs.
+     frame.position = 0;
+     frame.playing = YES;
+@@ -116,8 +117,8 @@ void SGShaderPortLockClip(SGPortShader *shader, NSString *uri, void (^done)(NSUR
+     [job addExecutionBlock:^{
+         NSBlockOperation *work = weak;
+         if (!work || work.cancelled) return;
+-        NSMutableString *key = [NSMutableString stringWithFormat:@"shader-v2:%dx%d:%d:%d\n%@\n%@\n%g:%d\n%@:%@:%@:%@:%@\n",
+-            kWidth, kHeight, kFPS, kSeconds, uri, shader.identifier, frame.duration, frame.reduceMotion,
++        NSMutableString *key = [NSMutableString stringWithFormat:@"shader-v3:%dx%d:%d:%d\n%@\n%@\n%g:%d\n%@:%@:%@:%@:%@\n",
++            SGPortLockVideoWidth, SGPortLockVideoHeight, SGPortLockVideoFPS, kSeconds, uri, shader.identifier, frame.duration, frame.reduceMotion,
+             feed.accent, feed.color0, feed.color1, feed.color2, feed.artworkID];
+         for (SGPortShaderParam *param in shader.params) [key appendFormat:@"%lu:%a\n", (unsigned long)param.slot, param.value];
+         [key appendString:shader.source];
