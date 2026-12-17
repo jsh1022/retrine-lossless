@@ -27,7 +27,7 @@ class CloverTests(unittest.TestCase):
             (src / "unchanged.txt").write_text("unchanged\n")
             patch = src / "test.patch"
             patch.write_text("--- a/render.txt\n+++ b/render.txt\n@@ -1 +1 @@\n-480x640\n+720x960\n")
-            clover.apply_lockscreen_patch(src, patch)
+            clover.apply_clover_patch(src, patch)
             self.assertEqual((src / "render.txt").read_text(), "720x960\n")
             self.assertEqual((src / "unchanged.txt").read_text(), "unchanged\n")
 

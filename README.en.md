@@ -191,7 +191,7 @@ make install                 # build, sign with your certificate and install on 
 `CLOVER=1` fetches pinned sources and builds the companion on an Apple Silicon Mac with full Xcode (iPhoneOS 26+ SDK), Rust, Cargo and matching `rust-src`. It cannot be combined with `PREBUILT`.
 Clover targets Retrine 1.0.2-beta.2; beta.4 support is experimental. Enable **Mod Settings → Clover** and try Prism or **Import shader from Files** with your own shaders.
 
-Clover outputs Lock Screen artwork at **960×1280**. CSS lyric cards update at a fixed scale without the zoom effect. Animated Lock Screen shaders still run at 15 fps, and player shaders are unchanged.
+Clover outputs Lock Screen artwork at **960×1280**. CSS lyric cards update at a fixed scale without the zoom effect. Animated Lock Screen shaders still run at 15 fps. When full lyrics open, only the Player shader background is blurred; lyrics and controls remain sharp.
 For the player and full-screen lyrics, enable **Redesigned UI** and restart Spotify. Lock Screen artwork requires iOS 26+.
 
 On Linux, assemble without compiling from the `retrine-prebuilt-kit.tar.gz` attached to a release, downloaded together

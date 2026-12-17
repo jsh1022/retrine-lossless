@@ -1,0 +1,89 @@
+diff --git a/harness/shader-port/companion/Host.h b/harness/shader-port/companion/Host.h
+--- a/harness/shader-port/companion/Host.h
++++ b/harness/shader-port/companion/Host.h
+@@ -39,6 +39,7 @@
+ void ShaderHostRefreshFeed(void);
+ void ShaderHostCoverChanged(UIView *field);
+ void ShaderHostOwnField(UIView *shader, UIView *field);
++BOOL ShaderHostPlayerLyricsOpen(UIView *field);
+ BOOL ShaderHostIsFullLyrics(UIView *page);
+ 
+ #ifndef SHADER_HOST_IMPLEMENTATION
+diff --git a/harness/shader-port/companion/Player.m b/harness/shader-port/companion/Player.m
+--- a/harness/shader-port/companion/Player.m
++++ b/harness/shader-port/companion/Player.m
+@@ -119,6 +119,14 @@
+     return nil;
+ }
+ 
++BOOL ShaderHostPlayerLyricsOpen(UIView *field) {
++    if (!field) return NO;
++    if (playerField && field == playerField()) return lyricsOpen && lyricsOpen();
++    if (![landscapeCovers objectForKey:field]) return NO;
++    UIViewController *controller = controllerOf(field);
++    return landscapeClass && [controller isKindOfClass:landscapeClass] && !ShaderHostBool(controller, "_bare");
++}
++
+ UIView *SGRShaderLyricsCanvas(UIView *page) {
+     for (UIView *view = page.superview; view; view = view.superview) {
+         if (fullscreenClass && [view isKindOfClass:fullscreenClass]) return view;
+diff --git a/tweak/Sources/Shared/ShaderPort/SGShaderPortEngine.m b/tweak/Sources/Shared/ShaderPort/SGShaderPortEngine.m
+--- a/tweak/Sources/Shared/ShaderPort/SGShaderPortEngine.m
++++ b/tweak/Sources/Shared/ShaderPort/SGShaderPortEngine.m
+@@ -128,6 +128,7 @@
+     BOOL _noDrawable, _reading;
+ #ifdef SG_SHADER_COMPANION
+     BOOL _ownsField;
++    UIVisualEffectView *_playerLyricsBlur;
+ #endif
+     SGKaraokeLine *_line;
+     NSArray<SGKaraokeLine *> *_lyricSource;
+@@ -239,8 +240,29 @@
+     }
+ }
+ 
++#ifdef SG_SHADER_COMPANION
++- (void)updatePlayerLyricsBlur:(BOOL)active {
++    if (!active) {
++        [_playerLyricsBlur removeFromSuperview];
++        _playerLyricsBlur = nil;
++        return;
++    }
++    if (_playerLyricsBlur) return;
++    // A subview of the shader canvas composites above its Metal layer, while
++    // the host's karaoke lines, cover thumbnail and controls stay above it.
++    _playerLyricsBlur = [[UIVisualEffectView alloc]
++        initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark]];
++    _playerLyricsBlur.frame = self.bounds;
++    _playerLyricsBlur.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
++    _playerLyricsBlur.userInteractionEnabled = NO;
++    _playerLyricsBlur.accessibilityElementsHidden = YES;
++    [self addSubview:_playerLyricsBlur];
++}
++#endif
++
+ - (void)stop {
+ #ifdef SG_SHADER_COMPANION
++    [self updatePlayerLyricsBlur:NO];
+     ShaderHostOwnField(self, nil);
+     _ownsField = NO;
+     self.hidden = YES;
+@@ -483,6 +505,7 @@
+         UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+     if (!shaderVisible(self.superview)) {
+ #ifdef SG_SHADER_COMPANION
++        [self updatePlayerLyricsBlur:NO];
+         if (_ownsField) ShaderHostOwnField(self, nil);
+         _ownsField = NO;
+ #endif
+@@ -495,6 +518,10 @@
+     if (_shader.spot == SGShaderPortSpotPlayer) {
+         BOOL pausedForLyrics = lyricsCoverPlayer(self.window);
+         if (self.hidden != pausedForLyrics) self.hidden = pausedForLyrics;
++#ifdef SG_SHADER_COMPANION
++        // Sample the live host state: switching from lyrics to queue need not lay out the field.
++        [self updatePlayerLyricsBlur:!pausedForLyrics && ShaderHostPlayerLyricsOpen(self.superview)];
++#endif
+         if (pausedForLyrics) {
+             [self readInputs:NO];
+             _started += now - _lastFrame;
