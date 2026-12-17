@@ -153,7 +153,7 @@ index 96efead..56d87a4 100644
              });
 diff --git a/tweak/Sources/Shared/ShaderPort/SGPortLockQuality.h b/tweak/Sources/Shared/ShaderPort/SGPortLockQuality.h
 new file mode 100644
-index 0000000..61366fd
+index 0000000..6d2c462
 --- /dev/null
 +++ b/tweak/Sources/Shared/ShaderPort/SGPortLockQuality.h
 @@ -0,0 +1,17 @@
@@ -164,11 +164,11 @@ index 0000000..61366fd
 +enum {
 +    SGPortLockCardWidth = 480,
 +    SGPortLockCardHeight = 640,
-+    SGPortLockVideoWidth = 720,
-+    SGPortLockVideoHeight = 960,
++    SGPortLockVideoWidth = 960,
++    SGPortLockVideoHeight = 1280,
 +    SGPortLockVideoFPS = 15,
 +    // Keep roughly the same bits per pixel as 480x640 at 2 Mb/s.
-+    SGPortLockMovieBitRate = 4500000,
++    SGPortLockMovieBitRate = 8000000,
 +};
 +
 +_Static_assert(SGPortLockCardWidth * 4 == SGPortLockCardHeight * 3, "lock card requires 3:4 aspect");
