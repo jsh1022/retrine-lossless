@@ -53,7 +53,7 @@ spotifyglass_CFLAGS := -fobjc-arc -ISources -DSG_VERSION=\"$(SG_VERSION)\"
 # SG_DRIVER=1 for those, and every other build (make release, the release workflow's .deb) leaves it out.
 SG_DRIVER ?= 0
 spotifyglass_CFLAGS += -DSG_DRIVER=$(SG_DRIVER)
-spotifyglass_FRAMEWORKS := UIKit CoreBluetooth QuartzCore UniformTypeIdentifiers PhotosUI MediaPlayer CoreImage AudioToolbox AVFoundation AVKit CoreMedia CoreVideo CoreHaptics Accelerate CoreMotion CoreML CoreText OSLog Metal ReplayKit
+spotifyglass_FRAMEWORKS := UIKit CoreBluetooth QuartzCore UniformTypeIdentifiers PhotosUI MediaPlayer CoreImage AudioToolbox AVFoundation AVKit CoreMedia CoreVideo CoreHaptics Accelerate CoreMotion CoreML CoreText OSLog Metal ReplayKit Network Security WebKit
 # zlib unpacks KuGou's KRC lyrics (Shared/LyricsSources/KuGou.m).
 spotifyglass_LIBRARIES := z sqlite3
 spotifyglass_FRAMEWORKS += Vision
@@ -73,7 +73,7 @@ CLOVER ?= 1
 ifeq ($(CLOVER),1)
 SG_CLOVER := ../vendor/clover-wgsl
 spotifyglass_CFLAGS += -DSG_CLOVER=1
-spotifyglass_FRAMEWORKS += ImageIO WebKit
+spotifyglass_FRAMEWORKS += ImageIO
 spotifyglass_OBJ_FILES += $(SG_CLOVER)/build/ios/libclover_wgsl.a
 Sources/Shared/ShaderPort/Draft.m_CFLAGS := -I$(SG_CLOVER)/include
 spotifyglass.all.tweak.variables: sg-clover
@@ -90,7 +90,7 @@ endif
 
 ifeq ($(WIREGUARD),1)
 spotifyglass_CFLAGS += -DSG_WIREGUARD=1
-spotifyglass_FRAMEWORKS += Network Security CoreFoundation
+spotifyglass_FRAMEWORKS += CoreFoundation
 SG_WIREGUARD_DYLIB := ../WireGuard/build/libsgwg.dylib
 SG_WIREGUARD_DEPS := Sources/Shared/WireGuard/SGWGBridge.h $(shell find ../WireGuard -path ../WireGuard/build -prune -o -type f \( -name '*.go' -o -name '*.c' -o -name '*.h' -o -name 'go.mod' -o -name 'go.sum' -o -name 'build-ios.sh' \) -print | sort)
 spotifyglass.all.tweak.variables: $(SG_WIREGUARD_DYLIB)

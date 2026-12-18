@@ -14,6 +14,7 @@ typedef NS_ENUM(NSInteger, SGAudioTier) {
     SGAudioTierVeryHigh,
     SGAudioTierLossless,
     SGAudioTierLossless24,
+    SGAudioTierUnreported, // Redesigned badge can open details before the source reports a tier.
 };
 
 typedef NS_ENUM(NSInteger, SGAudioSource) {
