@@ -1,6 +1,6 @@
-// History extends Spotify's existing queue. Its native current-track view moves
-// into the same scrolling header as native TrackRowQueue history rows; the title,
-// table data source, future cells, editing, shuffle/repeat and timer stay Spotify's.
+// History extends Spotify's existing queue. Use its own row renderer/current-track
+// layout when recognized, with a UIKit history header for other versions.
+// The table data source, upcoming rows, editing and transport stay Spotify's.
 #import "PlayerHistory.h"
 #import "PlayerHistoryRows.h"
 #import "Core/SGCore.h"
@@ -10,7 +10,7 @@
 #import <objc/runtime.h>
 #import <stdatomic.h>
 
-static const NSUInteger kHistoryLimit = 25;
+static const NSUInteger kHistoryLimit = 25, kInitiallyVisibleHistoryRows = 2;
 static char kHistoryAdapter;
 static atomic_uint_fast64_t sgr_historyCommands;
 static _Thread_local BOOL sgr_historyOwnCommand;
@@ -83,6 +83,7 @@ static NSArray *historyIdentity(SPTPlayerState *state, NSArray<SPTPlayerTrack *>
     return identity;
 }
 static UITableView *queueTable(UIView *view) {
+    if (view.hidden || view.alpha <= .01) return nil;
     if ([view isKindOfClass:UITableView.class]) return (UITableView *)view;
     for (UIView *child in view.subviews) {
         UITableView *table = queueTable(child);
@@ -91,21 +92,40 @@ static UITableView *queueTable(UIView *view) {
     return nil;
 }
 
+static UIView *fallbackHistoryRow(SPTPlayerTrack *track) {
+    UIListContentConfiguration *content = [UIListContentConfiguration subtitleCellConfiguration];
+    content.text = track.trackTitle ?: @"제목 없음";
+    content.secondaryText = track.artistName ?: @"";
+    content.secondaryTextProperties.color = UIColor.secondaryLabelColor;
+    content.textProperties.numberOfLines = 1;
+    content.secondaryTextProperties.numberOfLines = 1;
+    return [[UIListContentView alloc] initWithConfiguration:content];
+}
+
 @interface SGRHistoryHeader : UIView
-@property(nonatomic, copy) NSArray<SGRNativeHistoryRow *> *rows;
-@property(nonatomic, strong) UIView *current;
-@property(nonatomic) CGFloat rowHeight;
-@property(nonatomic) CGFloat topGap;
+@property(nonatomic, copy) NSArray<UIView *> *rows;
+// Native components own their views' behavior; retain them along with the row views.
+@property(nonatomic, copy) NSArray<SGRNativeHistoryRow *> *nativeRows;
+@property(nonatomic, strong) UIView *current, *trailingHeader;
+@property(nonatomic, strong) UILabel *caption;
+@property(nonatomic) CGFloat rowHeight, topGap, trailingHeight;
+- (CGFloat)requiredHeight;
 @end
 @implementation SGRHistoryHeader
+- (CGFloat)requiredHeight {
+    return self.topGap + self.rows.count * self.rowHeight +
+        (self.current ? self.rowHeight : self.trailingHeight);
+}
 - (void)layoutSubviews {
     [super layoutSubviews];
-    CGFloat y = self.topGap;
-    for (SGRNativeHistoryRow *row in self.rows) {
-        row.view.frame = CGRectMake(0, y, self.bounds.size.width, self.rowHeight);
+    CGFloat width = self.bounds.size.width, y = self.topGap;
+    self.caption.frame = CGRectMake(16, 0, MAX(0, width - 32), self.topGap);
+    for (UIView *row in self.rows) {
+        row.frame = CGRectMake(0, y, width, self.rowHeight);
         y += self.rowHeight;
     }
-    self.current.frame = CGRectMake(0, y, self.bounds.size.width, self.rowHeight);
+    self.current.frame = CGRectMake(0, y, width, self.rowHeight);
+    self.trailingHeader.frame = CGRectMake(0, y, width, self.trailingHeight);
 }
 @end
 
@@ -119,6 +139,9 @@ static UITableView *queueTable(UIView *view) {
 @property(nonatomic) NSUInteger originalIndex;
 @property(nonatomic) BOOL originalTranslates;
 @property(nonatomic) UIViewAutoresizing originalMask;
+@property(nonatomic) CGRect originalHeaderFrame;
+@property(nonatomic) UIViewAutoresizing originalHeaderMask;
+@property(nonatomic) BOOL originalHeaderTranslates;
 @property(nonatomic, copy) NSArray<SPTPlayerTrack *> *tracks;
 @property(nonatomic, copy) NSArray *identity;
 @property(nonatomic, copy) NSArray *fullHistory, *fullHistoryIdentity, *queriedHistoryIdentity;
@@ -209,7 +232,10 @@ static UITableView *queueTable(UIView *view) {
         [self finishReplay:nil];
         [self restore]; self.tracks = @[]; self.identity = nil; return;
     }
-    NSArray *tracks = historyTracks([self.fullHistoryIdentity isEqual:playbackIdentity(state)] ? self.fullHistory : state.reverse);
+    NSArray *reported = historyTracks(state.reverse);
+    NSArray *fetched = [self.fullHistoryIdentity isEqual:playbackIdentity(state)] ? historyTracks(self.fullHistory) : @[];
+    // An empty or shorter queue callback must not erase useful player-reported history.
+    NSArray *tracks = fetched.count >= reported.count ? fetched : reported;
     NSArray *identity = historyIdentity(state, tracks);
     self.tracks = tracks;
     if (!tracks.count) {
@@ -217,26 +243,32 @@ static UITableView *queueTable(UIView *view) {
     }
     UIViewController *controller = self.controller;
     if (!controller.isViewLoaded || !controller.view.window) return;
+    if (self.header && self.table.tableHeaderView != self.header) [self restore];
     if (self.header && [identity isEqual:self.identity]) { [self layout]; return; }
 
-    UIView *current = self.header.current ?: [SGRNativeHistoryRenderer currentTrackContainerOf:controller];
-    UIStackView *stack = self.originalStack ?: ([current.superview isKindOfClass:UIStackView.class] ? (UIStackView *)current.superview : nil);
     UITableView *table = self.table ?: queueTable(controller.view);
-    if (!current || !stack || !table || (table.tableHeaderView && table.tableHeaderView != self.header)) {
-        [self restore]; [self unavailable]; return;
-    }
-    if (!self.header && ![stack.arrangedSubviews containsObject:current]) { [self unavailable]; return; }
-    NSMutableArray<SGRNativeHistoryRow *> *rows = [NSMutableArray array];
-    for (NSUInteger displayIndex = 0; displayIndex < tracks.count; displayIndex++) {
-        NSUInteger reverseIndex = displayIndex;
-        SPTPlayerTrack *track = tracks[reverseIndex];
-        SGRNativeHistoryRow *row = [SGRNativeHistoryRenderer rowInController:controller title:track.trackTitle ?: @"제목 없음" subtitle:track.artistName ?: @"" artwork:artwork(track)];
-        if (!row) { [self restore]; [self unavailable]; return; }
-        row.view.tag = (NSInteger)reverseIndex;
-        row.view.accessibilityHint = @"이 곡 다시 재생";
-        row.view.accessibilityTraits |= UIAccessibilityTraitButton;
-        row.view.userInteractionEnabled = YES;
-        [row.view addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(replay:)]];
+    if (!table) { [self unavailable]; return; }
+    UIView *existing = self.header ? self.header.trailingHeader : table.tableHeaderView;
+    UIView *current = self.header ? self.header.current : [SGRNativeHistoryRenderer currentTrackContainerOf:controller];
+    UIStackView *stack = [current.superview isKindOfClass:UIStackView.class] ? (UIStackView *)current.superview : nil;
+    BOOL moveCurrent = !self.header && !existing && current && !CGRectIsEmpty(current.bounds) &&
+        [stack.arrangedSubviews containsObject:current];
+
+    NSMutableArray<UIView *> *rows = [NSMutableArray arrayWithCapacity:tracks.count];
+    NSMutableArray<SGRNativeHistoryRow *> *nativeRows = [NSMutableArray arrayWithCapacity:tracks.count];
+    BOOL tryNative = YES;
+    for (NSUInteger index = 0; index < tracks.count; index++) {
+        SPTPlayerTrack *track = tracks[index];
+        SGRNativeHistoryRow *native = tryNative ? [SGRNativeHistoryRenderer rowInController:controller
+            title:track.trackTitle ?: @"제목 없음" subtitle:track.artistName ?: @"" artwork:artwork(track)] : nil;
+        if (native) [nativeRows addObject:native];
+        else tryNative = NO; // One queue has one renderer shape; don't probe it repeatedly.
+        UIView *row = native.view ?: fallbackHistoryRow(track);
+        row.tag = (NSInteger)index;
+        row.accessibilityHint = @"이 곡 다시 재생";
+        row.accessibilityTraits |= UIAccessibilityTraitButton;
+        row.userInteractionEnabled = YES;
+        [row addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(replay:)]];
         [rows addObject:row];
     }
 
@@ -246,29 +278,58 @@ static UITableView *queueTable(UIView *view) {
     CGPoint oldOffset = table.contentOffset;
     [UIView performWithoutAnimation:^{
         if (first) {
-            self.originalStack = stack; self.table = table;
-            self.originalIndex = [stack.arrangedSubviews indexOfObject:current];
-            self.originalTranslates = current.translatesAutoresizingMaskIntoConstraints;
-            self.originalMask = current.autoresizingMask;
+            self.table = table;
             self.header = [SGRHistoryHeader new];
             self.header.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
-            self.header.current = current;
-            self.header.rowHeight = MAX(1, current.bounds.size.height);
-            self.header.topGap = MAX(0, stack.spacing);
-            [stack removeArrangedSubview:current];
-            [current removeFromSuperview];
-            current.translatesAutoresizingMaskIntoConstraints = YES;
-            current.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-            [self.header addSubview:current];
+            if (moveCurrent) {
+                self.originalStack = stack;
+                self.originalIndex = [stack.arrangedSubviews indexOfObject:current];
+                self.originalTranslates = current.translatesAutoresizingMaskIntoConstraints;
+                self.originalMask = current.autoresizingMask;
+                self.header.current = current;
+                self.header.rowHeight = MAX(1, current.bounds.size.height);
+                self.header.topGap = MAX(0, stack.spacing);
+                [stack removeArrangedSubview:current];
+                [current removeFromSuperview];
+                current.translatesAutoresizingMaskIntoConstraints = YES;
+                current.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+                [self.header addSubview:current];
+            } else {
+                self.header.rowHeight = 56;
+                if (existing) {
+                    // Preserve Spotify's existing table header without touching its data source.
+                    self.originalHeaderFrame = existing.frame;
+                    self.originalHeaderMask = existing.autoresizingMask;
+                    self.originalHeaderTranslates = existing.translatesAutoresizingMaskIntoConstraints;
+                    self.header.trailingHeader = existing;
+                    self.header.trailingHeight = CGRectGetHeight(existing.frame);
+                    table.tableHeaderView = nil;
+                    existing.translatesAutoresizingMaskIntoConstraints = YES;
+                    existing.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+                    [self.header addSubview:existing];
+                }
+            }
+            if (!moveCurrent || nativeRows.count < rows.count) {
+                self.header.topGap = MAX(28, self.header.topGap);
+                UILabel *caption = [UILabel new];
+                caption.text = SGL(@"settings.player.queue.history", @"History");
+                caption.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+                caption.textColor = UIColor.secondaryLabelColor;
+                caption.isAccessibilityElement = YES;
+                caption.accessibilityTraits = UIAccessibilityTraitHeader;
+                self.header.caption = caption;
+                [self.header addSubview:caption];
+            }
         }
-        for (SGRNativeHistoryRow *row in self.header.rows) [row.view removeFromSuperview];
+        for (UIView *row in self.header.rows) [row removeFromSuperview];
         self.header.rows = rows;
-        for (SGRNativeHistoryRow *row in rows) {
-            row.view.translatesAutoresizingMaskIntoConstraints = YES;
-            row.view.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-            [self.header addSubview:row.view];
+        self.header.nativeRows = nativeRows;
+        for (UIView *row in rows) {
+            row.translatesAutoresizingMaskIntoConstraints = YES;
+            row.autoresizingMask = UIViewAutoresizingFlexibleWidth;
+            [self.header addSubview:row];
         }
-        CGFloat height = self.header.topGap + self.header.rowHeight * (rows.count + 1);
+        CGFloat height = self.header.requiredHeight;
         self.header.frame = CGRectMake(0, 0, table.bounds.size.width, height);
         [self.header setNeedsLayout]; [self.header layoutIfNeeded];
         table.tableHeaderView = self.header;
@@ -291,7 +352,8 @@ static UITableView *queueTable(UIView *view) {
     if (table.isTracking || table.isDragging || table.isDecelerating) return NO;
     CGFloat inset = table.adjustedContentInset.top;
     NSUInteger count = self.header.rows.count;
-    CGFloat y = count > 0 ? self.header.topGap + count * self.header.rowHeight : 0;
+    NSUInteger hidden = count > kInitiallyVisibleHistoryRows ? count - kInitiallyVisibleHistoryRows : 0;
+    CGFloat y = hidden ? self.header.topGap + hidden * self.header.rowHeight : 0;
     CGFloat maxOffset = MAX(-inset, table.contentSize.height - table.bounds.size.height + table.adjustedContentInset.bottom);
     table.contentOffset = CGPointMake(table.contentOffset.x, MIN(maxOffset, MAX(-inset, y - inset)));
     return YES;
@@ -301,10 +363,14 @@ static UITableView *queueTable(UIView *view) {
     if (!historyEnabled()) { [self finishReplay:nil]; [self restore]; return; }
     if (self.table.tableHeaderView != self.header) { [self restore]; return; }
     CGFloat width = self.table.bounds.size.width;
-    CGSize fitting = [self.header.current systemLayoutSizeFittingSize:CGSizeMake(width, UILayoutFittingCompressedSize.height)
-                                      withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
-    CGFloat rowHeight = fitting.height > 0 ? fitting.height : self.header.rowHeight;
-    CGFloat height = self.header.topGap + rowHeight * (self.header.rows.count + 1);
+    CGFloat rowHeight = self.header.rowHeight;
+    if (self.header.current) {
+        CGSize fitting = [self.header.current systemLayoutSizeFittingSize:CGSizeMake(width, UILayoutFittingCompressedSize.height)
+                                          withHorizontalFittingPriority:UILayoutPriorityRequired verticalFittingPriority:UILayoutPriorityFittingSizeLevel];
+        if (fitting.height > 0) rowHeight = fitting.height;
+    }
+    CGFloat height = self.header.requiredHeight +
+        (rowHeight - self.header.rowHeight) * (self.header.rows.count + (self.header.current ? 1 : 0));
     if (fabs(self.header.frame.size.width - width) < 0.5 && fabs(self.header.frame.size.height - height) < 0.5) return;
     self.changingLayout = YES;
     self.header.rowHeight = rowHeight;
@@ -324,7 +390,15 @@ static UITableView *queueTable(UIView *view) {
             current.autoresizingMask = self.originalMask;
             [self.originalStack insertArrangedSubview:current atIndex:MIN(self.originalIndex, self.originalStack.arrangedSubviews.count)];
         }
-        if (self.table.tableHeaderView == self.header) self.table.tableHeaderView = nil;
+        UIView *existing = self.header.trailingHeader;
+        if (existing.superview == self.header) {
+            [existing removeFromSuperview];
+            existing.translatesAutoresizingMaskIntoConstraints = self.originalHeaderTranslates;
+            existing.autoresizingMask = self.originalHeaderMask;
+            existing.frame = self.originalHeaderFrame;
+        }
+        // If Spotify already installed a new header, leave that one alone.
+        if (self.table.tableHeaderView == self.header) self.table.tableHeaderView = existing;
         self.header = nil; self.originalStack = nil; self.table = nil;
         [self.controller.viewIfLoaded setNeedsLayout];
     }];
@@ -459,5 +533,11 @@ void SGRPlayerUpdateHistory(UIViewController *controller) {
 }
 void SGRPlayerLayoutHistory(UIViewController *controller) {
     SGRQueueHistory *history = objc_getAssociatedObject(controller, &kHistoryAdapter);
-    [history layout];
+    if (!history.nativePresentation) return;
+    if (history.header) [history layout];
+    else if (controller.viewIfLoaded.window && historyEnabled()) {
+        // Spotify can supply its table or player state after viewDidAppear.
+        [history requestHistory];
+        [history refresh:SGPlayerState()];
+    }
 }
