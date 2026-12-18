@@ -21,11 +21,19 @@
 @property (copy) void (^refresh)(BOOL);
 @property NSInteger current;
 @property NSUInteger bytes;
-@property BOOL ready, busy, exhausted;
+@property BOOL ready, busy, exhausted, restartNeeded;
+- (void)startWeb;
 - (void)draw;
 @end
 
 static SGPortCards *cards;
+static BOOL cardsSuspended;
+void SGPortCardsSetSuspended(BOOL suspended) { cardsSuspended = suspended; }
+
+static BOOL canDrawCards(void) {
+    return !cardsSuspended && UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
+}
+
 static const NSUInteger cardBudget = 24 * 1024 * 1024;
 
 NSString *SGPortCardGeneration(void) { return cards.generation; }
@@ -68,6 +76,17 @@ static NSString *stamp(SGKaraokeLine *line) {
 }
 
 @implementation SGPortCards
+- (void)startWeb {
+    if (cards != self || !canDrawCards() || _web || !_setup || !_pending.count) return;
+    WKWebViewConfiguration *config = [WKWebViewConfiguration new];
+    config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
+    config.defaultWebpagePreferences.allowsContentJavaScript = NO;
+    self.web = [[WKWebView alloc]
+        initWithFrame:CGRectMake(0, 0, SGPortLockCardWidth, SGPortLockCardHeight) configuration:config];
+    self.web.navigationDelegate = self;
+    [self.web loadHTMLString:SGCardDocument baseURL:nil];
+}
+
 - (void)webView:(WKWebView *)web didFinishNavigation:(WKNavigation *)navigation {
     self.ready = YES;
     [self draw];
@@ -76,6 +95,14 @@ static NSString *stamp(SGKaraokeLine *line) {
 - (void)failed:(NSError *)error {
     if (cards != self) return;
     _busy = NO;
+    if (!canDrawCards()) {
+        // WebKit can terminate while locked. Keep previously prepared cues.
+        self.web.navigationDelegate = nil;
+        self.web = nil;
+        self.ready = NO;
+        self.restartNeeded = YES;
+        return;
+    }
     SGPortCardsReset();
     _pick.clipStatus = SGL(@"clover.lock.unavailable", @"Card unavailable");
     SGLog(@"shader port: card %@ failed: %@", _pick.name, error.localizedDescription);
@@ -89,7 +116,7 @@ static NSString *stamp(SGKaraokeLine *line) {
 - (void)webView:(WKWebView *)web didFailProvisionalNavigation:(WKNavigation *)navigation withError:(NSError *)error { [self failed:error]; }
 
 - (void)draw {
-    if (cards != self || !_ready || _busy || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return;
+    if (cards != self || !_ready || _busy || !canDrawCards()) return;
     if (!_pending.count || _exhausted) {
         _pick.clipStatus = _exhausted ? SGL(@"clover.lock.partial", @"Partial cache") : SGL(@"clover.lock.cards", @"Cards ready");
         _web = nil;
@@ -115,6 +142,11 @@ static NSString *stamp(SGKaraokeLine *line) {
         inFrame:nil inContentWorld:WKContentWorld.defaultClientWorld completionHandler:^(id height,NSError *error) {
         SGPortCards *job = weak;
         if (!job || job != cards) return;
+        if (!canDrawCards()) {
+            job.busy = NO;
+            [job.pending insertObject:key atIndex:0];
+            return;
+        }
         if (error || [height integerValue] <= 0) { [job failed:error]; return; }
         job.setup = nil;
         WKSnapshotConfiguration *config = [WKSnapshotConfiguration new];
@@ -146,13 +178,19 @@ static NSString *stamp(SGKaraokeLine *line) {
 }
 @end
 
+NSData *SGPortCardCached(SGPortShader *pick, NSArray<SGKaraokeLine *> *lines,
+                         NSInteger index, BOOL resting) {
+    if (cards.pick != pick || cards.lines != lines) return nil;
+    return cards.images[@(resting ? -index-2 : index)];
+}
+
 NSData *SGPortCardFor(SGPortShader *pick, NSArray<SGKaraokeLine *> *lines, UIImage *cover,
                       NSInteger index, BOOL resting, void (^refresh)(BOOL)) {
     if (!pick.lockStyle || !lines.count) { SGPortCardsReset(); return nil; }
     NSInteger key = resting ? -index-2 : index;
-    if (cards.pick != pick || cards.lines != lines || cards.cover != cover) {
+    if (!canDrawCards()) return SGPortCardCached(pick, lines, index, resting);
+    if (cards.restartNeeded || cards.pick != pick || cards.lines != lines || cards.cover != cover) {
         SGPortCardsReset();
-        if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return nil;
         SGPortCards *job = cards = [SGPortCards new];
         job.generation = NSUUID.UUID.UUIDString;
         job.pick = pick;
@@ -178,13 +216,7 @@ NSData *SGPortCardFor(SGPortShader *pick, NSArray<SGKaraokeLine *> *lines, UIIma
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (job != cards) return;
                 job.setup = setup;
-                WKWebViewConfiguration *config = [WKWebViewConfiguration new];
-                config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
-                config.defaultWebpagePreferences.allowsContentJavaScript = NO;
-                job.web = [[WKWebView alloc]
-                    initWithFrame:CGRectMake(0, 0, SGPortLockCardWidth, SGPortLockCardHeight) configuration:config];
-                job.web.navigationDelegate = job;
-                [job.web loadHTMLString:SGCardDocument baseURL:nil];
+                [job startWeb];
             });
         });
     }
@@ -192,6 +224,7 @@ NSData *SGPortCardFor(SGPortShader *pick, NSArray<SGKaraokeLine *> *lines, UIIma
     if (cards.exhausted && !cards.images[@(key)]) { refresh(NO); return nil; }
     NSUInteger position = [cards.pending indexOfObject:@(key)];
     if (position != NSNotFound && position) [cards.pending moveObjectsAtIndexes:[NSIndexSet indexSetWithIndex:position] toIndex:0];
+    [cards startWeb];
     [cards draw];
     return cards.images[@(key)];
 }

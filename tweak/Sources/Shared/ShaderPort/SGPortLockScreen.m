@@ -151,10 +151,10 @@ static UIImage *coverFor(SPTPlayerTrack *track) {
     return fallbackCover;
 }
 
-static void updateCard(SPTPlayerState *state) API_AVAILABLE(ios(26.0)) {
+static void updateCard(SPTPlayerState *state, BOOL foreground) API_AVAILABLE(ios(26.0)) {
     NSString *track = SGKaraokePlayingTrack();
     NSArray<SGKaraokeLine *> *lines = track ? SGKaraokeLinesForTrack(track) : nil;
-    if (track && !lines && !SGKaraokeLooking(track)) SGKaraokeRequestLyrics(track);
+    if (foreground && track && !lines && !SGKaraokeLooking(track)) SGKaraokeRequestLyrics(track);
     BOOL titleOnly = SGKaraokePublishedTiming(lines) == SGKaraokeTimingNone;
     if (titleOnly) {
         if (!titleLines) {
@@ -175,7 +175,7 @@ static void updateCard(SPTPlayerState *state) API_AVAILABLE(ios(26.0)) {
         if (next > 0) wakeAfter(MAX(.05, (next + 5) / (1000. * (state.playbackSpeed > 0 ? state.playbackSpeed : 1))));
         else stopCue();
     } else stopCue();
-    NSData *jpeg = SGPortCardFor(selected, lines, coverFor(state.track), index, resting, ^(BOOL available) {
+    NSData *jpeg = foreground ? SGPortCardFor(selected, lines, coverFor(state.track), index, resting, ^(BOOL available) {
         if (available) update();
         else {
             [cardWork cancel];
@@ -183,9 +183,13 @@ static void updateCard(SPTPlayerState *state) API_AVAILABLE(ios(26.0)) {
             pendingCard = nil;
             clearOffer();
         }
-    });
+    }) : SGPortCardCached(selected, lines, index, resting);
     desiredCard = jpeg;
-    if (!jpeg) return;
+    if (!jpeg) {
+        // An unprepared cue must not keep displaying the previous lyric while locked.
+        if (!foreground && published) clearOffer();
+        return;
+    }
     uint8_t digest[CC_SHA256_DIGEST_LENGTH];
     CC_SHA256(jpeg.bytes, (CC_LONG)jpeg.length, digest);
     NSMutableString *identifier = [NSMutableString stringWithString:[NSString stringWithFormat:@"shaders-card-still-%dx%d-", SGPortLockVideoWidth, SGPortLockVideoHeight]];
@@ -224,7 +228,10 @@ static void update(void) {
         return;
     }
     if (pick != selected || ![uri isEqual:trackURI]) resetTrack(pick, uri);
-    if (resigned || UIApplication.sharedApplication.applicationState != UIApplicationStateActive) {
+    BOOL foreground = !resigned && UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
+    // A cached CSS card can advance with playback while locked. Metal and
+    // WebKit generation are still foreground only.
+    if (!foreground && !pick.lockStyle) {
         if (!published) clearOffer();
         return;
     }
@@ -235,11 +242,11 @@ static void update(void) {
             clearOffer();
         }
         pick.clipStatus = SGL(@"clover.lock.support", @"Waiting for 3:4 artwork support");
-        if (artworkChecks++ < 6) wakeAfter(1);
+        if (foreground && artworkChecks++ < 6) wakeAfter(1);
         else stopCue();
         return;
     }
-    if (pick.lockStyle) updateCard(state);
+    if (pick.lockStyle) updateCard(state, foreground);
     else {
         stopCue();
         updateMovie(state.track);
@@ -281,7 +288,11 @@ __attribute__((constructor)) static void installLockScreen(void) {
         for (NSString *name in @[UIApplicationWillResignActiveNotification, UIApplicationDidEnterBackgroundNotification]) {
             [center addObserverForName:name object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
                 resigned = YES;
+                SGPortCardsSetSuspended(YES);
                 if (!selected) return;
+                // Keep the CSS cue timer and snapshots of the current track.
+                // SGPortCards still creates snapshots only in the foreground.
+                if (selected.lockStyle) return;
                 cancelWork();
                 if (!published) {
                     clearOffer();
@@ -293,7 +304,10 @@ __attribute__((constructor)) static void installLockScreen(void) {
                                  SGKaraokeLinesKeptNotification, SGPlayerSpeedDidChangeNotification, UIApplicationDidBecomeActiveNotification,
                                  NSProcessInfoPowerStateDidChangeNotification]) {
             [center addObserverForName:name object:nil queue:nil usingBlock:^(NSNotification *note) {
-                if ([name isEqual:UIApplicationDidBecomeActiveNotification]) resigned = NO;
+                if ([name isEqual:UIApplicationDidBecomeActiveNotification]) {
+                    resigned = NO;
+                    SGPortCardsSetSuspended(NO);
+                }
                 if (NSThread.isMainThread && !SGShaderPortOn()) {
                     if (selected) resetTrack(nil, nil);
                     return;

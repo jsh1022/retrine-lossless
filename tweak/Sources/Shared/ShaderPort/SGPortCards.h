@@ -5,5 +5,9 @@
 // Main queue. A nil result can be pending; refresh(NO) means the requested cue cannot be supplied.
 NSData *SGPortCardFor(SGPortShader *pick, NSArray<SGKaraokeLine *> *lines, UIImage *cover,
                       NSInteger index, BOOL resting, void (^refresh)(BOOL available));
+// Return a prepared cue without touching WebKit or changing the preparation job.
+NSData *SGPortCardCached(SGPortShader *pick, NSArray<SGKaraokeLine *> *lines,
+                         NSInteger index, BOOL resting);
+void SGPortCardsSetSuspended(BOOL suspended);
 void SGPortCardsReset(void);
 NSString *SGPortCardGeneration(void);
