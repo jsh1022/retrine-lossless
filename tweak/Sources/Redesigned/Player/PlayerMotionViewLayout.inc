@@ -19,7 +19,8 @@
     CGFloat width = bounds.size.width, total = MAX(1, bounds.size.height);
     CGFloat screen = _screenHeight > 0 ? _screenHeight : total;
     CGFloat height = round(width * _aspect);
-    if (_aspect > kCanvasAspect) height = MAX(height, screen);
+    BOOL fill = _file != nil && SGFlag(SGRKeyPlayerFillArtwork, NO);
+    if (fill || _aspect > kCanvasAspect) height = MAX(height, screen);
     BOOL tall = height < screen - 0.5;
     CGFloat from = tall ? kTallFootFrom : kFootFrom;
     CGFloat seam = round(height * from), blurFrom = MIN(seam, round(screen * kBlurByControls));
@@ -32,6 +33,9 @@
     _clip.frame = _still.bounds;
     _clipMask.frame = _still.bounds;
     _clipMask.locations = @[@0, @(from), @1];
+    _still.mask = fill ? nil : _clipMask;
+    _foot.hidden = fill;
+    _seamBlur.hidden = fill;
     _foot.frame = CGRectMake(0, seam, width, MAX(0, total - seam));
     // A cover shorter than the screen gets the blurred foot below it, a Canvas (which fills the screen) none.
     BOOL shorter = _veilRow && height < screen - 0.5 && total > seam;

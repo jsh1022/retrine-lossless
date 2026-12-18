@@ -264,19 +264,26 @@
 "player.audio_quality.badge.normal" = "Обычное качество";
 "player.audio_quality.badge.very_high" = "Наивысшее качество";
 "player.audio_quality.bits_rate" = "%ld бит/%@";
+"player.audio_quality.current_preparation" = "Current song";
 "player.audio_quality.footnote" = "Сейчас играет · Spotify %@";
 "player.audio_quality.hardware_rate" = "Выход";
 "player.audio_quality.hint" = "Показывает подробности";
 "player.audio_quality.khz" = "%@ кГц";
 "player.audio_quality.no" = "Нет";
+"player.audio_quality.no_current_track" = "No current song";
+"player.audio_quality.no_preparation" = "Waiting for preparation";
+"player.audio_quality.no_sources" = "No addon sources";
 "player.audio_quality.playing_rate" = "Частота дискретизации";
+"player.audio_quality.preparation" = "View Audio Source Details";
 "player.audio_quality.quality" = "Качество";
 "player.audio_quality.resampled" = "Ресемплинг";
+"player.audio_quality.retry_current" = "Retry current song";
 "player.audio_quality.source" = "Источник";
 "player.audio_quality.source.cached" = "Из кэша";
 "player.audio_quality.source.downloaded" = "Скачано";
 "player.audio_quality.source.local_file" = "Локальный файл";
 "player.audio_quality.source.streamed" = "Стриминг";
+"player.audio_quality.source_status.playing" = "Playing";
 "player.audio_quality.summary.high" = "Более высокий битрейт, передающий больше деталей.";
 "player.audio_quality.summary.lossless" = "Качество CD без потерь при сжатии.";
 "player.audio_quality.summary.lossless_24" = "Студийный звук 24 бит без потерь при сжатии.";
@@ -291,6 +298,11 @@
 "player.audio_quality.tier.very_high" = "Очень высокое";
 "player.audio_quality.title" = "Качество звука";
 "player.audio_quality.yes" = "Да";
+
+"player.audio_sources.client_pcm.title" = "Client PCM";
+"player.audio_sources.spotify_quality.title" = "Spotify codec / bitrate";
+"player.audio_sources.spotify_quality.unavailable" = "Not available from a verified player API";
+"player.audio_sources.spotify_uri.title" = "Spotify URI";
 
 "player.grabber.close" = "Закрыть плеер";
 
@@ -421,12 +433,12 @@
 "settings.album.play_counts.choice.in_menu" = "В меню";
 "settings.album.play_counts.choice.in_row" = "В строке";
 "settings.album.play_counts.choice.off" = "Выкл.";
+"settings.album.play_counts.playlist_source" = "Playlist count source";
+"settings.album.play_counts.playlist_title" = "Playlist play counts";
 "settings.album.play_counts.source" = "Источник счётчика";
 "settings.album.play_counts.sources_note" = "«Ваши прослушивания» использует статистику на этом телефоне с сопоставлением по названиям альбома и трека. «Прослушивания в Spotify» берёт данные из метаданных трека Spotify и может быть недоступно.";
-"settings.album.play_counts.spotify_count" = "Прослушивания в Spotify: %@";
 "settings.album.play_counts.spotify_plays" = "Прослушивания в Spotify";
 "settings.album.play_counts.title" = "Счётчик прослушиваний";
-"settings.album.play_counts.your_count" = "Ваши прослушивания: %@";
 "settings.album.play_counts.your_plays" = "Ваши прослушивания";
 "settings.album.preview.a11y" = "Предпросмотр альбома";
 "settings.album.queue.add" = "Добавить в очередь";
@@ -434,6 +446,7 @@
 "settings.album.queue.notice.hint" = "Коснитесь дважды, чтобы закрыть.";
 "settings.album.queue.one_song" = "1 песня";
 "settings.album.queue.songs_format" = "Песен: %lu";
+"settings.album.simplify_playlist_track_titles" = "Simplify playlist song titles";
 "settings.album.title" = "Альбомы";
 "settings.album.track_numbers" = "Номера треков";
 "settings.album.tracks.header" = "Треки";
@@ -628,6 +641,52 @@
 "settings.artwork_clear.clearing" = "Очистка…";
 "settings.artwork_clear.failed" = "Некоторые файлы не удалось удалить.";
 "settings.artwork_clear.title" = "Очистить загруженные обложки и фото исполнителей";
+
+"settings.audio_sources.add_source.message" = "Enter an HTTPS root URL or manifest link you are authorized to use. Up to 8 sources can be saved.";
+"settings.audio_sources.add_source.title" = "Connect an audio source";
+"settings.audio_sources.addon_connection.footer" = "Requires iOS 17 or later. Addons also use the app-wide proxy when it is on.";
+"settings.audio_sources.addon_connection.title" = "Addon connection";
+"settings.audio_sources.addon_priority.footer" = "Before switching, compare Spotify audio with the source to align playback position.";
+"settings.audio_sources.addon_priority.title" = "Addon priority";
+"settings.audio_sources.addon_wireguard.subtitle" = "Applies only to addon lookups and downloads";
+"settings.audio_sources.addon_wireguard.title" = "WireGuard for addons";
+"settings.audio_sources.amazon_proxy.unsupported" = "Amazon Music-only web authentication is unavailable on this iOS version.";
+"settings.audio_sources.amazon_wireguard.subtitle" = "Uses the existing WireGuard profile. Other addons connect directly after restarting the app.";
+"settings.audio_sources.amazon_wireguard.title" = "Amazon Music only through WireGuard";
+"settings.audio_sources.auth.connecting" = "Connecting to the authentication server. Credentials are stored in this device's Keychain.";
+"settings.audio_sources.auth.wireguard_unavailable" = "The web authentication screen does not support app-local WireGuard. Turn WireGuard off and reopen this page to authenticate. Source requests continue to follow the current network policy.";
+"settings.audio_sources.continuous.footer" = "On Wi-Fi, prefetch the next track in full. No later tracks are prefetched. Prefetch continues when automatic switching is off.";
+"settings.audio_sources.continuous.title" = "Continuous playback";
+"settings.audio_sources.credentials_backup.footer" = "Source URLs and WireGuard keys are excluded from settings backups.";
+"settings.audio_sources.current_output.title" = "Current output";
+"settings.audio_sources.downloads.title" = "Downloads and data";
+"settings.audio_sources.local_files.footer" = "Local files: Files app › Spotify › Lossless. If source preparation fails, Spotify playback continues.";
+"settings.audio_sources.lossless.enabled_message" = "Lossless playback is on. Fully close and reopen Spotify to install the playback hooks.";
+"settings.audio_sources.lossless.subtitle" = "Use FLAC or ALAC files and addon sources";
+"settings.audio_sources.lossless.title" = "Lossless playback";
+"settings.audio_sources.mobile_data.footer" = "When off, downloads use unmetered connections only. Audio files are limited to 128 MiB.";
+"settings.audio_sources.mobile_data.title" = "Mobile data";
+"settings.audio_sources.network.title" = "Network and proxy";
+"settings.audio_sources.now_playing.title" = "Now playing";
+"settings.audio_sources.output_connection.title" = "Output and connection";
+"settings.audio_sources.output_mode.title" = "Output mode";
+"settings.audio_sources.playback.title" = "Playback";
+"settings.audio_sources.playback_downloads.title" = "Playback and downloads";
+"settings.audio_sources.prefetch.footer" = "Mobile data use must also be on. When off, only the beginning is prefetched. On Wi-Fi, the next track is prepared in full.";
+"settings.audio_sources.prefetch.title" = "Prefetch";
+"settings.audio_sources.preparation.title" = "Switching and prefetch";
+"settings.audio_sources.profile_proxy.title" = "Profile and app proxy";
+"settings.audio_sources.restart.title" = "Restart Spotify";
+"settings.audio_sources.restart_footer" = "Restart Spotify after making changes.";
+"settings.audio_sources.source_url.placeholder" = "HTTPS source URL";
+"settings.audio_sources.sources.title" = "Sources";
+"settings.audio_sources.title" = "Audio sources";
+"settings.audio_sources.wait.subtitle" = "Play from Spotify after the wait";
+"settings.audio_sources.wait.title" = "Addon wait time";
+"settings.audio_sources.wired_output.footer" = "Experimental. Switching may briefly interrupt playback or increase volume. Bit-perfect output is not guaranteed.";
+"settings.audio_sources.wired_output.title" = "Wired output";
+"settings.audio_sources.wireguard.unavailable" = "This build does not include WireGuard.";
+"settings.audio_sources.wireguard_proxy.title" = "WireGuard proxy";
 
 "settings.audioeffects.amount.title" = "Интенсивность";
 "settings.audioeffects.analogmodeling.subtitle" = "Тёплое звучание лампового усилителя";
@@ -1195,7 +1254,6 @@
 
 "settings.karaoke.advanced.footer" = "Караоке приглушает вокал в песне, чтобы подпевать, или музыку, чтобы слышать только голос, с помощью голосовой модели на этом iPhone: звук никуда не отправляется. Обработка идёт с упреждением на несколько секунд, поэтому вокал меняется через несколько секунд после начала или перемотки.";
 "settings.karaoke.advanced.header" = "Дополнительно";
-
 "settings.karaoke.card.notplaying.subtitle" = "Включите песню, чтобы услышать Караоке";
 "settings.karaoke.card.notplaying.title" = "Не играет";
 "settings.karaoke.card.pause.a11y" = "Пауза";
@@ -2017,6 +2075,7 @@
 "settings.main.live_activity.title" = "Live Activity";
 "settings.main.lock_screen.title" = "Экран блокировки";
 "settings.main.look.header" = "Вид и навигация";
+"settings.main.lossless.title" = "Lossless sources";
 "settings.main.lyrics.title" = "Текст песни";
 "settings.main.mod.title" = "Мод";
 "settings.main.outside.header" = "Вне Spotify и устройства";
@@ -2060,7 +2119,6 @@
 "settings.mod.language.system" = "Системный";
 "settings.mod.language.title" = "Язык";
 "settings.mod.language.vietnamese" = "Tiếng Việt";
-
 "settings.mod.licenses.autoeq.subtitle" = "Коррекции наушников · лицензия MIT";
 "settings.mod.licenses.bs2b.subtitle" = "Crossfeed · лицензия MIT";
 "settings.mod.licenses.eevee.note" = "Автор — whoeevee (whoeevee/EeveeSpotify), под лицензией GNU General Public License v3.0, как и Retrine.\n\nПеренесено в раздел «Premium, реклама и конфиденциальность»: «Скрывать рекламу» (блокировка запуска рекламных сервисов, удаление рекламных блоков с Главной и из Поиска, удаление рекламных разделов из лент, пустые ответы на рекламные запросы), «Скрывать предложения Premium» (всплывающие окна Premium и отключение флагов рекламы и промо) и «Подмена Premium» (перезапись атрибутов аккаунта и правил флагов, а также кроссфейд).";
@@ -2438,7 +2496,6 @@
 "settings.pixie.export.artwork" = "Подготовка обложки…";
 "settings.pixie.export.audio_cancelled" = "Экспорт аудио отменён.";
 "settings.pixie.export.audio_timeout" = "Spotify не предоставил полный читаемый аудиофайл в течение 4 минут. Экспорт остановлен; файлы не отправлены.";
-
 "settings.pixie.export.busy" = "Другой экспорт уже выполняется.";
 "settings.pixie.export.cache_decode_failed" = "Файл кэша найден, но не удалось декодировать его контейнер хранения. Экспортируйте журнал поддержки с включённой диагностикой.";
 "settings.pixie.export.cache_invalid" = "Не удалось проверить кэшированное аудио. Файлы не отправлены.";
@@ -3038,7 +3095,6 @@
 "settings.player.audio_quality.footer" = "Применяется сразу. Нажмите на значок, чтобы увидеть частоту дискретизации и источник звука. При включённых файлах Lossless значок всё равно показывает поток Spotify, а не ваш файл.";
 "settings.player.audio_quality.subtitle" = "Качество воспроизведения песни в Spotify под шкалой прогресса";
 "settings.player.audio_quality.title" = "Качество звука";
-
 "settings.player.background.a11y" = "Фон";
 "settings.player.background.animated" = "Анимированный";
 "settings.player.background.black" = "Чисто чёрный";
@@ -3073,6 +3129,8 @@
 "settings.player.cover_cd.title" = "С CD-диском";
 "settings.player.disable_canvas.title" = "Отключить Canvas";
 "settings.player.expand_sticky_header.title" = "Разворачивать закреплённую шапку по нажатию";
+"settings.player.fill_artwork.subtitle" = "Extend animated artwork behind the controls to fill the screen.";
+"settings.player.fill_artwork.title" = "Fill artwork to the bottom";
 "settings.player.fluid.blur" = "Размытие";
 "settings.player.fluid.brightness" = "Яркость";
 "settings.player.fluid.footer" = "«Плавный» создаёт текучее движение обложки и плавный переход к следующей, расходуя чуть больше заряда. Яркость выше 100% может ухудшить читаемость белого текста. На паузе фон замирает. «Анимированный» и «Визуализатор» используют эти параметры, когда показывают «Живой» фон.";
@@ -3209,6 +3267,10 @@
 "settings.player.sleep_fade.subtitle" = "Пока в «Экспериментах» принудительно включено «Плавное затухание», собственный таймер Spotify затухает по-своему.";
 "settings.player.song_card.menu" = "Поделиться карточкой песни";
 "settings.player.sound_menu" = "Скорость, тон и реверберация";
+"settings.player.spotify_title_font.subtitle" = "Use Spotify’s font, size and weight for the song title and artist.";
+"settings.player.spotify_title_font.title" = "Spotify title text style";
+"settings.player.static_cover.subtitle" = "Show the album cover full-screen instead of animated artwork.";
+"settings.player.static_cover.title" = "Static full-screen cover";
 "settings.player.title" = "Плеер";
 "settings.player.transcript" = "Расшифровка";
 "settings.player.visualizer_heat.subtitle" = "Не останавливает визуализатор при нагреве iPhone. Повышает расход заряда.";
@@ -3376,6 +3438,7 @@
 "settings.search.listening_stats.keywords" = "статистика история лучшие песни серии чарты";
 "settings.search.live_activity.keywords" = "dynamic island экран блокировки apple watch carplay карточка активность";
 "settings.search.lock_screen.keywords" = "экран блокировки обои живая обложка текст виджет";
+"settings.search.lossless.keywords" = "FLAC ALAC addon source provider quality authentication";
 "settings.search.lyrics.keywords" = "караоке перевод романизация фуригана синхронизация задержка";
 "settings.search.mod.keywords" = "о моде версия обновление экспорт импорт резервная копия диагностика";
 "settings.search.none" = "Ничего не найдено";
@@ -3647,7 +3710,6 @@
 "settings.stats.see_all" = "Все";
 "settings.stats.status.error_retry" = "Не удалось загрузить историю. Откройте заново для повтора.";
 "settings.stats.status.exporting" = "Экспорт…";
-
 "settings.stats.status.importing" = "Импорт…";
 "settings.stats.status.loading" = "Загрузка…";
 "settings.stats.status.no_plays" = "Пока нет прослушиваний";
@@ -4082,9 +4144,9 @@
 "settings.wireguard.reason_keychain_locked" = "Связка ключей заблокирована. Разблокируйте устройство и откройте Spotify заново.";
 "settings.wireguard.reason_keychain_rollback" = "Связка ключей стала недоступна при замене профиля (ошибка %d). Разблокируйте устройство и откройте Spotify заново, чтобы восстановить прежний профиль, или импортируйте файл .conf снова.";
 "settings.wireguard.reason_kind_changed" = "Тип подключения был изменён после запуска. Полностью закройте и снова откройте Spotify для применения сохранённого подключения.";
+"settings.wireguard.reason_listener_failed" = "Не удалось зарезервировать локальный loopback-порт для туннеля. Перезапустите Spotify и попробуйте снова.";
 "settings.wireguard.reason_loader_host" = "Заблокировано записями среды загрузчика в бинарном файле приложения (LC_DYLD_ENVIRONMENT). Используйте неизменённый проверенный IPA.";
 "settings.wireguard.reason_loader_process" = "Заблокировано переопределениями среды динамического загрузчика (DYLD_*). Контейнеры или загрузчики твиков, задающие переменные DYLD, не могут загрузить движок WireGuard.";
-"settings.wireguard.reason_listener_failed" = "Не удалось зарезервировать локальный loopback-порт для туннеля. Перезапустите Spotify и попробуйте снова.";
 "settings.wireguard.reason_missing_record" = "Этот IPA собран без проверки транспорта WireGuard. Переустановите проверенный IPA перед включением.";
 "settings.wireguard.reason_proxy_clear_failed" = "Не удалось удалить прежний пароль прокси из Связки ключей. Разблокируйте устройство и попробуйте снова.";
 "settings.wireguard.reason_proxy_password" = "Аутентификация прокси включена, но сохранённый пароль отсутствует. Введите пароль заново и нажмите «Сохранить этот тип подключения».";

@@ -17,6 +17,7 @@
 NSNotificationName const SGRAlbumPlayCountsDidChangeNotification = @"SGRAlbumPlayCountsDidChange";
 
 static NSDictionary<NSString *, NSNumber *> *sgr_counts;
+static NSDictionary<NSString *, NSNumber *> *sgr_countsByURI;
 static NSUInteger sgr_generation;     // the log generation the counts were taken from
 static NSUInteger sgr_counted;          // how many of its plays they cover
 static BOOL sgr_started, sgr_active, sgr_pending;
@@ -43,11 +44,12 @@ static NSString *keyOf(NSString *album, NSString *title) {
 
 static void refresh(void);
 
-static void counted(NSObject *request, NSUInteger generation, NSUInteger total, NSDictionary *counts) {
+static void counted(NSObject *request, NSUInteger generation, NSUInteger total, NSDictionary *counts, NSDictionary *countsByURI) {
     if (request != sgr_request) return;
     sgr_request = nil;
-    BOOL changed = ![counts isEqualToDictionary:sgr_counts ?: @{}];
+    BOOL changed = ![counts isEqualToDictionary:sgr_counts ?: @{}] || ![countsByURI isEqualToDictionary:sgr_countsByURI ?: @{}];
     sgr_counts = counts;
+    sgr_countsByURI = countsByURI;
     sgr_generation = generation;
     sgr_counted = total;
     if (changed) [NSNotificationCenter.defaultCenter postNotificationName:SGRAlbumPlayCountsDidChangeNotification object:nil];
@@ -63,7 +65,7 @@ static void refresh(void) {
         if (request != sgr_request) return;
         // A failed load has no complete history to count.
         if (log.loadError) {
-            counted(request, log.playsGeneration, 0, @{});
+            counted(request, log.playsGeneration, 0, @{}, @{});
             return;
         }
         NSUInteger generation = log.playsGeneration;
@@ -72,11 +74,14 @@ static void refresh(void) {
         NSArray<SGPlay *> *fresh = [log playsFromIndex:from];
         NSUInteger total = from + fresh.count;
         NSDictionary *base = grew ? sgr_counts : @{};
+        NSDictionary *uriBase = grew ? sgr_countsByURI : @{};
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
             NSMutableDictionary<NSString *, NSNumber *> *counts = [base mutableCopy] ?: [NSMutableDictionary dictionary];
+            NSMutableDictionary<NSString *, NSNumber *> *countsByURI = [uriBase mutableCopy] ?: [NSMutableDictionary dictionary];
             // The same album and title come round again and again; each is folded once.
             NSMutableDictionary<NSString *, NSString *> *keys = [NSMutableDictionary dictionary];
             for (SGPlay *play in fresh) {
+                if (play.uri.length) countsByURI[play.uri] = @(countsByURI[play.uri].unsignedIntegerValue + 1);
                 if (!play.album.length || !play.title.length) continue;
                 NSString *raw = [NSString stringWithFormat:@"%@\x1f%@", play.album, play.title];
                 NSString *key = keys[raw];
@@ -87,7 +92,8 @@ static void refresh(void) {
                 if (key.length) counts[key] = @(counts[key].unsignedIntegerValue + 1);
             }
             NSDictionary *done = [counts copy];
-            SGRDeliverAlbumCount(^{ counted(request, generation, total, done); });
+            NSDictionary *doneByURI = [countsByURI copy];
+            SGRDeliverAlbumCount(^{ counted(request, generation, total, done, doneByURI); });
         });
     }];
 }
@@ -120,4 +126,10 @@ NSUInteger SGRAlbumPlayCount(NSString *album, NSString *title) {
     }
     NSString *key = keyOf(album, title);
     return key ? sgr_counts[key].unsignedIntegerValue : 0;
+}
+
+NSUInteger SGRPlayCountForTrackURI(NSString *uri) {
+    if (!uri.length) return 0;
+    SGRAlbumPlayCount(nil, nil); // Starts or resumes the same append-only history reader.
+    return sgr_countsByURI[uri].unsignedIntegerValue;
 }

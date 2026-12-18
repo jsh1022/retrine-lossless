@@ -1,28 +1,51 @@
 /* Retrine's Vietnamese. Historical license and Pixie lookup keys remain stable. */
 
 "bulk.all_saved" = "Tất cả bài hát đã có bản dịch được lưu bằng ngôn ngữ này.";
+
 "bulk.auth" = "Dịch vụ dịch đã từ chối truy cập. Kiểm tra khóa API hoặc tài khoản của bạn.";
+
 "bulk.busy" = "Dịch vụ vẫn đang bận. Vui lòng thử lại sau.";
+
 "bulk.cancelled" = "Đã hủy dịch";
+
 "bulk.changed" = "Trình dịch, khóa API hoặc ngôn ngữ đã thay đổi. Kiểm tra cài đặt của bạn và bắt đầu lại.";
+
 "bulk.complete" = "Hoàn tất dịch";
+
 "bulk.confirm" = "Bài hát không trùng: %lu\nCần dịch: %lu\nĐã lưu: %lu (bỏ qua)";
+
 "bulk.cost" = "Sử dụng API: Lời bài hát của tối đa %lu bài sẽ được gửi tới nhà cung cấp này. Mỗi bài có thể cần nhiều yêu cầu, tiêu tốn hạn mức và phát sinh chi phí.";
+
 "bulk.empty" = "Không tìm thấy bài hát Spotify nào.";
+
 "bulk.kept" = "Các bản dịch đã lưu vẫn được giữ nguyên.";
+
 "bulk.load_error" = "Spotify không thể tải toàn bộ danh sách bài hát. Hãy thử lại.";
+
 "bulk.loading" = "Đang tải danh sách bài hát…";
+
 "bulk.pages" = "Trang: %lu · Bài hát không trùng: %lu";
+
 "bulk.pause" = "Dịch vụ đang bận. Thử lại sau %.0f giây…";
+
 "bulk.progress" = "Đang dịch %lu / %lu";
+
 "bulk.provider" = "%@ · %@";
+
 "bulk.quota" = "Hạn mức hoặc tín dụng dịch của bạn đã hết. Kiểm tra tài khoản nhà cung cấp của bạn.";
+
 "bulk.read_error" = "Không thể kiểm tra các bản dịch đã lưu. Hãy mở khóa iPhone rồi thử lại.";
+
 "bulk.setup" = "Bật hoặc định cấu hình trình dịch cho ngôn ngữ này trong Cài đặt › Lời bài hát › Dịch & AI.";
+
 "bulk.spotify" = "Không thể truy cập Spotify. Hãy phát một bài hát trực tuyến rồi thử lại.";
+
 "bulk.start" = "Bắt đầu dịch";
+
 "bulk.storage" = "Không thể lưu bản dịch. Kiểm tra dung lượng trống và thử lưu lại kết quả chưa lưu trong Bản dịch đã lưu.";
+
 "bulk.summary" = "Đã dịch: %lu · Thất bại: %lu\nĐã lưu trước đó: %lu\nBỏ qua (không có lời hoặc không cần dịch): %lu";
+
 "bulk.title" = "Dịch lời bài hát hàng loạt";
 
 "clover.draft.compile" = "Biên dịch WGSL thất bại.";
@@ -121,67 +144,117 @@
 "clover.settings.title" = "Clover";
 
 "common.add" = "Thêm";
+
 "common.cancel" = "Hủy";
+
 "common.delete" = "Xóa";
+
 "common.done" = "Xong";
+
 "common.later" = "Để sau";
+
 "common.off" = "Tắt";
+
 "common.ok" = "OK";
+
 "common.on" = "Bật";
+
 "common.remove" = "Gỡ bỏ";
 "liked.confirm" = "Xóa %lu bài khỏi Bài hát đã thích?";
 "liked.failed" = "Không thể cập nhật các bài hát đã chọn.";
 "liked.queue_failed" = "Không thể xác nhận đã thêm bài hát vào hàng chờ. Hãy kiểm tra hàng chờ trước khi thử lại.";
 "liked.remove" = "Xóa khỏi Bài hát đã thích";
 "liked.selected" = "Đã chọn: %lu";
+
 "common.reset" = "Đặt lại";
+
 "common.save" = "Lưu";
 
 "dj.change_failed" = "Không thể đổi phiên DJ";
+
 "dj.changing" = "Đang đổi…";
+
 "dj.load_failed" = "DJ không tải được phần tiếp theo. Hãy thử lại.";
+
 "dj.local_wait" = "Phát lại cục bộ chưa sẵn sàng cho chuyển tiếp.";
+
 "dj.mixed_edit" = "Chỉnh sửa riêng bài hát trong hàng chờ và bài của DJ";
+
 "dj.next_set" = "Phiên DJ tiếp theo";
+
 "dj.not_ready" = "DJ hiện chưa sẵn sàng nhận yêu cầu.";
+
 "dj.queued_first" = "Hãy phát các bài trong hàng chờ trước khi đổi phiên DJ.";
+
 "dj.request_hint" = "Yêu cầu DJ một phiên mới bằng gợi ý trung lập";
+
 "dj.send_failed" = "DJ không gửi được yêu cầu. Hãy thử lại.";
+
 "dj.skip_hint" = "Chuyển sang phần DJ tiếp theo";
+
 "dj.unavailable" = "Phiên DJ tiếp theo không khả dụng";
 
 "menu.album" = "Menu album";
+
 "menu.album_discover_hint" = "Mở menu ⋯ trên một album để liệt kê các tùy chọn Spotify tại đây.";
+
 "menu.chapters" = "Chương";
+
 "menu.custom" = "Tùy chỉnh";
+
 "menu.default" = "Mặc định";
+
 "menu.dropdown.back" = "Quay lại";
 "menu.dropdown.title" = "Menu";
+
 "menu.edit_hint" = "Chạm để chuyển mục từ Menu chính sang Thêm, rồi Ẩn, rồi quay lại. Kéo để sắp xếp lại hoặc chuyển giữa các mục.";
+
 "menu.hidden" = "Đã ẩn";
+
 "menu.hidden_count" = "Đã ẩn %lu";
+
 "menu.hide" = "Ẩn bài hát";
+
 "menu.icons" = "Hiển thị biểu tượng menu";
+
 "menu.icons_hint" = "Hiển thị biểu tượng cạnh các mục menu. Thay đổi có hiệu lực ngay.";
+
 "menu.keywords" = "sắp xếp lại\nthêm\nẩn\ntùy chọn Spotify";
+
 "menu.lyrics_pip" = "Lời bài hát Hình trong Hình";
+
 "menu.main" = "Menu chính";
+
 "menu.more" = "Thêm";
+
 "menu.more_count" = "%lu trong Thêm";
+
 "menu.player" = "Menu trình phát";
+
 "menu.playlist" = "Menu danh sách phát";
+
 "menu.playlist_discover_hint" = "Mở menu ⋯ trên một danh sách phát để liệt kê các tùy chọn Spotify tại đây.";
+
 "menu.reset" = "Đặt lại về mặc định";
+
 "menu.section" = "Menu";
+
 "menu.sheet_hint" = "Chạm để ẩn hoặc khôi phục mục. Kéo để sắp xếp lại. Nếu không còn mục nào, menu gốc sẽ hiển thị.";
+
 "menu.song_album.keywords" = "bài hát menu ngữ cảnh phụ đề danh sách phát trình phát";
 "menu.song_album.subtitle" = "Hiển thị tên album cạnh nghệ sĩ trong menu Thêm của bài hát";
 "menu.song_album.title" = "Album trong menu bài hát";
+
 "menu.spotify" = "Tùy chọn Spotify";
+
 "menu.spotify_discover_hint" = "Mở menu ⋯ trên một bài hát một lần để liệt kê từng tùy chọn Spotify tại đây.";
+
 "menu.spotify_item_fallback" = "Tùy chọn Spotify (%@)";
+
 "menu.spotify_other" = "Tùy chọn Spotify khác";
+
 "menu.track" = "Menu bài hát";
+
 "menu.track_discover_hint" = "Mở ⋯ cạnh một bài hát trong album hoặc danh sách phát để liệt kê các tùy chọn tại đây.";
 
 "player.audio_quality.about_kbps" = "Khoảng %ld kbps";
@@ -191,19 +264,26 @@
 "player.audio_quality.badge.normal" = "Chất lượng bình thường";
 "player.audio_quality.badge.very_high" = "Chất lượng cao nhất";
 "player.audio_quality.bits_rate" = "%ld-bit/%@";
+"player.audio_quality.current_preparation" = "Current song";
 "player.audio_quality.footnote" = "Đang phát · Spotify %@";
 "player.audio_quality.hardware_rate" = "Đầu ra";
 "player.audio_quality.hint" = "Hiển thị chi tiết";
 "player.audio_quality.khz" = "%@ kHz";
 "player.audio_quality.no" = "Không";
+"player.audio_quality.no_current_track" = "No current song";
+"player.audio_quality.no_preparation" = "Waiting for preparation";
+"player.audio_quality.no_sources" = "No addon sources";
 "player.audio_quality.playing_rate" = "Tần số lấy mẫu";
+"player.audio_quality.preparation" = "View Audio Source Details";
 "player.audio_quality.quality" = "Chất lượng";
 "player.audio_quality.resampled" = "Đã lấy mẫu lại";
+"player.audio_quality.retry_current" = "Retry current song";
 "player.audio_quality.source" = "Nguồn";
 "player.audio_quality.source.cached" = "Đã lưu bộ nhớ đệm";
 "player.audio_quality.source.downloaded" = "Đã tải xuống";
 "player.audio_quality.source.local_file" = "Tệp cục bộ";
 "player.audio_quality.source.streamed" = "Phát trực tuyến";
+"player.audio_quality.source_status.playing" = "Playing";
 "player.audio_quality.summary.high" = "Tốc độ bit cao hơn giúp thể hiện rõ chi tiết hơn.";
 "player.audio_quality.summary.lossless" = "Chất lượng CD, không bị mất dữ liệu do nén.";
 "player.audio_quality.summary.lossless_24" = "Âm thanh phòng thu 24-bit, không bị mất dữ liệu do nén.";
@@ -218,9 +298,17 @@
 "player.audio_quality.tier.very_high" = "Rất cao";
 "player.audio_quality.title" = "Chất lượng âm thanh";
 "player.audio_quality.yes" = "Có";
+
+"player.audio_sources.client_pcm.title" = "Client PCM";
+"player.audio_sources.spotify_quality.title" = "Spotify codec / bitrate";
+"player.audio_sources.spotify_quality.unavailable" = "Not available from a verified player API";
+"player.audio_sources.spotify_uri.title" = "Spotify URI";
+
 "player.grabber.close" = "Đóng trình phát";
+
 "player.menu.add.save" = "Lưu vào Thư viện";
 "player.menu.add.saved" = "Đổi nơi đã lưu";
+
 "player.speed_pitch.animated_artwork" = "Ảnh bìa động";
 "player.speed_pitch.collapsed" = "Thu gọn";
 "player.speed_pitch.expanded" = "Mở rộng";
@@ -243,7 +331,9 @@
 "player.speed_pitch.title" = "Tốc độ và cao độ";
 "player.speed_pitch.unavailable" = "Không khả dụng";
 "player.speed_pitch.unavailable_here" = "Không khả dụng tại đây";
+
 "player.video_switch.audio" = "Chuyển sang âm thanh";
+
 "player.volume" = "Âm lượng";
 
 "settings.addtab.action.use_link" = "Dùng liên kết";
@@ -343,12 +433,12 @@
 "settings.album.play_counts.choice.in_menu" = "Trong menu";
 "settings.album.play_counts.choice.in_row" = "Trên hàng";
 "settings.album.play_counts.choice.off" = "Tắt";
+"settings.album.play_counts.playlist_source" = "Playlist count source";
+"settings.album.play_counts.playlist_title" = "Playlist play counts";
 "settings.album.play_counts.source" = "Nguồn số lượt phát";
 "settings.album.play_counts.sources_note" = "Lượt phát của bạn dùng Thống kê nghe trên iPhone này, khớp theo tên album và bài hát. Lượt phát Spotify dùng siêu dữ liệu bài hát của Spotify và có thể không khả dụng.";
-"settings.album.play_counts.spotify_count" = "Lượt phát Spotify: %@";
 "settings.album.play_counts.spotify_plays" = "Lượt phát Spotify";
 "settings.album.play_counts.title" = "Số lượt phát";
-"settings.album.play_counts.your_count" = "Lượt phát của bạn: %@";
 "settings.album.play_counts.your_plays" = "Lượt phát của bạn";
 "settings.album.preview.a11y" = "Xem trước album";
 "settings.album.queue.add" = "Thêm vào hàng chờ";
@@ -356,6 +446,7 @@
 "settings.album.queue.notice.hint" = "Chạm hai lần để đóng.";
 "settings.album.queue.one_song" = "1 bài hát";
 "settings.album.queue.songs_format" = "%lu bài hát";
+"settings.album.simplify_playlist_track_titles" = "Simplify playlist song titles";
 "settings.album.title" = "Album";
 "settings.album.track_numbers" = "Số thứ tự bài hát";
 "settings.album.tracks.header" = "Bài hát";
@@ -550,6 +641,52 @@
 "settings.artwork_clear.clearing" = "Đang xóa…";
 "settings.artwork_clear.failed" = "Không thể xóa một số tệp.";
 "settings.artwork_clear.title" = "Xóa ảnh bìa và ảnh nghệ sĩ đã tải";
+
+"settings.audio_sources.add_source.message" = "Enter an HTTPS root URL or manifest link you are authorized to use. Up to 8 sources can be saved.";
+"settings.audio_sources.add_source.title" = "Connect an audio source";
+"settings.audio_sources.addon_connection.footer" = "Requires iOS 17 or later. Addons also use the app-wide proxy when it is on.";
+"settings.audio_sources.addon_connection.title" = "Addon connection";
+"settings.audio_sources.addon_priority.footer" = "Before switching, compare Spotify audio with the source to align playback position.";
+"settings.audio_sources.addon_priority.title" = "Addon priority";
+"settings.audio_sources.addon_wireguard.subtitle" = "Applies only to addon lookups and downloads";
+"settings.audio_sources.addon_wireguard.title" = "WireGuard for addons";
+"settings.audio_sources.amazon_proxy.unsupported" = "Amazon Music-only web authentication is unavailable on this iOS version.";
+"settings.audio_sources.amazon_wireguard.subtitle" = "Uses the existing WireGuard profile. Other addons connect directly after restarting the app.";
+"settings.audio_sources.amazon_wireguard.title" = "Amazon Music only through WireGuard";
+"settings.audio_sources.auth.connecting" = "Connecting to the authentication server. Credentials are stored in this device's Keychain.";
+"settings.audio_sources.auth.wireguard_unavailable" = "The web authentication screen does not support app-local WireGuard. Turn WireGuard off and reopen this page to authenticate. Source requests continue to follow the current network policy.";
+"settings.audio_sources.continuous.footer" = "On Wi-Fi, prefetch the next track in full. No later tracks are prefetched. Prefetch continues when automatic switching is off.";
+"settings.audio_sources.continuous.title" = "Continuous playback";
+"settings.audio_sources.credentials_backup.footer" = "Source URLs and WireGuard keys are excluded from settings backups.";
+"settings.audio_sources.current_output.title" = "Current output";
+"settings.audio_sources.downloads.title" = "Downloads and data";
+"settings.audio_sources.local_files.footer" = "Local files: Files app › Spotify › Lossless. If source preparation fails, Spotify playback continues.";
+"settings.audio_sources.lossless.enabled_message" = "Lossless playback is on. Fully close and reopen Spotify to install the playback hooks.";
+"settings.audio_sources.lossless.subtitle" = "Use FLAC or ALAC files and addon sources";
+"settings.audio_sources.lossless.title" = "Lossless playback";
+"settings.audio_sources.mobile_data.footer" = "When off, downloads use unmetered connections only. Audio files are limited to 128 MiB.";
+"settings.audio_sources.mobile_data.title" = "Mobile data";
+"settings.audio_sources.network.title" = "Network and proxy";
+"settings.audio_sources.now_playing.title" = "Now playing";
+"settings.audio_sources.output_connection.title" = "Output and connection";
+"settings.audio_sources.output_mode.title" = "Output mode";
+"settings.audio_sources.playback.title" = "Playback";
+"settings.audio_sources.playback_downloads.title" = "Playback and downloads";
+"settings.audio_sources.prefetch.footer" = "Mobile data use must also be on. When off, only the beginning is prefetched. On Wi-Fi, the next track is prepared in full.";
+"settings.audio_sources.prefetch.title" = "Prefetch";
+"settings.audio_sources.preparation.title" = "Switching and prefetch";
+"settings.audio_sources.profile_proxy.title" = "Profile and app proxy";
+"settings.audio_sources.restart.title" = "Restart Spotify";
+"settings.audio_sources.restart_footer" = "Restart Spotify after making changes.";
+"settings.audio_sources.source_url.placeholder" = "HTTPS source URL";
+"settings.audio_sources.sources.title" = "Sources";
+"settings.audio_sources.title" = "Audio sources";
+"settings.audio_sources.wait.subtitle" = "Play from Spotify after the wait";
+"settings.audio_sources.wait.title" = "Addon wait time";
+"settings.audio_sources.wired_output.footer" = "Experimental. Switching may briefly interrupt playback or increase volume. Bit-perfect output is not guaranteed.";
+"settings.audio_sources.wired_output.title" = "Wired output";
+"settings.audio_sources.wireguard.unavailable" = "This build does not include WireGuard.";
+"settings.audio_sources.wireguard_proxy.title" = "WireGuard proxy";
 
 "settings.audioeffects.amount.title" = "Mức độ";
 "settings.audioeffects.analogmodeling.subtitle" = "Độ ấm của ampli đèn";
@@ -1938,6 +2075,7 @@
 "settings.main.live_activity.title" = "Live Activity";
 "settings.main.lock_screen.title" = "Màn hình khóa";
 "settings.main.look.header" = "Giao diện & điều hướng";
+"settings.main.lossless.title" = "Lossless sources";
 "settings.main.lyrics.title" = "Lời bài hát";
 "settings.main.mod.title" = "Mod";
 "settings.main.outside.header" = "Ngoài Spotify & thiết bị";
@@ -2991,6 +3129,8 @@
 "settings.player.cover_cd.title" = "Kèm đĩa CD";
 "settings.player.disable_canvas.title" = "Tắt Canvas";
 "settings.player.expand_sticky_header.title" = "Mở rộng tiêu đề cố định khi chạm";
+"settings.player.fill_artwork.subtitle" = "Extend animated artwork behind the controls to fill the screen.";
+"settings.player.fill_artwork.title" = "Fill artwork to the bottom";
 "settings.player.fluid.blur" = "Độ mờ";
 "settings.player.fluid.brightness" = "Độ sáng";
 "settings.player.fluid.footer" = "Mượt mà cho phép ảnh bìa chuyển động trôi và hòa ảnh bìa bài tiếp theo vào, tốn thêm một ít pin. Độ sáng trên 100% có thể khiến chữ trắng khó đọc hơn. Bài hát tạm dừng sẽ giữ nền đứng yên. Chuyển động và Hiệu ứng hình ảnh dùng các thiết lập này ở phần hiển thị Lưu chuyển.";
@@ -3127,6 +3267,10 @@
 "settings.player.sleep_fade.subtitle" = "Khi buộc bật Giảm âm lượng của Labs, bộ hẹn giờ của Spotify vẫn giảm âm lượng theo cách riêng của nó.";
 "settings.player.song_card.menu" = "Chia sẻ thẻ bài hát";
 "settings.player.sound_menu" = "Tốc độ, Cao độ & Vang";
+"settings.player.spotify_title_font.subtitle" = "Use Spotify’s font, size and weight for the song title and artist.";
+"settings.player.spotify_title_font.title" = "Spotify title text style";
+"settings.player.static_cover.subtitle" = "Show the album cover full-screen instead of animated artwork.";
+"settings.player.static_cover.title" = "Static full-screen cover";
 "settings.player.title" = "Trình phát";
 "settings.player.transcript" = "Bản ghi lời";
 "settings.player.visualizer_heat.subtitle" = "Giữ Hiệu ứng hình ảnh chuyển động khi iPhone bị nóng. Tốn pin hơn.";
@@ -3294,6 +3438,7 @@
 "settings.search.listening_stats.keywords" = "thống kê lịch sử bài hát hàng đầu chuỗi ngày bảng xếp hạng";
 "settings.search.live_activity.keywords" = "dynamic island màn hình khóa apple watch carplay thẻ hoạt động";
 "settings.search.lock_screen.keywords" = "màn hình khóa hình nền ảnh bìa động lời bài hát tiện ích";
+"settings.search.lossless.keywords" = "FLAC ALAC addon source provider quality authentication";
 "settings.search.lyrics.keywords" = "lời bài hát karaoke dịch phiên âm furigana đồng bộ độ trễ";
 "settings.search.mod.keywords" = "giới thiệu phiên bản cập nhật xuất nhập sao lưu chẩn đoán";
 "settings.search.none" = "Không có kết quả";
