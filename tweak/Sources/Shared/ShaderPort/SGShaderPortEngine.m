@@ -46,6 +46,7 @@ static SGPortPreparation *prepared[SGShaderPortSpotLockScreen + 1];
 - (instancetype)initWithShader:(SGPortShader *)shader;
 - (void)stop;
 - (void)updateMotion;
+- (void)syncLyricsBlur;
 - (void)requestFrame;
 @end
 
@@ -142,6 +143,7 @@ static BOOL lyricsCoverPlayer(UIWindow *window) {
     __weak UIView *_canvas;
     CAMetalLayer *_backdrop;
     BOOL _noDrawable, _reading;
+    UIVisualEffectView *_lyricsBlur;
     BOOL _ownsField, _inactive, _sceneInactive, _stillQueued, _needsStill, _waitingForPermit;
     SGKaraokeLine *_line;
     NSArray<SGKaraokeLine *> *_lyricSource;
@@ -301,12 +303,29 @@ static BOOL lyricsCoverPlayer(UIWindow *window) {
     _link = nil;
 }
 
+- (void)syncLyricsBlur {
+    BOOL blur = !self.hidden && _shader.spot == SGShaderPortSpotPlayer &&
+        SGRShaderHostLyricsOpen(self.superview) && !lyricsCoverPlayer(self.window);
+    if (blur && !_lyricsBlur) {
+        _lyricsBlur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark]];
+        _lyricsBlur.frame = self.bounds;
+        _lyricsBlur.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        _lyricsBlur.userInteractionEnabled = NO;
+        _lyricsBlur.accessibilityElementsHidden = YES;
+        [self addSubview:_lyricsBlur];
+    } else if (!blur && _lyricsBlur) {
+        [_lyricsBlur removeFromSuperview];
+        _lyricsBlur = nil;
+    }
+}
+
 - (void)stop {
     [self freeze];
     _waitingForPermit = NO;
     SGPortOwnField(self, nil);
     _ownsField = NO;
     self.hidden = YES;
+    [self syncLyricsBlur];
     if ([activeLyrics containsObject:self]) {
         [activeLyrics removeObject:self];
         refreshPlayers();
@@ -340,6 +359,7 @@ static BOOL lyricsCoverPlayer(UIWindow *window) {
     if (![self eligible]) { [self stop]; return; }
     if (self.hidden || _link) _needsStill = YES;
     self.hidden = NO;
+    [self syncLyricsBlur];
     SPTPlayerState *state = SGPlayerState();
     if (!state.isPlaying || state.isPaused) {
         [self freeze];
@@ -801,5 +821,6 @@ void SGShaderPortAttach(UIView *host, SGShaderPortSpot spot, BOOL onTop) {
     } else if (onTop && host.window) frame.size.height = host.window.bounds.size.height;
     if (!CGRectEqualToRect(view.frame, frame)) view.frame = frame;
     else if (view.hidden) [view updateMotion];
+    [view syncLyricsBlur];
     if (!onTop && host.subviews.firstObject != view) [host sendSubviewToBack:view];
 }

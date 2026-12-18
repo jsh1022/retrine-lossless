@@ -9,6 +9,7 @@ BOOL SGRedesignedUI(void) { return YES; }
 void SGRNeedSpectrumReader(BOOL need) { readers += need ? 1 : -1; }
 CGRect SGRShaderCover(UIView *host) { return CGRectNull; }
 BOOL SGRShaderHostVisible(UIView *host) { return !covered; }
+BOOL SGRShaderHostLyricsOpen(UIView *host) { return NO; }
 NSNotificationName const SGRPlayerVisibilityDidChangeNotification = @"fixture.visibility";
 AVPlayerItem *SGRShaderMotionItem(void) { return nil; }
 void SGPortOwnField(UIView *shader, UIView *field) {}

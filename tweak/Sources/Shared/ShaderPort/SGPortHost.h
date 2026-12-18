@@ -8,6 +8,7 @@ enum { SGPortBands = 24 };
 uint64_t SGRShaderSound(uint64_t previous, float bands[SGPortBands], float spectrum[128], float wave[256]);
 CGRect SGRShaderCover(UIView *host);
 BOOL SGRShaderHostVisible(UIView *host);
+BOOL SGRShaderHostLyricsOpen(UIView *host);
 FOUNDATION_EXPORT NSNotificationName const SGRPlayerVisibilityDidChangeNotification;
 AVPlayerItem *SGRShaderMotionItem(void);
 void SGPortOwnField(UIView *shader, UIView *field);

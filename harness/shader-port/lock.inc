@@ -26,7 +26,9 @@ void SGShaderPortLockClip(SGPortShader *shader, SGShaderPortFeed *feed, void (^d
     finishMovie = done;
 }
 BOOL SGKaraokeLooking(NSString *trackID) { return NO; }
-BOOL SGLyricsClipWriteBackdrop(NSURL *file, CGImageRef backdrop, CGSize size, int32_t fps, BOOL (^current)(void)) {
+BOOL SGLyricsClipWriteStillBackdrop(NSURL *file, CGImageRef backdrop, CGSize size, int32_t fps,
+                                     int32_t bitRate, BOOL (^current)(void)) {
+    HARNESS_CHECK(size.width == 960 && size.height == 1280 && fps == 15 && bitRate == 8000000);
     return recordClip(file, @"card", nil, current) && writeFrame(file, backdrop);
 }
 

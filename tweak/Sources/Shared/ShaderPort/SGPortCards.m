@@ -1,3 +1,4 @@
+#import "SGPortLockQuality.h"
 // Portions adapted from SpyGdev/Clover, commit 3c1fc529d5a4b653ba562360229e7c3407057da1 (GPL-3.0).
 #import "SGPortCards.h"
 #import "SGPortCard.h"
@@ -117,7 +118,10 @@ static NSString *stamp(SGKaraokeLine *line) {
         if (error || [height integerValue] <= 0) { [job failed:error]; return; }
         job.setup = nil;
         WKSnapshotConfiguration *config = [WKSnapshotConfiguration new];
-        config.snapshotWidth = @(480 / MAX(1,job.web.traitCollection.displayScale));
+        // WKSnapshotConfiguration takes points; the snapshot is returned at device scale.
+        // Keep the WebView bounds unchanged so fixed-pixel style layouts do not move.
+        CGFloat scale = job.web.traitCollection.displayScale ?: job.web.contentScaleFactor;
+        config.snapshotWidth = @(SGPortLockVideoWidth / MAX(1, scale));
         [job.web takeSnapshotWithConfiguration:config completionHandler:^(UIImage *image,NSError *failure) {
             if (job != cards) return;
             if (!image) { [job failed:failure]; return; }
@@ -177,7 +181,8 @@ NSData *SGPortCardFor(SGPortShader *pick, NSArray<SGKaraokeLine *> *lines, UIIma
                 WKWebViewConfiguration *config = [WKWebViewConfiguration new];
                 config.websiteDataStore = WKWebsiteDataStore.nonPersistentDataStore;
                 config.defaultWebpagePreferences.allowsContentJavaScript = NO;
-                job.web = [[WKWebView alloc] initWithFrame:CGRectMake(0,0,480,640) configuration:config];
+                job.web = [[WKWebView alloc]
+                    initWithFrame:CGRectMake(0, 0, SGPortLockCardWidth, SGPortLockCardHeight) configuration:config];
                 job.web.navigationDelegate = job;
                 [job.web loadHTMLString:SGCardDocument baseURL:nil];
             });

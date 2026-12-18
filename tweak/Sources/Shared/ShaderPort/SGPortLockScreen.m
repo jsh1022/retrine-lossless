@@ -1,3 +1,4 @@
+#import "SGPortLockQuality.h"
 // Portions adapted from SpyGdev/Clover, commit 3c1fc529d5a4b653ba562360229e7c3407057da1 (GPL-3.0).
 #import "Core/SGCore.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
@@ -146,7 +147,7 @@ static UIImage *coverFor(SPTPlayerTrack *track) {
     MPMediaItemArtwork *art = info[MPMediaItemPropertyArtwork];
     if ([track.trackTitle isEqual:info[MPMediaItemPropertyTitle]] &&
         [track.artistName isEqual:info[MPMediaItemPropertyArtist]] && [art isKindOfClass:MPMediaItemArtwork.class])
-        fallbackCover = [art imageWithSize:CGSizeMake(480, 480)];
+        fallbackCover = [art imageWithSize:CGSizeMake(SGPortLockVideoHeight, SGPortLockVideoHeight)];
     return fallbackCover;
 }
 
@@ -187,7 +188,7 @@ static void updateCard(SPTPlayerState *state) API_AVAILABLE(ios(26.0)) {
     if (!jpeg) return;
     uint8_t digest[CC_SHA256_DIGEST_LENGTH];
     CC_SHA256(jpeg.bytes, (CC_LONG)jpeg.length, digest);
-    NSMutableString *identifier = [NSMutableString stringWithString:@"shaders-card-"];
+    NSMutableString *identifier = [NSMutableString stringWithString:[NSString stringWithFormat:@"shaders-card-still-%dx%d-", SGPortLockVideoWidth, SGPortLockVideoHeight]];
     for (NSUInteger i = 0; i < sizeof(digest); i++) [identifier appendFormat:@"%02x", digest[i]];
     if ([published isEqual:identifier] || pendingCard) return;
     pendingCard = identifier;
@@ -196,7 +197,8 @@ static void updateCard(SPTPlayerState *state) API_AVAILABLE(ios(26.0)) {
     NSURL *file = SGMotionMadeFile(identifier);
     UIImage *image = [UIImage imageWithData:jpeg];
     SGMotionMakeFile(file, ^BOOL {
-        return !work.cancelled && SGLyricsClipWriteBackdrop(file, image.CGImage, CGSizeMake(480, 640), 15,
+        return !work.cancelled && SGLyricsClipWriteStillBackdrop(file, image.CGImage,
+            CGSizeMake(SGPortLockVideoWidth, SGPortLockVideoHeight), SGPortLockVideoFPS, SGPortLockMovieBitRate,
                                                            ^BOOL { return !work.cancelled; });
     }, ^(BOOL ready) {
         dispatch_async(dispatch_get_main_queue(), ^{
