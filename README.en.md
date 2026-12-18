@@ -160,6 +160,13 @@ Build the IPA instead.
 
 The downloaded file is checked first, so an HTML login page or a truncated download fails right away.
 
+## retrine-lossless custom build
+
+This branch applies the fork’s lossless sources, playback diagnostics, one-track prefetch, wired output, 25-track history with replay, and album/playlist play count and title options to the official Retrine 1.0.2.
+Clover is native: the Lock Screen exports at 960×1280, and CSS lyric cards change without a whole-card zoom. Full lyrics blur the Player shader background while leaving the lyrics, controls, and dedicated Lyrics shader alone.
+
+To build on a Mac using your existing Spotify 9.2.2 IPA: `make release CLOVER=1 IPA="$HOME/Downloads/Spotify-9.2.2.ipa"`. Do not use the official Retrine prebuilt kit for this branch: it does not contain these changes.
+
 <details>
 <summary><b>Build on a Mac</b></summary>
 
