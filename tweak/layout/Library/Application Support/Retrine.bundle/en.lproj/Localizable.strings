@@ -3273,7 +3273,7 @@
 "settings.player.sound_menu" = "Speed, Pitch & Reverb";
 "settings.player.spotify_title_font.subtitle" = "Use Spotify’s font, size and weight for the song title and artist.";
 "settings.player.spotify_title_font.title" = "Spotify title text style";
-"settings.player.static_cover.subtitle" = "Show the album cover full-screen instead of animated artwork.";
+"settings.player.static_cover.subtitle" = "Show the album cover full-screen when animated artwork is unavailable.";
 "settings.player.static_cover.title" = "Static full-screen cover";
 "settings.player.title" = "Player";
 "settings.player.transcript" = "Transcript";

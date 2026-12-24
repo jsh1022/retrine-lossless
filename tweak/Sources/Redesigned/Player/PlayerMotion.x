@@ -530,12 +530,9 @@ static BOOL animatedBackground(void) {
     return SGRPlayerBackground() == SGRPlayerBackgroundAnimated && !videoShowing();
 }
 
-static BOOL staticCoverWanted(void) {
-    return animatedBackground() && SGFlag(SGRKeyPlayerStaticCover, NO);
-}
-
+// The custom static-cover option is a fallback, not a request to suppress available video.
 static BOOL clipWanted(void) {
-    return animatedBackground() && !staticCoverWanted() && motionAllowed();
+    return animatedBackground() && motionAllowed();
 }
 
 static BOOL stillWanted(void) {
@@ -691,8 +688,7 @@ static BOOL showStill(void) {
     BOOL showing = sg_stillOf && [sg_shown isEqualToString:sg_track];
     BOOL artworkValid = [uri isEqualToString:sg_track] && picture.CGImage &&
         picture.size.width * picture.scale >= kStillLeastPixels;
-    BOOL staticCover = staticCoverWanted();
-    BOOL eligible = showing || staticCover || [sg_noClip isEqualToString:sg_track] ||
+    BOOL eligible = showing || [sg_noClip isEqualToString:sg_track] ||
         [sg_handoverTimedOut isEqualToString:sg_track] || !motionAllowed();
     if (!stillWanted() || !artworkValid || !eligible) {
         // Revoke immediately if the still mode turned off or the current track's artwork became invalid/removed;
@@ -721,8 +717,10 @@ static BOOL showStill(void) {
 }
 
 void SGRPlayerStaticCoverUpdate(void) {
-    if (!SGFlag(SGRKeyPlayerStaticCover, NO) && sg_stillOf && !SGRPlayerStillOn()) clear(YES);
+    if (sg_stillOf && !stillWanted()) clear(YES);
+    else if (stillWanted()) showStill();
     [sg_follower restart];
+    SGRPlayerVisualiserUpdate();
 }
 
 void SGRPlayerStillChanged(void) {
@@ -740,7 +738,7 @@ void SGRPlayerStillChanged(void) {
             showStill();
         }
     } else {
-        if (sg_stillOf) clear(YES);
+        if (sg_stillOf && !stillWanted()) clear(YES);
         else if (sg_motion && sg_shown && sg_motionFile && sg_motionPoster &&
                  sg_motionPoster.size.width > 0 && sg_motionPoster.size.height / sg_motionPoster.size.width <= kSquareAspect &&
                  [sg_shown isEqualToString:sg_track] && consumerVisible() && clipWanted()) {
@@ -775,7 +773,7 @@ void SGRPlayerReconcileFallbackSwitches(void) {
 
 BOOL SGRPlayerVisualiserFallbackWanted(void) {
     // This stand-in has its own heat switch. It needs a confirmed miss, not a decoder.
-    return SGRPlayerAnimatedVisualiserOn() && !SGRPlayerStillOn() && [sg_noClip isEqualToString:sg_track]
+    return SGRPlayerAnimatedVisualiserOn() && !stillWanted() && [sg_noClip isEqualToString:sg_track]
         && consumerVisible() && animatedBackground() && !SGRReduceMotion() && !NSProcessInfo.processInfo.lowPowerModeEnabled;
 }
 
@@ -808,15 +806,8 @@ static BOOL beginTrack(NSString *track) {
     BOOL held = [track isEqualToString:sg_shown] && brieflyUnseen() &&
         ((sg_motionFile && clipWanted()) || (sg_stillOf && stillWanted()));
     if (!visible && held) return NO;
-    BOOL staticCover = visible && staticCoverWanted();
     BOOL wanted = visible && clipWanted();
     BOOL still = visible && stillWanted();
-    if (staticCover) {
-        if (![sg_shown isEqualToString:track]) clear(NO);
-        // Suppressing motion is not a failure to find the track's clip.
-        if (!showStill() && sg_motionFile) clear(YES);
-        return NO;
-    }
     // The same track walked again (Notification Center, the player seen again, a setting) keeps its answer until the
     // walk gives a new one (`found`), so Still or Colors, the full-screen cover or the Visualizer stay up instead of
     // Fluid showing and the blur and palette being read again in between. Another track has no answer yet, and the

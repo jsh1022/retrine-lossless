@@ -1247,7 +1247,7 @@ static NSArray<SGModSection *> *backgroundSections(SGModPage *(^host)(void), dis
     noClip.visible = ^BOOL { return SGRPlayerBackground() == SGRPlayerBackgroundAnimated; };
     noClip.searchIdentifier = @"spotifyglass.redesign.player.noClip";
     SGModRow *staticCover = SGOptionRow(SGL(@"settings.player.static_cover.title", @"Static full-screen cover"),
-                                        SGL(@"settings.player.static_cover.subtitle", @"Show the album cover full-screen instead of animated artwork."),
+                                        SGL(@"settings.player.static_cover.subtitle", @"Show the album cover full-screen when animated artwork is unavailable."),
                                         SGRKeyPlayerStaticCover);
     staticCover.visible = ^BOOL { return SGRPlayerBackground() == SGRPlayerBackgroundAnimated; };
     staticCover.changed = ^(BOOL on) { (void)on; SGRPlayerStaticCoverUpdate(); changed(); };

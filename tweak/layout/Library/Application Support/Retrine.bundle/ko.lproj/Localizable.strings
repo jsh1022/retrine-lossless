@@ -3269,7 +3269,7 @@
 "settings.player.sound_menu" = "속도, 음정 및 리버브";
 "settings.player.spotify_title_font.subtitle" = "곡 제목과 아티스트에 Spotify의 글꼴, 크기와 굵기를 사용합니다.";
 "settings.player.spotify_title_font.title" = "Spotify 제목 글꼴";
-"settings.player.static_cover.subtitle" = "애니메이션 대신 앨범 커버를 전체 화면으로 표시합니다.";
+"settings.player.static_cover.subtitle" = "움직이는 아트워크를 사용할 수 없을 때 앨범 커버를 전체 화면으로 표시합니다.";
 "settings.player.static_cover.title" = "정지 전체 화면 커버";
 "settings.player.title" = "플레이어";
 "settings.player.transcript" = "대본";
