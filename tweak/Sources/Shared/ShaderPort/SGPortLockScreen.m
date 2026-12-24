@@ -1,4 +1,5 @@
 // Portions adapted from SpyGdev/Clover, commit c259ed9d9b3ccd7a41011f5e074bc5ec5693838c (GPL-3.0).
+#import "SGPortLockQuality.h"
 #import "Core/SGCore.h"
 #import "Core/SGFileHash.h"
 #import "Shared/AnimatedArtwork/AnimatedArtwork.h"
@@ -127,8 +128,8 @@ static void requestCardMovie(SGPortArtworkDelivery *job, void (^done)(NSURL *)) 
     job.request(job.current, ^(UIImage *image) {
         if (!image.CGImage || !job.current()) { done(nil); return; }
         SGMotionMakeFile(job.movie, NO, ^BOOL(NSURL *stage) {
-            return job.current() && SGLyricsClipWriteWithLayout(stage, image.CGImage, NULL, nil, nil, nil, nil,
-                SGPortCardCanvas(), SGLyricsClipStill, SGLyricsClipLeft, job.current);
+            return job.current() && SGLyricsClipWriteStillBackdrop(stage, image.CGImage,
+                SGPortCardCanvas(), SGPortLockVideoFPS, SGPortLockMovieBitRate, job.current);
         }, ^(BOOL ready) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (job.current()) selected.clipStatus = ready ? SGL(@"clover.lock.card", @"Card ready")
@@ -239,7 +240,7 @@ static UIImage *coverFor(SPTPlayerTrack *track) {
     MPMediaItemArtwork *art = info[MPMediaItemPropertyArtwork];
     if ([track.trackTitle isEqual:info[MPMediaItemPropertyTitle]] &&
         [track.artistName isEqual:info[MPMediaItemPropertyArtist]] && [art isKindOfClass:MPMediaItemArtwork.class])
-        fallbackCover = [art imageWithSize:CGSizeMake(480, 480)];
+        fallbackCover = [art imageWithSize:CGSizeMake(SGPortLockVideoHeight, SGPortLockVideoHeight)];
     return fallbackCover;
 }
 
@@ -294,7 +295,7 @@ static void offerNativeCard(SPTPlayerTrack *track, NSString *song, NSArray<SGKar
     if ([nativeKey isEqualToArray:key]) return;
     NSData *bytes = [NSJSONSerialization dataWithJSONObject:key options:0 error:nil];
     if (!bytes) return;
-    NSString *identifier = [@"clover-native-" stringByAppendingString:SGDataSHA256(bytes)];
+    NSString *identifier = [NSString stringWithFormat:@"clover-native-%dx%d-%@", SGPortLockVideoWidth, SGPortLockVideoHeight, SGDataSHA256(bytes)];
     if ([published isEqual:identifier]) return;
     offer(nil, [nativeCards requestForIdentifier:identifier cue:text], identifier, generation);
     if ([published isEqual:identifier]) nativeKey = key;

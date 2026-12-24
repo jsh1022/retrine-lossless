@@ -4,24 +4,16 @@
 "album.countdown.time" = "%ldд · %02ldг · %02ldхв · %02ldс";
 
 "album.queue.add_failed" = "Spotify не вдалося додати альбом до черги.";
-
 "album.queue.busy" = "Альбом уже додається до черги.";
-
 "album.queue.incomplete" = "Spotify не повернув повний альбом.";
-
 "album.queue.invalid" = "Це не альбом Spotify.";
-
 "album.queue.load_failed" = "Spotify не вдалося завантажити альбом. Спробуйте ще раз.";
-
 "album.queue.no_result" = "Spotify не повернув результат черги.";
-
 "album.queue.not_ready" = "Черга Spotify ще не готова.";
-
 "album.queue.prepare_failed" = "Spotify не вдалося підготувати альбом.";
-
 "album.queue.timeout" = "Spotify задовго завантажував альбом. Спробуйте ще раз.";
-
 "album.queue.unconfirmed" = "Spotify не підтвердив, що альбом у черзі. Перевірте чергу, перш ніж пробувати знову.";
+
 "album.search" = "Назва треку або виконавець";
 "album.search.like" = "Додати до улюблених пісень";
 "album.search.menu_failed" = "Не вдається відкрити параметри треку. Спробуйте ⋯ біля треку в альбомі.";
@@ -333,19 +325,26 @@
 "player.audio_quality.badge.normal" = "Звичайна якість";
 "player.audio_quality.badge.very_high" = "Найвища якість";
 "player.audio_quality.bits_rate" = "%ld-біт/%@";
+"player.audio_quality.current_preparation" = "Current song";
 "player.audio_quality.footnote" = "Зараз грає · Spotify %@";
 "player.audio_quality.hardware_rate" = "Вивід";
 "player.audio_quality.hint" = "Показує подробиці";
 "player.audio_quality.khz" = "%@ кГц";
 "player.audio_quality.no" = "Ні";
+"player.audio_quality.no_current_track" = "No current song";
+"player.audio_quality.no_preparation" = "Waiting for preparation";
+"player.audio_quality.no_sources" = "No addon sources";
 "player.audio_quality.playing_rate" = "Частота дискретизації";
+"player.audio_quality.preparation" = "View Audio Source Details";
 "player.audio_quality.quality" = "Якість";
 "player.audio_quality.resampled" = "Передискретизовано";
+"player.audio_quality.retry_current" = "Retry current song";
 "player.audio_quality.source" = "Джерело";
 "player.audio_quality.source.cached" = "З кешу";
 "player.audio_quality.source.downloaded" = "Завантажено";
 "player.audio_quality.source.local_file" = "Локальний файл";
 "player.audio_quality.source.streamed" = "Потік";
+"player.audio_quality.source_status.playing" = "Playing";
 "player.audio_quality.summary.high" = "Вищий бітрейт, що розкриває більше деталей.";
 "player.audio_quality.summary.lossless" = "Якість CD, без втрат на стиснення.";
 "player.audio_quality.summary.lossless_24" = "24-бітний студійний звук, без втрат на стиснення.";
@@ -360,6 +359,12 @@
 "player.audio_quality.tier.very_high" = "Дуже висока";
 "player.audio_quality.title" = "Якість звуку";
 "player.audio_quality.yes" = "Так";
+
+"player.audio_sources.client_pcm.title" = "Client PCM";
+"player.audio_sources.spotify_quality.title" = "Spotify codec / bitrate";
+"player.audio_sources.spotify_quality.unavailable" = "Not available from a verified player API";
+"player.audio_sources.spotify_uri.title" = "Spotify URI";
+
 "player.automix.crossfading" = "Кросфейд";
 "player.automix.crossfading.accessibility" = "Кросфейд у наступну пісню";
 "player.automix.mixing" = "Зведення";
@@ -409,12 +414,19 @@
 "player.volume" = "Гучність";
 
 "podcast.back" = "Назад на 15 секунд";
+
 "podcast.forward" = "Уперед на 15 секунд";
+
 "podcast.native" = "Відкрити розшифровку Spotify";
+
 "podcast.no_matches" = "Немає збігів.";
+
 "podcast.played" = "Відтворено";
+
 "podcast.remaining" = "Залишилося %@";
+
 "podcast.speed" = "Швидкість відтворення";
+
 "podcast.unavailable" = "Для цього епізоду немає розшифровки.";
 
 "settings.addtab.action.use_link" = "Використати посилання";
@@ -454,6 +466,7 @@
 "settings.addtab.symbols_loading.footer" = "Ще читаємо список SF Symbols…";
 "settings.addtab.this_tab.default_name" = "цю вкладку";
 "settings.addtab.visible" = "Показувати на панелі";
+
 "settings.album.adaptive_cover.footer" = "Бере колір сторінки з обкладинки й залишає його чітким під назвою.";
 "settings.album.adaptive_cover.title" = "Обкладинка з урахуванням зображення";
 "settings.album.animated_covers.subtitle" = "Угорі альбому, який її має, близько 5 МБ кожна";
@@ -516,12 +529,12 @@
 "settings.album.play_counts.choice.in_menu" = "У меню";
 "settings.album.play_counts.choice.in_row" = "У рядку";
 "settings.album.play_counts.choice.off" = "Вимкнено";
+"settings.album.play_counts.playlist_source" = "Playlist count source";
+"settings.album.play_counts.playlist_title" = "Playlist play counts";
 "settings.album.play_counts.source" = "Джерело лічильника";
 "settings.album.play_counts.sources_note" = "«Ваші відтворення» бере статистику прослуховування на цьому телефоні, зіставляючи назви альбомів і треків. «Відтворення Spotify» бере метадані треків Spotify і може бути недоступним.";
-"settings.album.play_counts.spotify_count" = "Відтворення Spotify: %@";
 "settings.album.play_counts.spotify_plays" = "Відтворення Spotify";
 "settings.album.play_counts.title" = "Лічильники відтворень";
-"settings.album.play_counts.your_count" = "Ваші відтворення: %@";
 "settings.album.play_counts.your_plays" = "Ваші відтворення";
 "settings.album.preview.a11y" = "Попередній перегляд альбому";
 "settings.album.queue.add" = "Додати до черги";
@@ -531,9 +544,11 @@
 "settings.album.queue.songs_format" = "Пісень: %lu";
 "settings.album.search" = "Потягніть вниз, щоб шукати треки";
 "settings.album.search_hint" = "Потягніть вниз угорі альбому або EP, щоб шукати за назвою треку чи виконавцем, включно із запрошеними.";
+"settings.album.simplify_playlist_track_titles" = "Simplify playlist song titles";
 "settings.album.title" = "Альбоми";
 "settings.album.track_numbers" = "Номери треків";
 "settings.album.tracks.header" = "Треки";
+
 "settings.appbackground.artwork" = "Обкладинка «Зараз грає»";
 "settings.appbackground.failed" = "Не вдалося оновити фонове фото";
 "settings.appbackground.keywords" = "шпалери фон фото обкладинка суцільний колір";
@@ -542,6 +557,7 @@
 "settings.appbackground.remove" = "Прибрати фото";
 "settings.appbackground.replace" = "Замінити фото";
 "settings.appbackground.solid" = "Суцільний колір";
+
 "settings.appearance.accent.choice.custom" = "Власний";
 "settings.appearance.accent.header" = "Акцент";
 "settings.appearance.accent.mode.automatic" = "Автоматично";
@@ -620,6 +636,7 @@
 "settings.appearance.scrolled_title.title" = "Назва сторінки під час прокручування";
 "settings.appearance.theme.header" = "Тема";
 "settings.appearance.title" = "Вигляд";
+
 "settings.appicon.choice.default" = "Типова";
 "settings.appicon.error.alert.title" = "Іконку не змінено";
 "settings.appicon.title" = "Іконка застосунку";
@@ -717,6 +734,7 @@
 "settings.artist.tabs.header" = "Вкладки";
 "settings.artist.title" = "Виконавці";
 "settings.artist.top_collaborators.title" = "Найчастіші співавтори";
+
 "settings.artistblock.action.unblock" = "Розблокувати";
 "settings.artistblock.add_playing.title" = "Заблокувати з того, що грає…";
 "settings.artistblock.empty.title" = "Ще нікого";
@@ -732,6 +750,7 @@
 "settings.artistblock.pick.action_sheet.title" = "Заблокувати";
 "settings.artistblock.pick.featured.format" = "%@ (запрошений)";
 "settings.artistblock.title" = "Заблоковані виконавці";
+
 "settings.artwork.artist.apple" = "Фото виконавця з Apple Music";
 "settings.artwork.artist.note" = "Фото пробуються по порядку. Фото Spotify залишається, якщо заміни немає. Анімовані зображення виконавця керуються окремо в розділі «Виконавці».";
 "settings.artwork.artist.spotify" = "Фото виконавця зі Spotify";
@@ -744,6 +763,7 @@
 "settings.artwork.sources.row.title" = "Джерела обкладинок";
 "settings.artwork.sources.summary.format" = "%@ +%lu";
 "settings.artwork.sources.title" = "Джерела обкладинок";
+
 "settings.artwork_clear.alert.action" = "Очистити";
 "settings.artwork_clear.alert.message" = "Анімовані обкладинки та фото виконавців завантажаться знову, коли буде потрібно. Ваші пісні не зачіпаються.";
 "settings.artwork_clear.alert.title" = "Очистити завантажені обкладинки та фото виконавців?";
@@ -751,6 +771,53 @@
 "settings.artwork_clear.clearing" = "Очищення…";
 "settings.artwork_clear.failed" = "Деякі файли не вдалося видалити.";
 "settings.artwork_clear.title" = "Очистити завантажені обкладинки та фото виконавців";
+
+"settings.audio_sources.add_source.message" = "Enter an HTTPS root URL or manifest link you are authorized to use. Up to 8 sources can be saved.";
+"settings.audio_sources.add_source.title" = "Connect an audio source";
+"settings.audio_sources.addon_connection.footer" = "Requires iOS 17 or later. Addons also use the app-wide proxy when it is on.";
+"settings.audio_sources.addon_connection.title" = "Addon connection";
+"settings.audio_sources.addon_priority.footer" = "Before switching, compare Spotify audio with the source to align playback position.";
+"settings.audio_sources.addon_priority.title" = "Addon priority";
+"settings.audio_sources.addon_wireguard.subtitle" = "Applies only to addon lookups and downloads";
+"settings.audio_sources.addon_wireguard.title" = "WireGuard for addons";
+"settings.audio_sources.amazon_proxy.unsupported" = "Amazon Music-only web authentication is unavailable on this iOS version.";
+"settings.audio_sources.amazon_wireguard.subtitle" = "Uses the existing WireGuard profile. Other addons connect directly after restarting the app.";
+"settings.audio_sources.amazon_wireguard.title" = "Amazon Music only through WireGuard";
+"settings.audio_sources.auth.connecting" = "Connecting to the authentication server. Credentials are stored in this device's Keychain.";
+"settings.audio_sources.auth.wireguard_unavailable" = "The web authentication screen does not support app-local WireGuard. Turn WireGuard off and reopen this page to authenticate. Source requests continue to follow the current network policy.";
+"settings.audio_sources.continuous.footer" = "On Wi-Fi, prefetch the next track in full. No later tracks are prefetched. Prefetch continues when automatic switching is off.";
+"settings.audio_sources.continuous.title" = "Continuous playback";
+"settings.audio_sources.credentials_backup.footer" = "Source URLs and WireGuard keys are excluded from settings backups.";
+"settings.audio_sources.current_output.title" = "Current output";
+"settings.audio_sources.downloads.title" = "Downloads and data";
+"settings.audio_sources.local_files.footer" = "Local files: Files app › Spotify › Lossless. If source preparation fails, Spotify playback continues.";
+"settings.audio_sources.lossless.enabled_message" = "Lossless playback is on. Fully close and reopen Spotify to install the playback hooks.";
+"settings.audio_sources.lossless.subtitle" = "Use FLAC or ALAC files and addon sources";
+"settings.audio_sources.lossless.title" = "Lossless playback";
+"settings.audio_sources.mobile_data.footer" = "When off, downloads use unmetered connections only. Audio files are limited to 128 MiB.";
+"settings.audio_sources.mobile_data.title" = "Mobile data";
+"settings.audio_sources.network.title" = "Network and proxy";
+"settings.audio_sources.now_playing.title" = "Now playing";
+"settings.audio_sources.output_connection.title" = "Output and connection";
+"settings.audio_sources.output_mode.title" = "Output mode";
+"settings.audio_sources.playback.title" = "Playback";
+"settings.audio_sources.playback_downloads.title" = "Playback and downloads";
+"settings.audio_sources.prefetch.footer" = "Mobile data use must also be on. When off, only the beginning is prefetched. On Wi-Fi, the next track is prepared in full.";
+"settings.audio_sources.prefetch.title" = "Prefetch";
+"settings.audio_sources.preparation.title" = "Switching and prefetch";
+"settings.audio_sources.profile_proxy.title" = "Profile and app proxy";
+"settings.audio_sources.restart.title" = "Restart Spotify";
+"settings.audio_sources.restart_footer" = "Restart Spotify after making changes.";
+"settings.audio_sources.source_url.placeholder" = "HTTPS source URL";
+"settings.audio_sources.sources.title" = "Sources";
+"settings.audio_sources.title" = "Audio sources";
+"settings.audio_sources.wait.subtitle" = "Play from Spotify after the wait";
+"settings.audio_sources.wait.title" = "Addon wait time";
+"settings.audio_sources.wired_output.footer" = "Experimental. Switching may briefly interrupt playback or increase volume. Bit-perfect output is not guaranteed.";
+"settings.audio_sources.wired_output.title" = "Wired output";
+"settings.audio_sources.wireguard.unavailable" = "This build does not include WireGuard.";
+"settings.audio_sources.wireguard_proxy.title" = "WireGuard proxy";
+
 "settings.audioeffects.amount.title" = "Ступінь";
 "settings.audioeffects.analogmodeling.subtitle" = "Теплота лампового підсилювача";
 "settings.audioeffects.analogmodeling.title" = "Аналогове моделювання";
@@ -954,6 +1021,7 @@
 "settings.audioeffects.viperddc.subtitle" = "Файли корекції навушників";
 "settings.audioeffects.viperddc.title" = "ViPER DDC";
 "settings.audioeffects.width.title" = "Ширина";
+
 "settings.automix.artwork.title" = "Обкладинка рухається разом зі зведенням";
 "settings.automix.blendlength.format" = "%ld с";
 "settings.automix.blendlength.title" = "Тривалість зведення";
@@ -973,6 +1041,7 @@
 "settings.automix.style.choice.crossfade" = "Кросфейд";
 "settings.automix.style.title" = "Стиль";
 "settings.automix.title" = "AutoMix";
+
 "settings.background.blur.subtitle" = "Діє лише для розмитої обкладинки альбому.";
 "settings.background.blur.title" = "Сила розмиття";
 "settings.background.color.subtitle" = "Діє лише для суцільного фону.";
@@ -988,12 +1057,16 @@
 "settings.background.mode.title" = "Фон";
 
 "settings.common.new" = "Нове";
+
 "settings.context_menu.options_not_loaded" = "Параметри Spotify не завантажилися";
 "settings.context_menu.quick.add_to_playlist" = "Додати до плейлиста";
+
 "settings.cover_layout.card" = "Картка";
 "settings.cover_layout.full_screen" = "Повний екран";
+
 "settings.cover_viewer.close" = "Закрити";
 "settings.cover_viewer.share" = "Поділитися";
+
 "settings.dj.action" = "Дія «Наступний сет DJ»";
 "settings.dj.action_detail" = "Виберіть, що робить кнопка в черзі";
 "settings.dj.button" = "Кнопка «Наступний сет DJ»";
@@ -1007,6 +1080,7 @@
 "settings.dj.section" = "DJ";
 "settings.dj.skip" = "Перейти до наступного сегмента DJ";
 "settings.dj.skip_note" = "Почати наступний сегмент без надсилання запиту.";
+
 "settings.edit_info.cover.change" = "Змінити";
 "settings.edit_info.cover.change_a11y" = "Змінити обкладинку";
 "settings.edit_info.cover.choose_files" = "Вибрати з Файлів";
@@ -1040,6 +1114,7 @@
 "settings.edit_info.suggest.use" = "Використати";
 "settings.edit_info.suggest.year" = "Рік";
 "settings.edit_info.title" = "Редагувати дані";
+
 "settings.environment.app_changes.and" = "і";
 "settings.environment.app_changes.message" = "Деякі можливості Retrine потребують змін у застосунку, які робить лише її IPA-збірка. Без них %@. Зберіть IPA з Retrine замість впровадження її .deb.";
 "settings.environment.app_changes.title" = "Встановлено без змін застосунку від Retrine";
@@ -1063,6 +1138,7 @@
 "settings.environment.version.mismatch.title" = "Spotify %@ не підтримується";
 "settings.environment.warning.subtitle" = "Торкніться, щоб дізнатися, що це означає";
 "settings.environment.without_app_changes.title" = "Встановлено без змін застосунку";
+
 "settings.flags.action.auto" = "Авто";
 "settings.flags.action.force" = "Примусово";
 "settings.flags.edit.hint.unknown" = "true або false, число або текстове значення";
@@ -1075,6 +1151,7 @@
 "settings.flags.state.int.format" = "Типово %ld, від %ld до %ld";
 "settings.flags.state.text_value" = "текстове значення";
 "settings.flags.state.type_unknown" = "тип невідомий";
+
 "settings.font.action.restart_now" = "Перезапустити зараз";
 "settings.font.add_file.title" = "Додати файл шрифту";
 "settings.font.choice.custom" = "Ваш шрифт";
@@ -1120,6 +1197,7 @@
 "settings.font.row.title" = "Шрифт";
 "settings.font.title" = "Шрифт";
 "settings.font.yours.header" = "Ваші шрифти";
+
 "settings.gestures.action.next" = "Наступний трек";
 "settings.gestures.action.nothing" = "Нічого";
 "settings.gestures.action.play_pause" = "Відтворення або пауза";
@@ -1148,6 +1226,7 @@
 "settings.gestures.step.header" = "Крок перемотування";
 "settings.gestures.step_seconds.format" = "%@ секунд";
 "settings.gestures.title" = "Жести";
+
 "settings.headgestures.action.back_15" = "Назад на 15 секунд";
 "settings.headgestures.action.forget" = "Забути";
 "settings.headgestures.action.forward_15" = "Уперед на 15 секунд";
@@ -1225,6 +1304,7 @@
 "settings.headgestures.try.shake" = "Похитування головою";
 "settings.headgestures.try.subtitle" = "Слухає після тону й каже, що розпізнав";
 "settings.headgestures.try.title" = "Спробувати";
+
 "settings.home.ambient.beat" = "Пульсувати в ритм";
 "settings.home.ambient.fast" = "Швидко";
 "settings.home.ambient.normal" = "Звичайно";
@@ -1468,6 +1548,7 @@
 "settings.karaoke.title" = "Караоке";
 "settings.karaoke.togglebutton.subtitle" = "Мікрофон у кутку текстів пісень";
 "settings.karaoke.togglebutton.title" = "Перемикання з текстів";
+
 "settings.keyboard.close_player" = "Закрити плеєр";
 "settings.keyboard.find" = "Пошук";
 "settings.keyboard.home" = "Перейти на Головну";
@@ -1479,6 +1560,7 @@
 "settings.keyboard.search" = "Перейти до пошуку";
 "settings.keyboard.volume_down" = "Тихіше";
 "settings.keyboard.volume_up" = "Гучніше";
+
 "settings.labs.ai_badges.title" = "Значки ШІ";
 "settings.labs.comments_card.title" = "Картка коментарів";
 "settings.labs.dj_auto_mix.title" = "Автозведення";
@@ -1515,6 +1597,7 @@
 "settings.labs.snake_cover.title" = "Змійка на обкладинці";
 "settings.labs.title" = "Лабораторія";
 "settings.labs.widget.header" = "Віджет на головному екрані";
+
 "settings.library.compact.note" = "Папки зберігають свої плашки. Коли меню не може дістатися елементів керування Spotify, плашки залишаються.";
 "settings.library.compact.subtitle" = "Ховає плашки фільтрів під назвою. Меню біля неї сортує, перемикає список і сітку та знімає фільтр через власні елементи керування Spotify.";
 "settings.library.compact.title" = "Компактна бібліотека";
@@ -1542,6 +1625,7 @@
 "settings.library.preview.sort_row" = "Порядок сортування та вигляд";
 "settings.library.preview.title" = "Ваша бібліотека";
 "settings.library.title" = "Бібліотека";
+
 "settings.liveactivity.alignment.choice.center" = "По центру";
 "settings.liveactivity.alignment.choice.left" = "Ліворуч";
 "settings.liveactivity.alignment.title" = "Вирівнювання";
@@ -1604,8 +1688,10 @@
 "settings.liveactivity.withoutlyrics.choice.note" = "Нотатка";
 "settings.liveactivity.withoutlyrics.choice.track" = "Трек";
 "settings.liveactivity.withoutlyrics.title" = "Без текстів";
+
 "settings.load_ahead.subtitle" = "Готувати обкладинку й тексти наступного треку. Вимкнення не впливає на поточний трек.";
 "settings.load_ahead.title" = "Завантажувати наперед";
+
 "settings.localfiles.delete.failed" = "Не вдалося видалити файл";
 "settings.localfiles.delete.message" = "%@ видаляється з цього iPhone і зникає з локальних файлів Spotify.";
 "settings.localfiles.delete.title" = "Видалити цей файл?";
@@ -1621,6 +1707,7 @@
 "settings.localfiles.imported.title" = "Імпортовані файли";
 "settings.localfiles.imported.value.none" = "Немає";
 "settings.localfiles.title" = "Локальні файли";
+
 "settings.locallyrics.clipboard.empty" = "У буфері обміну немає тексту.";
 "settings.locallyrics.embedded.credit" = "З файлу";
 "settings.locallyrics.error.deletefailed" = "Не вдалося видалити файл";
@@ -1649,6 +1736,7 @@
 "settings.locallyrics.viewer.empty" = "У цьому файлі текстів немає рядків для показу.";
 "settings.locallyrics.viewer.loading" = "Завантаження текстів…";
 "settings.locallyrics.viewer.none" = "Немає імпортованих текстів для цього треку.";
+
 "settings.localmusic.add" = "Додати файли";
 "settings.localmusic.albums" = "Альбоми";
 "settings.localmusic.artists" = "Виконавці";
@@ -1669,6 +1757,7 @@
 "settings.localmusic.songs" = "Пісні";
 "settings.localmusic.unknown" = "Невідомо";
 "settings.localmusic.verify_songs" = "Щоб відтворювати тут неперевірені пісні, спершу відтворіть їх один раз у локальних файлах Spotify. Сама «Підміна Premium» їх не перевіряє.";
+
 "settings.lockscreen.artwork.choice.every_song" = "Кожна пісня";
 "settings.lockscreen.artwork.choice.lyrics" = "Тексти";
 "settings.lockscreen.artwork.choice.moving" = "Рухома обкладинка";
@@ -1708,6 +1797,7 @@
 "settings.lockscreen.star_switch.title" = "Перемикання зірочкою";
 "settings.lockscreen.translations.subtitle" = "Під рядком, коли в текстів є переклад або його робить автоматичний переклад";
 "settings.lockscreen.translations.title" = "Переклади";
+
 "settings.lossless.files.subtitle" = "Ваші власні FLAC замість потоку Spotify";
 "settings.lossless.files.title" = "Файли без втрат";
 "settings.lossless.footer" = "Покладіть файли FLAC або ALAC у Файли › Spotify › Lossless. Файл грає, коли його назва й тривалість збігаються з піснею, а звук — з тим, що грає Spotify, приблизно через 4 с після початку пісні або перемотування. Spotify усе одно транслює власну копію, у найнижчій якості, поки наступна пісня має файл. Караоке та швидкості, відмінні від 1x, зберігають звук Spotify. Застосовується після перезапуску Spotify.";
@@ -1938,6 +2028,7 @@
 "settings.lyrics.types.words" = "Лише послівно синхронізовані";
 "settings.lyrics.use_beside_eevee.subtitle" = "Лише якщо тексти EeveeSpotify справді вимкнені";
 "settings.lyrics.use_beside_eevee.title" = "Усе одно використовувати ці джерела";
+
 "settings.lyricslook.adjust.a11y" = "Налаштувати";
 "settings.lyricslook.adjust.hint.a11y" = "Відкриває повзунки";
 "settings.lyricslook.adjust.value.custom" = "Власне";
@@ -1973,6 +2064,7 @@
 "settings.lyricslook.spacing.title" = "Міжрядковий інтервал";
 "settings.lyricslook.title" = "Налаштувати вигляд";
 "settings.lyricslook.wave.title" = "Хвиля";
+
 "settings.lyricssources.alsong.subtitle" = "Порядкова синхронізація, може містити вимову та корейський переклад";
 "settings.lyricssources.binilyrics.subtitle" = "Послівна синхронізація Apple Music";
 "settings.lyricssources.bugs.subtitle" = "Порядкова синхронізація, корейський каталог";
@@ -2030,6 +2122,7 @@
 "settings.lyricssources.title" = "Джерела текстів";
 "settings.lyricssources.translationlanguage.choice.any" = "Будь-яка · мова iPhone";
 "settings.lyricssources.unison.subtitle" = "Синхронізовано вручну, небагато треків";
+
 "settings.lyricsstyle.aurora" = "Аврора";
 "settings.lyricsstyle.choice" = "Стиль: %@";
 "settings.lyricsstyle.menu" = "Стиль текстів";
@@ -2037,6 +2130,7 @@
 "settings.lyricsstyle.outline" = "Контур";
 "settings.lyricsstyle.shimmer" = "Мерехтіння";
 "settings.lyricsstyle.title" = "Стилі текстів";
+
 "settings.lyricstext.choice.lyrics" = "Текст";
 "settings.lyricstext.choice.pronunciation" = "Вимова";
 "settings.lyricstext.choice.translation" = "Переклад";
@@ -2157,6 +2251,7 @@
 "settings.lyricstools.sync.summary.song" = "Пісня %@";
 "settings.lyricstools.sync.value.format" = "%@ мс";
 "settings.lyricstools.translation.kept" = "Рядки, які не вдалося перекласти, зберігають попередній переклад.";
+
 "settings.main.advanced.header" = "Додатково та про застосунок";
 "settings.main.airpods_gestures.title" = "Жести AirPods";
 "settings.main.albums.title" = "Альбоми";
@@ -2173,6 +2268,7 @@
 "settings.main.live_activity.title" = "Live Activity";
 "settings.main.lock_screen.title" = "Екран блокування";
 "settings.main.look.header" = "Вигляд і навігація";
+"settings.main.lossless.title" = "Lossless sources";
 "settings.main.lyrics.title" = "Тексти пісень";
 "settings.main.mod.title" = "Мод";
 "settings.main.outside.header" = "Поза Spotify і пристрої";
@@ -2190,6 +2286,7 @@
 "settings.main.tabbar.title" = "Панель вкладок";
 "settings.main.vibrations.title" = "Вібрації";
 "settings.main.wireguard.title" = "WireGuard і проксі";
+
 "settings.mod.backup.action.import_and_restart" = "Імпортувати й перезапустити";
 "settings.mod.backup.import_confirm.alert.message" = "Ваші налаштування замінюються на ті, що у файлі, експортованому з версії %@. Усе, чого в ньому немає, повертається до типового, крім аудіопресетів: пресети з файлу додаються, замінюючи однойменні, а ваші залишаються. Spotify перезапускається.";
 "settings.mod.backup.import_confirm.alert.title" = "Імпортувати налаштування?";
@@ -2306,6 +2403,7 @@
 "settings.mod.updates.title" = "Оновлення";
 "settings.mod.version.title" = "Версія";
 "settings.mod.whats_new.title" = "Що нового";
+
 "settings.nowplayingbar.artists.all" = "Усі";
 "settings.nowplayingbar.artists.main" = "Основний виконавець";
 "settings.nowplayingbar.artists.none" = "Немає";
@@ -2336,6 +2434,7 @@
 "settings.nowplayingbar.spotify_flags.header" = "Прапорці Spotify";
 "settings.nowplayingbar.two_lines_info.title" = "Два рядки даних треку";
 "settings.nowplayingbar.video_miniplayer.title" = "Відео в мініплеєрі";
+
 "settings.onboarding.ads.note" = "Три перемикачі з «Premium, реклама й приватність», застосовуються при перезапуску; якщо вимкнено — кожен залишається як є. «Підміна Premium» не перевірена й може закінчитися примусовим виходом; акаунт Premium нічого від неї не отримує. Офлайн, якість звуку та сесії залишаються на боці сервера.";
 "settings.onboarding.ads.subtitle" = "Без реклами, без пропозицій Premium і з підміною Premium.";
 "settings.onboarding.ads.title" = "Без реклами";
@@ -2361,6 +2460,7 @@
 "settings.onboarding.tips.heading" = "Легко пропустити";
 "settings.onboarding.tips.lyrics.native" = "Ваш вибір джерел і тексти навіть там, де Spotify їх не має.\nЕкрани › Тексти пісень";
 "settings.onboarding.tips.lyrics.redesigned" = "Живий попередній перегляд вигляду, ваш вибір джерел і тексти навіть там, де Spotify їх не має.\nЕкрани › Тексти пісень";
+
 "settings.page.info.a11y" = "Про цей параметр";
 "settings.page.locked.alert.message" = "Інший перемикач примусово задає цей прапорець, тож рядок показує те, що він задає, замість приймати власне значення.";
 "settings.page.locked.alert.title" = "Перевизначено іншим налаштуванням";
@@ -2368,6 +2468,7 @@
 "settings.page.unstable.action.open_github" = "Відкрити GitHub";
 "settings.page.unstable.alert.title" = " нестабільний";
 "settings.page.waiting.a11y" = "Спершу увімкніть %@.";
+
 "settings.pages.cover_beside" = "Обкладинка біля назви";
 "settings.pages.cover_beside.subtitle" = "Альбоми й плейлисти у широких вікнах iPad. Застосовується одразу.";
 
@@ -2722,7 +2823,6 @@
 "settings.pixie.export.wait_requested" = "Очікування, поки Spotify завершить запитані завантаження…";
 "settings.pixie.export.wait_selected" = "Очікування вибраних файлів…";
 "settings.pixie.export.zip" = "ZIP-архів";
-
 "settings.pixie.footer.backup" = "Приховування Offline Backup прибирає його з «Вашої бібліотеки» на всіх пристроях. Показ додає його назад. Жодне не змінює офлайн-доступ чи ваші завантаження.";
 "settings.pixie.footer.diagnostics" = "Увімкніть «Діагностику» для детальних пасивних подій.";
 "settings.pixie.footer.download_export" = "Завантаження залишаються у Spotify. Експорт аудіо створює файли, які можна зберегти у Файли або поширити.";
@@ -2998,7 +3098,6 @@
 "settings.pixie.playlist.wait_restart" = "Зупинено у Spotify. Очікування відновлення…";
 "settings.pixie.playlist.waiting" = "Очікування Spotify…";
 "settings.pixie.playlist.waiting_suffix" = " · Очікування Spotify…";
-
 "settings.pixie.probe.audiotoolbox_error" = "Помилка AudioToolbox";
 "settings.pixie.probe.detail_format" = "v26 · %@ · хуки AV: %u\nВиклики AU: %u · запусків: %u\nКолбеки: %u → %u · %@\nSampleBuffer: %llu · PlayerNode: %llu\nСтиснено: %llu (%@) · помилок: %llu\n%@";
 "settings.pixie.probe.library_ready" = "бібліотека готова";
@@ -3172,6 +3271,7 @@
 "settings.pixie.ui.unavailable" = "Недоступно";
 "settings.pixie.ui.unknown_error" = "невідома помилка";
 "settings.pixie.ui.waiting" = "Очікування";
+
 "settings.plan_label.background.title" = "Фон значка";
 "settings.plan_label.color.title" = "Колір тексту";
 "settings.plan_label.custom.footer" = "Фон змінює лише значок тарифу в бічній панелі. З власним фоном і «Колір тексту» = «Типовий» значок використовує чорний або білий текст для контрасту.";
@@ -3190,11 +3290,13 @@
 "settings.plan_label.text.title" = "Текст позначки";
 "settings.plan_label.title" = "Позначка тарифу";
 "settings.plan_label.value.default" = "Типовий";
+
 "settings.playback.data" = "Дані та попереднє завантаження";
 "settings.playback.local" = "Локальне аудіо та lossless";
 "settings.playback.rules" = "Відтворення";
 "settings.playback.timer_fade" = "Згасання таймера сну";
 "settings.playback.title" = "Відтворення та локальні файли";
+
 "settings.player.add_button.heart" = "Серце";
 "settings.player.add_button.off" = "Вимкнено";
 "settings.player.add_button.spotify" = "Spotify";
@@ -3251,6 +3353,8 @@
 "settings.player.elements.timestamp" = "Мітка часу під час прокручування текстів";
 "settings.player.elements.timestamp.keywords" = "час під час прокручування";
 "settings.player.expand_sticky_header.title" = "Розгортати закріплений заголовок дотиком";
+"settings.player.fill_artwork.subtitle" = "Extend animated artwork behind the controls to fill the screen.";
+"settings.player.fill_artwork.title" = "Fill artwork to the bottom";
 "settings.player.fluid.blur" = "Розмиття";
 "settings.player.fluid.brightness" = "Яскравість";
 "settings.player.fluid.footer" = "«Плавний» дозволяє обкладинці перетікати й вводить через неї обкладинку наступної пісні, витрачаючи трохи більше батареї. Яскравість понад 100% може зробити білий текст менш читабельним. На паузі фон завмирає. «Анімований» і «Візуалізатор» використовують ці параметри там, де показують «Плинний».";
@@ -3412,6 +3516,10 @@
 "settings.player.sleep_fade.subtitle" = "Поки «Згасання» з «Лабораторії» примусово увімкнене, власний таймер Spotify згасає по-своєму.";
 "settings.player.song_card.menu" = "Поділитися карткою пісні";
 "settings.player.sound_menu" = "Швидкість, висота тону й реверберація";
+"settings.player.spotify_title_font.subtitle" = "Use Spotify’s font, size and weight for the song title and artist.";
+"settings.player.spotify_title_font.title" = "Spotify title text style";
+"settings.player.static_cover.subtitle" = "Show the album cover full-screen when animated artwork is unavailable.";
+"settings.player.static_cover.title" = "Static full-screen cover";
 "settings.player.title" = "Плеєр";
 "settings.player.transcript" = "Розшифровка";
 "settings.player.visualizer_heat.subtitle" = "Не зупиняє візуалізатор на гарячому iPhone. Витрачає більше батареї.";
@@ -3465,8 +3573,10 @@
 "settings.playlist.sort_mix.subtitle" = "Угорі меню ⋯ плейлиста";
 "settings.playlist.sort_mix.title" = "Сортувати та Mix";
 "settings.playlist.title" = "Плейлисти";
+
 "settings.podcast.subtitle" = "Скляні сторінки шоу й епізодів. Торкніться «Розшифровка» в плеєрі, щоб шукати, переходити до розділів, пропускати 15 секунд або змінювати швидкість. Перезапустіть Spotify, щоб застосувати.";
 "settings.podcast.title" = "Сторінки й плеєр подкастів";
+
 "settings.privacy.ad_flags.row.title" = "Прапорці реклами й пропозицій";
 "settings.privacy.ad_flags.title" = "Прапорці реклами й пропозицій";
 "settings.privacy.ads.footer" = "Заблоковано, доки увімкнено «Приховати рекламу».";
@@ -3522,6 +3632,7 @@
 "settings.privacy.total.title" = "Разом";
 "settings.privacy.upsells.footer" = "Заблоковано, доки увімкнено «Приховати пропозиції».";
 "settings.privacy.upsells.header" = "Пропозиції";
+
 "settings.redesign.action.restart_now" = "Перезапустити зараз";
 "settings.redesign.action.turn_on_and_restart" = "Увімкнути й перезапустити";
 "settings.redesign.confirm.alert.title" = "Увімкнути оновлений інтерфейс?";
@@ -3533,6 +3644,7 @@
 "settings.redesign.title" = "Оновлений інтерфейс";
 "settings.redesign.untested.alert.message" = "На iOS %@ оновлений інтерфейс використовує темне розмиття. На підтримуваних пристроях можна спробувати Legacy Liquid Glass у «Вигляді». Тут оновлений інтерфейс не перевірений: сторінки можуть не вміщуватися, а Spotify може зависати при запуску. Якщо він не зможе запуститися, наступний запуск повернеться в Нативний.";
 "settings.redesign.untested.subtitle" = "Не перевірено на iOS %@";
+
 "settings.report.action.ok" = "Гаразд";
 "settings.report.action.record.subtitle" = "Червона кнопка «Зупинити» плаває над Spotify під час запису. Запис зберігається в цей звіт.";
 "settings.report.action.record.title" = "Записати екран";
@@ -3564,6 +3676,7 @@
 "settings.report.what.note" = "Що ви робили, яка пісня і що зробив екран. Залишається на цьому телефоні, доки ви не надішлете.";
 "settings.report.what.placeholder" = "Що пішло не так?";
 "settings.report.what.title" = "Що пішло не так";
+
 "settings.search.accept" = "Завершити пошук";
 "settings.search.airpods.keywords" = "жести головою кивок похитування навушники airpods";
 "settings.search.albums.keywords" = "альбом обкладинка нотатки автори";
@@ -3580,6 +3693,7 @@
 "settings.search.listening_stats.keywords" = "статистика історія найкращі пісні серії діаграми";
 "settings.search.live_activity.keywords" = "dynamic island екран блокування apple watch carplay картка активність";
 "settings.search.lock_screen.keywords" = "екран блокування шпалери рухома обкладинка тексти віджет";
+"settings.search.lossless.keywords" = "FLAC ALAC addon source provider quality authentication";
 "settings.search.lyrics.keywords" = "караоке переклад романізація фуріґана синхронізація затримка";
 "settings.search.mod.keywords" = "про версія оновлення експорт імпорт резервна копія діагностика";
 "settings.search.none" = "Немає результатів";
@@ -3598,6 +3712,7 @@
 "settings.search.tabbar.keywords" = "навігація панель вкладки нижня";
 "settings.search.vibrations.keywords" = "тактильний вібрація відгук дзижчання";
 "settings.search.wireguard.keywords" = "запити текстів Genius напряму заблоковані джерела тунель проксі VPN";
+
 "settings.search_tab.cards.header" = "Картки категорій";
 "settings.search_tab.glass_cards.subtitle" = "Кожна картка як Liquid Glass у власному кольорі. Якщо вимкнено — картки власні від Spotify.";
 "settings.search_tab.glass_cards.title" = "Тоноване скло";
@@ -3615,6 +3730,7 @@
 "settings.search_tab.spotify_codes.subtitle" = "Камера Spotify біля аватара, щоб сканувати Spotify Code";
 "settings.search_tab.spotify_codes.title" = "Spotify Codes";
 "settings.search_tab.title" = "Пошук";
+
 "settings.signing.action.copy_bundle_id" = "Копіювати bundle id";
 "settings.signing.action.read_more" = "Дізнатися більше";
 "settings.signing.fix.alert.message" = "Підпишіть Spotify знову з bundle id, встановленим на\n%@\nУ Feather це поле Identifier; залиште захист PPQ вимкненим — він додає випадковий рядок і знову це ламає.\nЧому: ця збірка встановлена як %@, але підписана під App ID %@. iOS відкриває картку «Зараз грає» за App ID, тож питає застосунок, якого немає. Решту мода це не зачіпає.";
@@ -3623,20 +3739,24 @@
 "settings.signing.mismatch.title" = "Екран блокування не може відкрити Spotify";
 "settings.signing.signed_until.subtitle" = "До %@. Безкоштовний Apple ID підписує на 7 днів.";
 "settings.signing.signed_until.title" = "Підписано до";
+
 "settings.sing.button.hint" = "Приглушує вокал";
 "settings.sing.button.lasterror_format" = "\nОстання спроба не вдалася: %@";
 "settings.sing.button.nomodel_format" = "Караоке приглушує вокал за допомогою голосової моделі, яка працює на цьому iPhone. Завантажити її зараз (%@)? Найкраще через Wi-Fi.%@";
 "settings.sing.button.stop_download" = "Зупинити завантаження";
 "settings.sing.button.turn_off" = "Вимкнути караоке";
+
 "settings.sleep_timer.fade.10s" = "10 с";
 "settings.sleep_timer.fade.1m" = "1 хвилина";
 "settings.sleep_timer.fade.2m" = "2 хвилини";
 "settings.sleep_timer.fade.30s" = "30 с";
+
 "settings.songblock.block" = "Заблокувати цю пісню";
 "settings.songblock.empty" = "Немає заблокованих пісень";
 "settings.songblock.footer" = "Блокуйте пісню з меню ⋯ плеєра. Заблоковані пісні пропускаються, де б не з'явилися. Свайпніть, щоб розблокувати. Після п'яти пропусків за десять секунд заблокований трек залишається грати, щоб запобігти нескінченному циклу пропусків.";
 "settings.songblock.title" = "Заблоковані пісні";
 "settings.songblock.unblock" = "Розблокувати цю пісню";
+
 "settings.songlanguage.automatic" = "Автоматично";
 "settings.songlanguage.choose" = "Мова пісні";
 "settings.songlanguage.keep.format" = "Зберегти для пісень: %@";
@@ -3646,8 +3766,10 @@
 "settings.songlanguage.rule.shows.format" = "Збережено: показує %@";
 "settings.songlanguage.rule.translation" = "переклад";
 "settings.songlanguage.unsure" = "Не певен";
+
 "settings.sources.none_on.header" = "Жоден не увімкнено";
 "settings.sources.order.header" = "Питаються в цьому порядку";
+
 "settings.spatial.distance.format" = "%.1f м";
 "settings.spatial.distance.title" = "Відстань";
 "settings.spatial.front.format" = "Через %.0f с";
@@ -3670,6 +3792,7 @@
 "settings.spatial.title" = "Просторовий голос";
 "settings.spatial.width.format" = "%.0f%%";
 "settings.spatial.width.title" = "Ширина інструментів";
+
 "settings.sponsorblock.ask" = "Питати";
 "settings.sponsorblock.auto" = "Автопропуск";
 "settings.sponsorblock.behavior_note" = "«Питати» пропонує кнопку «Пропустити». «Лише показувати» позначає смугу прогресу, не перериваючи відтворення. «Вимкнено» виключає категорію із запиту.";
@@ -3855,8 +3978,10 @@
 "settings.stats.time.hours_minutes" = "%lld год %lld хв";
 "settings.stats.time.less_than_minute" = "<1 хв";
 "settings.stats.time.minutes" = "%lld хв";
+
 "settings.streams.artist_liked" = "Улюблені пісні за виконавцем";
 "settings.streams.show" = "Показувати лічильники прослуховувань Spotify";
+
 "settings.tabbar.action.add_tab" = "Додати вкладку…";
 "settings.tabbar.add_tab.title" = "Додати вкладку";
 "settings.tabbar.blur" = "Розмиття тла";
@@ -3944,6 +4069,7 @@
 "settings.tabbar.tabs.header" = "Вкладки";
 "settings.tabbar.title" = "Панель вкладок";
 "settings.tabbar.use_spotify_tabs.title" = "Використати вкладки Spotify";
+
 "settings.theme.artwork" = "Відтінок обкладинки";
 "settings.theme.base" = "Усі сторінки";
 "settings.theme.canvas" = "Фон";
@@ -4180,6 +4306,7 @@
 "settings.translation.titles.title" = "Перекладати назви пісень";
 "settings.translation.translateanysong.subtitle" = "Меню перекладу текстів для пісень, які вже читаються вашою мовою";
 "settings.translation.translateanysong.title" = "Перекладати будь-яку пісню";
+
 "settings.vibrations.alert.missing.message" = "iOS відтворює Music Haptics лише для застосунків, які заявляють про його підтримку, і лише IPA-збірка Retrine вписує це в Spotify. Цей Spotify зібрано іншим способом, наприклад з .deb Retrine, впровадженим вручну, тож вібрації зупиняються, коли Spotify залишає екран. Music Haptics вище все одно працює, поки Spotify відкритий. Зберіть IPA з Retrine, щоб отримати обидва.";
 "settings.vibrations.alert.missing.title" = "«У фоні» відсутнє";
 "settings.vibrations.alert.not_now" = "Не зараз";
@@ -4213,6 +4340,7 @@
 "settings.vibrations.strength.title" = "Сила";
 "settings.vibrations.system_off.subtitle" = "Торкніться, щоб увімкнути в Налаштуваннях";
 "settings.vibrations.system_off.title" = "Music Haptics вимкнено в iOS";
+
 "settings.visualizer.backdrop.title" = "Сила відбитка";
 "settings.visualizer.cut.note" = "По одному слову поверх обкладинки, в ритм співу. Потрібні синхронізовані тексти.";
 "settings.visualizer.ghost.title" = "Слова наперед";
@@ -4230,6 +4358,7 @@
 "settings.visualizer.style.choice.nebula" = "Туманність";
 "settings.visualizer.style.choice.poster" = "Постер";
 "settings.visualizer.subtitle.title" = "Увесь рядок";
+
 "settings.whatsnew.continue" = "Продовжити";
 "settings.whatsnew.kind.features" = "Функції";
 "settings.whatsnew.kind.fixes" = "Виправлення";
@@ -4237,6 +4366,7 @@
 "settings.whatsnew.kind.reverts" = "Відкоти";
 "settings.whatsnew.title" = "Що нового в Retrine";
 "settings.whatsnew.version" = "Версія %s";
+
 "settings.wireguard.address" = "Адреса";
 "settings.wireguard.cancel" = "Скасувати";
 "settings.wireguard.cannot_enable_title" = "Неможливо увімкнути з'єднання";
@@ -4355,23 +4485,43 @@
 "settings.wireguard.unsupported_title" = "Не підтримується";
 "settings.wireguard.username" = "Ім'я користувача";
 "settings.wireguard.yes" = "так";
+
 "studio.album_logo" = "Логотип альбому";
+
 "studio.album_logos" = "Власні логотипи альбомів";
+
 "studio.all" = "Усі";
+
 "studio.confirm" = "Видалити вибрані зображення (%lu)?";
+
 "studio.edit_cover" = "Редагувати обкладинку";
+
 "studio.effect" = "Ефект оформлення";
+
 "studio.empty" = "Утримуйте обкладинку альбому або ім'я виконавця, щоб додати зображення.";
+
 "studio.folder_covers" = "Власні обкладинки папок";
+
 "studio.glass" = "Відтінок скла";
+
 "studio.glow" = "М'яке сяйво";
+
 "studio.keywords" = "власні обкладинки альбомів логотипи виконавців зображення фото ефекти оформлення фокус масштаб";
+
 "studio.monochrome" = "Монохромний контраст";
+
 "studio.no_matches" = "Немає відповідних зображень";
+
 "studio.search" = "Назва, виконавець, URI або ефект";
+
 "studio.shadow" = "Чиста тінь";
+
 "studio.storage" = "Логотипи альбомів (%lu) зберігаються. Керуйте ними у Вигляд → Студія обкладинок і логотипів.";
+
 "studio.title" = "Студія обкладинок і логотипів";
+
 "studio.vignette" = "М'яка віньєтка";
+
 "studio.x" = "Горизонтальний фокус";
+
 "studio.y" = "Вертикальний фокус";

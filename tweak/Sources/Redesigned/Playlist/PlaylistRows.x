@@ -32,6 +32,16 @@
 static const CGFloat kHairline = 0.5, kHairlineGap = 12;
 
 static char kRowKey, kTrackRowKey, kArtKey, kArtHolderKey, kSubtitleKey, kLineKey, kToolbarKey, kTitleKey;
+static char kChartOffsetsKey, kChartRankKey, kChartLikeKey, kChartClipStatesKey;
+static const CGFloat kChartRankInsetReduction = 6, kChartArtworkGapReduction = 7.3;
+static const CGFloat kChartLikeCountGap = 2;
+
+@interface SGRChartClipState : NSObject
+@property (nonatomic, weak) UIView *view;
+@property (nonatomic) BOOL clipped;
+@end
+@implementation SGRChartClipState
+@end
 
 // Whether the curation pills close up (SGRKeyPlaylistHideCuration), read at launch.
 static BOOL sg_hideCuration;
@@ -130,6 +140,117 @@ static void fitLine(UIView *cell, const void *key, UIView *row, UILabel *label, 
     label.frame = [row convertRect:box toView:label.superview];
     fit.fitted = label.frame;
     objc_setAssociatedObject(cell, key, fit, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+
+static void restoreChartOffsets(UICollectionViewCell *cell) {
+    NSMapTable<UIView *, NSValue *> *offsets = objc_getAssociatedObject(cell, &kChartOffsetsKey);
+    if (offsets) {
+        for (UIView *view in offsets) view.transform = [offsets objectForKey:view].CGAffineTransformValue;
+        objc_setAssociatedObject(cell, &kChartOffsetsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    NSArray<SGRChartClipState *> *clipStates = objc_getAssociatedObject(cell, &kChartClipStatesKey);
+    for (SGRChartClipState *state in clipStates) state.view.clipsToBounds = state.clipped;
+    objc_setAssociatedObject(cell, &kChartClipStatesKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+static void shiftChartView(UIView *view, CGFloat shift, NSMapTable<UIView *, NSValue *> *offsets) {
+    CGAffineTransform original = view.transform;
+    [offsets setObject:[NSValue valueWithCGAffineTransform:original] forKey:view];
+    original.tx += shift;
+    view.transform = original;
+}
+
+static BOOL isChartCountLabel(UILabel *label) {
+    static NSRegularExpression *pattern;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        pattern = [NSRegularExpression regularExpressionWithPattern:@"[0-9][0-9,.]*\\s*(?:천만|억|만|천|million|billion|thousand|[kmb])"
+                                                            options:NSRegularExpressionCaseInsensitive error:NULL];
+    });
+    NSString *text = label.text ?: @"";
+    return [pattern firstMatchInString:text options:0 range:NSMakeRange(0, text.length)] != nil;
+}
+
+static void tightenChartLikeCount(UICollectionViewCell *cell, UIView *row, NSMapTable<UIView *, NSValue *> *offsets) {
+    UIView *menu = SGRFindByIdentifier(row, @"Components.UI.ContextMenuButton", NULL);
+    if (!menu || menu.hidden || menu.alpha <= 0.01 || CGRectIsEmpty(menu.bounds)) return;
+    BOOL rtl = row.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+    CGRect menuFrame = [row convertRect:menu.bounds fromView:menu];
+    __block UILabel *count = nil;
+    __block CGFloat nearest = CGFLOAT_MAX;
+    SGForEachView(row, ^(UIView *view) {
+        if (![view isKindOfClass:UILabel.class] || !isChartCountLabel((UILabel *)view) ||
+            view.hidden || view.alpha <= 0.01 || CGRectIsEmpty(view.bounds)) return;
+        CGRect frame = [row convertRect:view.bounds fromView:view];
+        CGFloat distance = rtl ? CGRectGetMinX(frame) - CGRectGetMaxX(menuFrame)
+                               : CGRectGetMinX(menuFrame) - CGRectGetMaxX(frame);
+        if (distance < -2 || distance >= nearest) return;
+        nearest = distance;
+        count = (UILabel *)view;
+    });
+    if (!count) return;
+
+    UIView *like = SGFindRemembered(row, &kChartLikeKey, ^BOOL(UIView *view) {
+        return !view.hidden && view.alpha > 0.01 && !CGRectIsEmpty(view.bounds) &&
+            ([view.accessibilityIdentifier hasPrefix:@"Components.UI.AddToButton"] ||
+             SGClassNamed(view.class, @"AddToButton"));
+    });
+    if (!like || like == menu) return;
+    CGRect countFrame = [row convertRect:count.bounds fromView:count];
+    CGRect likeFrame = [row convertRect:like.bounds fromView:like];
+    CGFloat shift = rtl ? MAX(0, CGRectGetMaxX(countFrame) + kChartLikeCountGap - CGRectGetMinX(likeFrame))
+                        : MIN(0, CGRectGetMinX(countFrame) - kChartLikeCountGap - CGRectGetMaxX(likeFrame));
+    if (shift > -0.5 && shift < 0.5) return;
+
+    CGPoint before = like.center;
+    CGPoint inRow = [row convertPoint:before fromView:like.superview];
+    inRow.x += shift;
+    CGPoint after = [like.superview convertPoint:inRow fromView:row];
+    CGAffineTransform original = like.transform;
+    [offsets setObject:[NSValue valueWithCGAffineTransform:original] forKey:like];
+    original.tx += after.x - before.x;
+    like.transform = original;
+
+    NSMutableArray<SGRChartClipState *> *clipStates = [NSMutableArray array];
+    CGRect moved = [row convertRect:like.bounds fromView:like];
+    for (UIView *parent = like.superview; parent && parent != row; parent = parent.superview) {
+        if (!parent.clipsToBounds || CGRectContainsRect(parent.bounds, [parent convertRect:moved fromView:row])) continue;
+        SGRChartClipState *state = [SGRChartClipState new];
+        state.view = parent;
+        state.clipped = YES;
+        [clipStates addObject:state];
+        parent.clipsToBounds = NO;
+    }
+    if (clipStates.count) objc_setAssociatedObject(cell, &kChartClipStatesKey, clipStates, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+static UIView *chartRankIn(UICollectionViewCell *cell) {
+    return SGFindRemembered(cell, &kChartRankKey, ^BOOL(UIView *view) {
+        return SGClassNamed(view.class, @"RankIndicatorView");
+    });
+}
+
+static void tightenChartRow(UICollectionViewCell *cell) {
+    if (!chartRankIn(cell)) return;
+    [cell.contentView layoutIfNeeded];
+    UIView *rank = chartRankIn(cell);
+    UIView *row = rowIn(cell);
+    if (!row || !rank || rank.hidden || rank.alpha <= 0.01 || CGRectIsEmpty(rank.bounds)) return;
+    UIView *art = SGRFindByIdentifier(row, @"Encore.ImageView", &kArtKey) ?: artHolderIn(row);
+    UIView *title = SGRFindByIdentifier(row, @"Track.Row.Content.Title", NULL)
+        ?: SGRFindByIdentifier(row, @"EncoreConsumerMobile.View.Granular.Title", NULL);
+    UIView *subtitle = SGRFindByIdentifier(row, @"Track.Row.Content.Subtitle", &kSubtitleKey)
+        ?: SGRFindByIdentifier(row, @"EncoreConsumerMobile.View.Granular.Subtitle", NULL);
+    if (!art || !title) return;
+    BOOL rtl = row.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+    CGFloat towardLeading = rtl ? 1 : -1;
+    CGFloat contentShift = towardLeading * (kChartRankInsetReduction + kChartArtworkGapReduction);
+    NSMapTable<UIView *, NSValue *> *offsets = [NSMapTable weakToStrongObjectsMapTable];
+    shiftChartView(rank, towardLeading * kChartRankInsetReduction, offsets);
+    shiftChartView(art, contentShift, offsets);
+    shiftChartView(title, contentShift, offsets);
+    if (subtitle) shiftChartView(subtitle, contentShift, offsets);
+    tightenChartLikeCount(cell, row, offsets);
+    objc_setAssociatedObject(cell, &kChartOffsetsKey, offsets, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 // YES when the cell holds a track row.
@@ -208,8 +329,10 @@ static void updateBars(UIView *cell, UIView *row) {
 
 %hook _TtC35ListUXPlatform_FreeTierPlaylistImpl25ElementCollectionViewCell
 - (void)layoutSubviews {
+    restoreChartOffsets((UICollectionViewCell *)self);
     %orig;
     UICollectionViewCell *cell = (UICollectionViewCell *)self;
+    tightenChartRow(cell);
     if (!SGRPlaylistHeaderOf(cell)) { SGRFieldForgetTrack(cell); SGRForgetBarsRow(cell, SGRBarsPlaylist); return; }
     UIView *track = [cell.accessibilityIdentifier isEqual:@"Playlist.ItemCell"] ?
         SGRFindByIdentifier(cell, @"Encore.ListRow", &kRowKey) : nil;
@@ -239,7 +362,21 @@ static void updateBars(UIView *cell, UIView *row) {
     SGRFieldForgetTrack((UIView *)self);
     [SGRExtraCovers() forget:(UIView *)self];
     SGRForgetBarsRow((UIView *)self, SGRBarsPlaylist);
+    restoreChartOffsets((UICollectionViewCell *)self);
     %orig;
+}
+%end
+
+%hook _TtC28EncoreConsumerMobile_BaseKit17RankIndicatorView
+- (void)didMoveToWindow {
+    %orig;
+    UIView *rank = (UIView *)self;
+    if (!rank.window) return;
+    for (UIView *view = rank.superview; view; view = view.superview) {
+        if (![view isKindOfClass:%c(_TtC35ListUXPlatform_FreeTierPlaylistImpl25ElementCollectionViewCell)]) continue;
+        [view setNeedsLayout];
+        break;
+    }
 }
 %end
 

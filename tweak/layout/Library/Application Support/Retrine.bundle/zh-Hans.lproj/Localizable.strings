@@ -1,5 +1,23 @@
 /* Retrine's Simplified Chinese. Historical license and Pixie lookup keys remain stable. */
 
+"album.countdown.released" = "已发行";
+"album.countdown.time" = "%ld天 · %02ld小时 · %02ld分 · %02ld秒";
+
+"album.queue.add_failed" = "Spotify 无法将专辑加入播放队列。";
+"album.queue.busy" = "已有一张专辑正在加入播放队列。";
+"album.queue.incomplete" = "Spotify 未返回完整的专辑曲目列表。";
+"album.queue.invalid" = "这不是 Spotify 专辑。";
+"album.queue.load_failed" = "Spotify 无法加载专辑。请重试。";
+"album.queue.no_result" = "Spotify 未返回加入播放队列的结果。";
+"album.queue.not_ready" = "Spotify 播放队列尚未就绪。";
+"album.queue.prepare_failed" = "Spotify 无法准备专辑。";
+"album.queue.timeout" = "Spotify 加载专辑超时。请重试。";
+"album.queue.unconfirmed" = "Spotify 未确认专辑是否已加入播放队列。请先检查播放队列，再重试。";
+
+"album.search" = "歌曲名或艺人";
+"album.search.like" = "添加到已点赞的歌曲";
+"album.search.menu_failed" = "无法打开歌曲选项。请在专辑中轻点歌曲旁的 ⋯。";
+
 "bulk.all_saved" = "所有歌曲都已保存该语言的译文。";
 
 "bulk.auth" = "翻译服务拒绝访问，请检查 API 密钥或账户。";
@@ -48,6 +66,13 @@
 
 "bulk.title" = "批量翻译歌词";
 
+"clover.card.interlude" = "间奏";
+"clover.card.line" = "歌词";
+"clover.card.next" = "下一句  %@";
+"clover.card.play" = "▶ 播放";
+"clover.card.post" = "←   帖子";
+"clover.card.rest" = "间奏";
+
 "clover.draft.compile" = "WGSL 编译失败。";
 "clover.draft.export" = "此草稿需要从 Workshop 导出并附带生成的 Metal 代码。请检查库、图片和标签。";
 "clover.draft.feature" = "不支持的草稿功能：%@。请改为导入生成的 Workshop JSON。";
@@ -71,6 +96,7 @@
 "clover.library.image" = "图片槽位或文件名无效。";
 "clover.library.images" = "缺少图片：%@";
 "clover.library.kind" = "未知的着色器类型。";
+"clover.library.lyrics" = "同步歌词（内置）";
 "clover.library.missing" = "%@（缺失）";
 "clover.library.package" = "软件包无效，或缺少生成的 Metal 源代码。";
 "clover.library.prism" = "Prism（内置）";
@@ -85,6 +111,7 @@
 "clover.lock.clip_failed" = "片段生成失败";
 "clover.lock.encoding" = "卡片编码失败";
 "clover.lock.foreground" = "等待应用回到前台";
+"clover.lock.playback" = "正在等待播放";
 "clover.lock.preparing_clip" = "正在准备片段…";
 "clover.lock.preview" = "正在准备预览…";
 "clover.lock.preview_failed" = "预览失败";
@@ -112,16 +139,6 @@
 "clover.metal.uniform" = "需要在片段 buffer(0) 处提供 constant uniform 结构体。";
 "clover.metal.vertex" = "顶点函数必须仅根据 vertex_id 生成三角形。";
 
-"clover.settings.adjust" = "调整所选着色器";
-"clover.settings.card" = "同步锁屏卡片";
-"clover.card.interlude" = "间奏";
-"clover.card.line" = "歌词";
-"clover.card.next" = "下一句  %@";
-"clover.card.play" = "▶ 播放";
-"clover.card.post" = "←   帖子";
-"clover.card.rest" = "间奏";
-"clover.library.lyrics" = "同步歌词（内置）";
-"clover.lock.playback" = "正在等待播放";
 "clover.performance.auto" = "自动";
 "clover.performance.balanced" = "均衡";
 "clover.performance.device" = "此设备使用：%@";
@@ -131,11 +148,16 @@
 "clover.performance.saver" = "省电";
 "clover.performance.scaled" = "最高 %ld FPS · 播放器分辨率 %ld%%";
 "clover.performance.title" = "性能";
+
+"clover.settings.adjust" = "调整所选着色器";
+"clover.settings.card" = "同步锁屏卡片";
 "clover.settings.count" = "已导入：%lu";
 "clover.settings.discord" = "Discord";
 "clover.settings.enable" = "启用 Clover";
 "clover.settings.formats" = "WGSL 草稿 ZIP、Workshop JSON 或 Metal 源代码";
 "clover.settings.github" = "GitHub";
+"clover.settings.hdr" = "HDR 高光";
+"clover.settings.hdr.subtitle" = "在支持的显示屏上提升实时着色器高光区域的亮度";
 "clover.settings.import" = "从“文件”导入着色器";
 "clover.settings.info" = "从“文件”导入 WGSL 草稿 ZIP、Workshop JSON 软件包或 Metal 文件。Clover 在你的设备上编译着色器。它们可以随音乐、播放位置和封面颜色变化。锁屏视频会在 Spotify 处于活跃状态时准备。";
 "clover.settings.issues" = "问题：%lu";
@@ -146,8 +168,6 @@
 "clover.settings.no_params" = "请先选择带可调参数的着色器。";
 "clover.settings.player" = "播放器着色器";
 "clover.settings.player_note" = "绘制在播放器背景之上";
-"clover.settings.hdr" = "HDR 高光";
-"clover.settings.hdr.subtitle" = "在支持的显示屏上提升实时着色器高光区域的亮度";
 "clover.settings.power" = "开启低电量模式或设备过热时，特效将暂停。";
 "clover.settings.redesign" = "启用重新设计界面并重启 Spotify，以使用应用内着色器";
 "clover.settings.rescan" = "重新扫描库";
@@ -162,28 +182,6 @@
 "common.cancel" = "取消";
 
 "common.delete" = "删除";
-"studio.title" = "封面与标志工作室";
-"studio.keywords" = "自定义 专辑 封面 艺人 歌手 标志 图标 logo 图片 照片 设计 效果 焦点 缩放";
-"studio.all" = "全部";
-"studio.album_logos" = "自定义专辑标志";
-"studio.folder_covers" = "自定义文件夹封面";
-"folder.cover.edit" = "更改文件夹封面";
-"folder.cover.error" = "无法更新文件夹封面。请检查照片和可用存储空间。";
-"studio.album_logo" = "专辑标志";
-"studio.edit_cover" = "编辑封面";
-"studio.x" = "水平焦点";
-"studio.y" = "垂直焦点";
-"studio.effect" = "设计效果";
-"studio.shadow" = "清晰阴影";
-"studio.glow" = "柔光";
-"studio.glass" = "彩色玻璃";
-"studio.monochrome" = "黑白对比";
-"studio.vignette" = "柔和暗角";
-"studio.search" = "标题、艺人、URI 或效果";
-"studio.no_matches" = "没有匹配的图片";
-"studio.empty" = "长按专辑封面或艺人姓名以添加图片。";
-"studio.confirm" = "删除所选的 %lu 张图片？";
-"studio.storage" = "将保留专辑标志（%lu 个）。请在“外观 → 封面与标志工作室”中管理。";
 
 "common.done" = "完成";
 
@@ -196,22 +194,6 @@
 "common.on" = "开";
 
 "common.remove" = "移除";
-"liked.confirm" = "要从“已点赞的歌曲”中移除这 %lu 首歌曲吗？";
-"liked.failed" = "无法更新所选歌曲。";
-"liked.queue_failed" = "无法确认歌曲是否已加入播放队列。请先检查队列再重试。";
-"liked.remove" = "从“已点赞的歌曲”中移除";
-"liked.selected" = "已选择 %lu 首";
-"liked.all" = "全选";
-"liked.search" = "歌曲名、艺人或专辑";
-"liked.search.loading" = "正在搜索…";
-"liked.search.no_results" = "未找到与“%@”相关的结果。";
-"liked.search.partial" = "部分歌曲无法搜索。";
-"liked.none" = "取消全选";
-"liked.color" = "多选颜色";
-"liked.follow" = "跟随强调色";
-"liked.recent" = "最近添加";
-"liked.sort" = "排序方式";
-"liked.visible" = "选择可见歌曲";
 
 "common.reset" = "重置";
 
@@ -240,6 +222,38 @@
 "dj.skip_hint" = "跳到下一段 DJ 片段";
 
 "dj.unavailable" = "下一组 DJ 歌单不可用";
+
+"folder.cover.edit" = "更改文件夹封面";
+"folder.cover.error" = "无法更新文件夹封面。请检查照片和可用存储空间。";
+
+"liked.all" = "全选";
+
+"liked.color" = "多选颜色";
+
+"liked.confirm" = "要从“已点赞的歌曲”中移除这 %lu 首歌曲吗？";
+
+"liked.failed" = "无法更新所选歌曲。";
+
+"liked.follow" = "跟随强调色";
+
+"liked.none" = "取消全选";
+
+"liked.queue_failed" = "无法确认歌曲是否已加入播放队列。请先检查队列再重试。";
+
+"liked.recent" = "最近添加";
+
+"liked.remove" = "从“已点赞的歌曲”中移除";
+
+"liked.search" = "歌曲名、艺人或专辑";
+"liked.search.loading" = "正在搜索…";
+"liked.search.no_results" = "未找到与“%@”相关的结果。";
+"liked.search.partial" = "部分歌曲无法搜索。";
+
+"liked.selected" = "已选择 %lu 首";
+
+"liked.sort" = "排序方式";
+
+"liked.visible" = "选择可见歌曲";
 
 "menu.album" = "专辑菜单";
 
@@ -311,19 +325,26 @@
 "player.audio_quality.badge.normal" = "标准音质";
 "player.audio_quality.badge.very_high" = "最高音质";
 "player.audio_quality.bits_rate" = "%ld 位/%@";
+"player.audio_quality.current_preparation" = "Current song";
 "player.audio_quality.footnote" = "正在播放 · Spotify %@";
 "player.audio_quality.hardware_rate" = "输出";
 "player.audio_quality.hint" = "显示详情";
 "player.audio_quality.khz" = "%@ kHz";
 "player.audio_quality.no" = "否";
+"player.audio_quality.no_current_track" = "No current song";
+"player.audio_quality.no_preparation" = "Waiting for preparation";
+"player.audio_quality.no_sources" = "No addon sources";
 "player.audio_quality.playing_rate" = "采样率";
+"player.audio_quality.preparation" = "View Audio Source Details";
 "player.audio_quality.quality" = "音质";
 "player.audio_quality.resampled" = "已重采样";
+"player.audio_quality.retry_current" = "Retry current song";
 "player.audio_quality.source" = "音源";
 "player.audio_quality.source.cached" = "已缓存";
 "player.audio_quality.source.downloaded" = "已下载";
 "player.audio_quality.source.local_file" = "本地文件";
 "player.audio_quality.source.streamed" = "在线播放";
+"player.audio_quality.source_status.playing" = "Playing";
 "player.audio_quality.summary.high" = "更高的比特率，呈现更多细节。";
 "player.audio_quality.summary.lossless" = "CD 音质，无任何压缩损失。";
 "player.audio_quality.summary.lossless_24" = "24 位录音室级音质，无任何压缩损失。";
@@ -338,22 +359,18 @@
 "player.audio_quality.tier.very_high" = "极高";
 "player.audio_quality.title" = "音质";
 "player.audio_quality.yes" = "是";
+
+"player.audio_sources.client_pcm.title" = "Client PCM";
+"player.audio_sources.spotify_quality.title" = "Spotify codec / bitrate";
+"player.audio_sources.spotify_quality.unavailable" = "Not available from a verified player API";
+"player.audio_sources.spotify_uri.title" = "Spotify URI";
+
 "player.automix.crossfading" = "交叉淡入淡出";
 "player.automix.crossfading.accessibility" = "正在交叉淡入淡出至下一首歌";
 "player.automix.mixing" = "混音中";
 "player.automix.mixing.accessibility" = "正在与下一首歌混音";
 
 "player.grabber.close" = "关闭播放器";
-"player.video.add" = "添加视频";
-"player.video.confirm" = "移除此音乐视频？";
-"player.video.error" = "无法打开视频。请选择可播放的 MP4、MOV 或 M4V 文件。";
-"player.video.fill" = "填满屏幕";
-"player.video.fit" = "适应屏幕";
-"player.video.hide" = "隐藏音乐视频";
-"player.video.inline" = "专辑封面";
-"player.video.remove_error" = "无法移除音乐视频。";
-"player.video.title" = "音乐视频";
-"player.video.watch" = "全屏观看";
 
 "player.menu.add.save" = "保存到你的音乐库";
 "player.menu.add.saved" = "更改保存位置";
@@ -381,9 +398,36 @@
 "player.speed_pitch.unavailable" = "不可用";
 "player.speed_pitch.unavailable_here" = "此处不可用";
 
+"player.video.add" = "添加视频";
+"player.video.confirm" = "移除此音乐视频？";
+"player.video.error" = "无法打开视频。请选择可播放的 MP4、MOV 或 M4V 文件。";
+"player.video.fill" = "填满屏幕";
+"player.video.fit" = "适应屏幕";
+"player.video.hide" = "隐藏音乐视频";
+"player.video.inline" = "专辑封面";
+"player.video.remove_error" = "无法移除音乐视频。";
+"player.video.title" = "音乐视频";
+"player.video.watch" = "全屏观看";
+
 "player.video_switch.audio" = "切换至音频";
 
 "player.volume" = "音量";
+
+"podcast.back" = "后退 15 秒";
+
+"podcast.forward" = "快进 15 秒";
+
+"podcast.native" = "打开 Spotify 文稿";
+
+"podcast.no_matches" = "没有匹配结果。";
+
+"podcast.played" = "已播完";
+
+"podcast.remaining" = "还剩 %@";
+
+"podcast.speed" = "播放速度";
+
+"podcast.unavailable" = "本集暂无文稿。";
 
 "settings.addtab.action.use_link" = "使用链接";
 "settings.addtab.add_tab.title" = "添加标签页";
@@ -434,8 +478,6 @@
 "settings.album.artwork_background.title" = "封面背景";
 "settings.album.compact_metadata" = "精简专辑信息";
 "settings.album.countdown" = "显示专辑发行倒计时";
-"album.countdown.time" = "%ld天 · %02ld小时 · %02ld分 · %02ld秒";
-"album.countdown.released" = "已发行";
 "settings.album.cover.header" = "封面";
 "settings.album.cover_choice.action" = "选择封面";
 "settings.album.cover_choice.automatic" = "自动";
@@ -487,37 +529,34 @@
 "settings.album.play_counts.choice.in_menu" = "在菜单中";
 "settings.album.play_counts.choice.in_row" = "在行内显示";
 "settings.album.play_counts.choice.off" = "关";
+"settings.album.play_counts.playlist_source" = "Playlist count source";
+"settings.album.play_counts.playlist_title" = "Playlist play counts";
 "settings.album.play_counts.source" = "计数来源";
 "settings.album.play_counts.sources_note" = "“你的播放次数”使用本机收听统计，按专辑和歌曲名称匹配。“Spotify 播放次数”使用 Spotify 的歌曲元数据，可能不可用。";
-"settings.album.play_counts.spotify_count" = "Spotify 播放次数：%@";
 "settings.album.play_counts.spotify_plays" = "Spotify 播放次数";
 "settings.album.play_counts.title" = "播放次数";
-"settings.album.play_counts.your_count" = "你的播放次数：%@";
 "settings.album.play_counts.your_plays" = "你的播放次数";
 "settings.album.preview.a11y" = "专辑预览";
 "settings.album.queue.add" = "添加到播放队列";
-"album.queue.add_failed" = "Spotify 无法将专辑加入播放队列。";
-"album.queue.busy" = "已有一张专辑正在加入播放队列。";
-"album.queue.incomplete" = "Spotify 未返回完整的专辑曲目列表。";
-"album.queue.invalid" = "这不是 Spotify 专辑。";
-"album.queue.load_failed" = "Spotify 无法加载专辑。请重试。";
-"album.queue.no_result" = "Spotify 未返回加入播放队列的结果。";
-"album.queue.not_ready" = "Spotify 播放队列尚未就绪。";
-"album.queue.prepare_failed" = "Spotify 无法准备专辑。";
-"album.queue.timeout" = "Spotify 加载专辑超时。请重试。";
-"album.queue.unconfirmed" = "Spotify 未确认专辑是否已加入播放队列。请先检查播放队列，再重试。";
 "settings.album.queue.added" = "已加入播放队列";
 "settings.album.queue.notice.hint" = "轻点两下即可关闭。";
 "settings.album.queue.one_song" = "1 首歌曲";
 "settings.album.queue.songs_format" = "%lu 首歌曲";
-"settings.album.title" = "专辑";
-"settings.album.track_numbers" = "曲目编号";
-"album.search" = "歌曲名或艺人";
-"album.search.like" = "添加到已点赞的歌曲";
-"album.search.menu_failed" = "无法打开歌曲选项。请在专辑中轻点歌曲旁的 ⋯。";
 "settings.album.search" = "下拉搜索歌曲";
 "settings.album.search_hint" = "在专辑或 EP 顶部下拉，即可按歌曲名或艺人名搜索，也能搜到合作艺人。";
+"settings.album.simplify_playlist_track_titles" = "Simplify playlist song titles";
+"settings.album.title" = "专辑";
+"settings.album.track_numbers" = "曲目编号";
 "settings.album.tracks.header" = "曲目";
+
+"settings.appbackground.artwork" = "当前播放歌曲的封面";
+"settings.appbackground.failed" = "无法更新背景照片";
+"settings.appbackground.keywords" = "壁纸 背景 照片 封面 纯色 颜色";
+"settings.appbackground.note" = "更改会立即应用到浏览页面。颜色和照片会自动调整，方便阅读。全屏播放器仍使用单独的背景设置。";
+"settings.appbackground.photo" = "自定义照片";
+"settings.appbackground.remove" = "移除照片";
+"settings.appbackground.replace" = "更换照片";
+"settings.appbackground.solid" = "纯色";
 
 "settings.appearance.accent.choice.custom" = "自定义";
 "settings.appearance.accent.header" = "强调色";
@@ -541,15 +580,6 @@
 "settings.appearance.explicit_badge.title" = "露骨内容徽章";
 "settings.appearance.font_icon.header" = "字体与应用图标";
 "settings.appearance.glass.header" = "玻璃";
-"settings.appearance.motion.header" = "动效与触感";
-"settings.appearance.motion.title" = "动效";
-"settings.appearance.motion.standard" = "标准";
-"settings.appearance.motion.snappy" = "快速";
-"settings.appearance.motion.reduced" = "减少";
-"settings.appearance.motion.subtitle" = "开启“减弱动态效果”或“低电量模式”时，动画始终会受到限制。";
-"settings.appearance.haptics.title" = "触感反馈";
-"settings.appearance.haptics.light" = "轻柔";
-"settings.appearance.haptics.subtitle" = "轻柔模式使用选择项目时的轻触反馈。播放控制和标签栏的触感开关仍然有效，不影响音乐触感。";
 "settings.appearance.glass_material.clear" = "透明";
 "settings.appearance.glass_material.regular" = "常规";
 "settings.appearance.glass_material.subtitle" = "透明可让更多内容透过按钮显示。适用于系统液态玻璃和旧版液态玻璃。";
@@ -563,6 +593,9 @@
 "settings.appearance.glass_tint.title" = "玻璃色调";
 "settings.appearance.glass_touch.subtitle" = "玻璃会随指尖按压而形变，按钮照常可用。";
 "settings.appearance.glass_touch.title" = "玻璃触控响应";
+"settings.appearance.haptics.light" = "轻柔";
+"settings.appearance.haptics.subtitle" = "轻柔模式使用选择项目时的轻触反馈。播放控制和标签栏的触感开关仍然有效，不影响音乐触感。";
+"settings.appearance.haptics.title" = "触感反馈";
 "settings.appearance.header_buttons.flat" = "扁平";
 "settings.appearance.header_buttons.title" = "页首操作按钮";
 "settings.appearance.hide_explicit.subtitle" = "隐藏 E 标记，不更改内容限制或旁白";
@@ -573,6 +606,12 @@
 "settings.appearance.legacy_glass.subtitle" = "在此 iOS 版本上近似实现液态玻璃效果。关闭后使用深色模糊。";
 "settings.appearance.legacy_glass.title" = "旧版液态玻璃";
 "settings.appearance.legacy_glass.unavailable" = "此设备不支持，按钮将改用深色模糊。";
+"settings.appearance.motion.header" = "动效与触感";
+"settings.appearance.motion.reduced" = "减少";
+"settings.appearance.motion.snappy" = "快速";
+"settings.appearance.motion.standard" = "标准";
+"settings.appearance.motion.subtitle" = "开启“减弱动态效果”或“低电量模式”时，动画始终会受到限制。";
+"settings.appearance.motion.title" = "动效";
 "settings.appearance.native.intro" = "隐藏露骨内容徽章立即生效。部分颜色和布局更改需要重启 Spotify。";
 "settings.appearance.page_zoom.subtitle" = "专辑和歌单会从你轻点的封面放大，返回时再缩回。重启后生效";
 "settings.appearance.page_zoom.title" = "从封面打开页面";
@@ -597,15 +636,6 @@
 "settings.appearance.scrolled_title.title" = "滚动时的页面标题";
 "settings.appearance.theme.header" = "主题";
 "settings.appearance.title" = "外观";
-
-"settings.appbackground.artwork" = "当前播放歌曲的封面";
-"settings.appbackground.failed" = "无法更新背景照片";
-"settings.appbackground.keywords" = "壁纸 背景 照片 封面 纯色 颜色";
-"settings.appbackground.note" = "更改会立即应用到浏览页面。颜色和照片会自动调整，方便阅读。全屏播放器仍使用单独的背景设置。";
-"settings.appbackground.photo" = "自定义照片";
-"settings.appbackground.remove" = "移除照片";
-"settings.appbackground.replace" = "更换照片";
-"settings.appbackground.solid" = "纯色";
 
 "settings.appicon.choice.default" = "默认";
 "settings.appicon.error.alert.title" = "图标未更改";
@@ -741,6 +771,52 @@
 "settings.artwork_clear.clearing" = "正在清除…";
 "settings.artwork_clear.failed" = "有些文件无法移除。";
 "settings.artwork_clear.title" = "清除已下载的封面和艺人照片";
+
+"settings.audio_sources.add_source.message" = "Enter an HTTPS root URL or manifest link you are authorized to use. Up to 8 sources can be saved.";
+"settings.audio_sources.add_source.title" = "Connect an audio source";
+"settings.audio_sources.addon_connection.footer" = "Requires iOS 17 or later. Addons also use the app-wide proxy when it is on.";
+"settings.audio_sources.addon_connection.title" = "Addon connection";
+"settings.audio_sources.addon_priority.footer" = "Before switching, compare Spotify audio with the source to align playback position.";
+"settings.audio_sources.addon_priority.title" = "Addon priority";
+"settings.audio_sources.addon_wireguard.subtitle" = "Applies only to addon lookups and downloads";
+"settings.audio_sources.addon_wireguard.title" = "WireGuard for addons";
+"settings.audio_sources.amazon_proxy.unsupported" = "Amazon Music-only web authentication is unavailable on this iOS version.";
+"settings.audio_sources.amazon_wireguard.subtitle" = "Uses the existing WireGuard profile. Other addons connect directly after restarting the app.";
+"settings.audio_sources.amazon_wireguard.title" = "Amazon Music only through WireGuard";
+"settings.audio_sources.auth.connecting" = "Connecting to the authentication server. Credentials are stored in this device's Keychain.";
+"settings.audio_sources.auth.wireguard_unavailable" = "The web authentication screen does not support app-local WireGuard. Turn WireGuard off and reopen this page to authenticate. Source requests continue to follow the current network policy.";
+"settings.audio_sources.continuous.footer" = "On Wi-Fi, prefetch the next track in full. No later tracks are prefetched. Prefetch continues when automatic switching is off.";
+"settings.audio_sources.continuous.title" = "Continuous playback";
+"settings.audio_sources.credentials_backup.footer" = "Source URLs and WireGuard keys are excluded from settings backups.";
+"settings.audio_sources.current_output.title" = "Current output";
+"settings.audio_sources.downloads.title" = "Downloads and data";
+"settings.audio_sources.local_files.footer" = "Local files: Files app › Spotify › Lossless. If source preparation fails, Spotify playback continues.";
+"settings.audio_sources.lossless.enabled_message" = "Lossless playback is on. Fully close and reopen Spotify to install the playback hooks.";
+"settings.audio_sources.lossless.subtitle" = "Use FLAC or ALAC files and addon sources";
+"settings.audio_sources.lossless.title" = "Lossless playback";
+"settings.audio_sources.mobile_data.footer" = "When off, downloads use unmetered connections only. Audio files are limited to 128 MiB.";
+"settings.audio_sources.mobile_data.title" = "Mobile data";
+"settings.audio_sources.network.title" = "Network and proxy";
+"settings.audio_sources.now_playing.title" = "Now playing";
+"settings.audio_sources.output_connection.title" = "Output and connection";
+"settings.audio_sources.output_mode.title" = "Output mode";
+"settings.audio_sources.playback.title" = "Playback";
+"settings.audio_sources.playback_downloads.title" = "Playback and downloads";
+"settings.audio_sources.prefetch.footer" = "Mobile data use must also be on. When off, only the beginning is prefetched. On Wi-Fi, the next track is prepared in full.";
+"settings.audio_sources.prefetch.title" = "Prefetch";
+"settings.audio_sources.preparation.title" = "Switching and prefetch";
+"settings.audio_sources.profile_proxy.title" = "Profile and app proxy";
+"settings.audio_sources.restart.title" = "Restart Spotify";
+"settings.audio_sources.restart_footer" = "Restart Spotify after making changes.";
+"settings.audio_sources.source_url.placeholder" = "HTTPS source URL";
+"settings.audio_sources.sources.title" = "Sources";
+"settings.audio_sources.title" = "Audio sources";
+"settings.audio_sources.wait.subtitle" = "Play from Spotify after the wait";
+"settings.audio_sources.wait.title" = "Addon wait time";
+"settings.audio_sources.wired_output.footer" = "Experimental. Switching may briefly interrupt playback or increase volume. Bit-perfect output is not guaranteed.";
+"settings.audio_sources.wired_output.title" = "Wired output";
+"settings.audio_sources.wireguard.unavailable" = "This build does not include WireGuard.";
+"settings.audio_sources.wireguard_proxy.title" = "WireGuard proxy";
 
 "settings.audioeffects.amount.title" = "强度";
 "settings.audioeffects.analogmodeling.subtitle" = "电子管放大器的温暖音色";
@@ -1039,9 +1115,9 @@
 "settings.edit_info.suggest.year" = "年份";
 "settings.edit_info.title" = "编辑信息";
 
+"settings.environment.app_changes.and" = "以及";
 "settings.environment.app_changes.message" = "Retrine 的部分功能需要对应用作改动，而这只有其 IPA 构建才能做到。没有这些改动时，%@。请用 Retrine 构建 IPA，而不是注入其 .deb。";
 "settings.environment.app_changes.title" = "安装时未包含 Retrine 的应用改动";
-"settings.environment.app_changes.and" = "以及";
 "settings.environment.current_version.subtitle" = "当前为 %@。轻点查看其用途";
 "settings.environment.eevee.message" = "Retrine 已经可以屏蔽广告并提供歌词，而 EeveeSpotify 会挂钩 Spotify 的相同部分。两者同时启用时，Spotify 可能在启动时卡住或显示错误歌词。请重新签名 Spotify，且不要注入 EeveeSpotify。";
 "settings.environment.eevee.title" = "同时注入了 EeveeSpotify";
@@ -1229,6 +1305,13 @@
 "settings.headgestures.try.subtitle" = "提示音后开始监听，并显示识别到的动作";
 "settings.headgestures.try.title" = "试一试";
 
+"settings.home.ambient.beat" = "随音乐节拍改变亮度";
+"settings.home.ambient.fast" = "快";
+"settings.home.ambient.normal" = "正常";
+"settings.home.ambient.slow" = "慢";
+"settings.home.ambient.speed" = "流动速度";
+"settings.home.ambient.subtitle" = "让当前歌曲的封面色彩在首页和音乐库的背景中缓缓流动";
+"settings.home.ambient.title" = "流动背景";
 "settings.home.cards_from.title" = "卡片来自";
 "settings.home.dj.title" = "DJ";
 "settings.home.filter" = "筛选首页";
@@ -1280,13 +1363,6 @@
 "settings.home.pill.devices" = "设备";
 "settings.home.playing_color.subtitle" = "在首页标题背后使用当前歌曲的封面颜色";
 "settings.home.playing_color.title" = "正在播放歌曲的颜色";
-"settings.home.ambient.title" = "流动背景";
-"settings.home.ambient.subtitle" = "让当前歌曲的封面色彩在首页和音乐库的背景中缓缓流动";
-"settings.home.ambient.speed" = "流动速度";
-"settings.home.ambient.slow" = "慢";
-"settings.home.ambient.normal" = "正常";
-"settings.home.ambient.fast" = "快";
-"settings.home.ambient.beat" = "随音乐节拍改变亮度";
 "settings.home.playlists.row.title" = "歌单";
 "settings.home.podcasts.subtitle" = "首页筛选菜单中的“播客”和“有声读物”标签";
 "settings.home.podcasts.title" = "播客和有声读物";
@@ -1423,10 +1499,10 @@
 "settings.karaoke.note.loads_on_open" = "人声模型会在 Spotify 打开后加载。";
 "settings.karaoke.note.low_memory_cpu" = "剩余内存不足以运行神经网络引擎版本，因此卡拉 OK 仅使用 CPU。";
 "settings.karaoke.note.neural_engine_failed" = "人声模型的神经网络引擎副本%@，因此在再次打开 Spotify 前，卡拉 OK 在 CPU 上运行。";
-"settings.karaoke.note.neural_reason.failed_window" = "未能处理一段音频";
-"settings.karaoke.note.neural_reason.timed_out" = "未能在 %.0f 分钟内加载";
-"settings.karaoke.note.neural_reason.not_loaded" = "未能加载";
 "settings.karaoke.note.neural_failed_cpu" = "神经网络引擎无法加载人声模型，因此卡拉 OK 仅在 CPU 上运行。";
+"settings.karaoke.note.neural_reason.failed_window" = "未能处理一段音频";
+"settings.karaoke.note.neural_reason.not_loaded" = "未能加载";
+"settings.karaoke.note.neural_reason.timed_out" = "未能在 %.0f 分钟内加载";
 "settings.karaoke.note.neural_timeout_cpu" = "神经网络引擎未在 %.0f 分钟内加载人声模型，因此卡拉 OK 仅使用 CPU 运行。";
 "settings.karaoke.note.no_neural_engine" = "这台 iPhone 没有可供卡拉 OK 使用的神经网络引擎，因此将使用 CPU 运行。";
 "settings.karaoke.note.not_a_song" = "卡拉 OK 只能降低歌曲的人声，当前播放的不是歌曲，因此按原样播放。";
@@ -1525,6 +1601,15 @@
 "settings.library.compact.note" = "文件夹保留其筛选标签。只要菜单无法访问 Spotify 的控件，这些标签就会保留。";
 "settings.library.compact.subtitle" = "隐藏标题下方的筛选标签。旁边的菜单可通过 Spotify 自带控件排序、切换列表与网格视图、清除筛选。";
 "settings.library.compact.title" = "紧凑音乐库";
+"settings.library.liked.cobalt" = "钴蓝色";
+"settings.library.liked.default" = "默认";
+"settings.library.liked.light" = "浅蓝色";
+"settings.library.liked.navy" = "海军蓝";
+"settings.library.liked.pin" = "固定搜索和排序栏";
+"settings.library.liked.pin_hint" = "滚动浏览专辑、EP 或某位艺人的已点赞歌曲时，搜索栏会固定在顶部。";
+"settings.library.liked.pull" = "下拉搜索歌单和已点赞的歌曲";
+"settings.library.liked.pull_hint" = "在列表顶部下拉，即可按歌曲名、艺人或专辑搜索。";
+"settings.library.liked.title" = "“已点赞的歌曲”封面";
 "settings.library.menu.a11y" = "排序与视图";
 "settings.library.menu.change_view" = "切换视图";
 "settings.library.menu.clear_filter" = "清除筛选";
@@ -1534,15 +1619,6 @@
 "settings.library.menu.sort" = "排序";
 "settings.library.playing_color.subtitle" = "在音乐库标题背后使用当前歌曲的封面颜色";
 "settings.library.playing_color.title" = "正在播放歌曲的颜色";
-"settings.library.liked.title" = "“已点赞的歌曲”封面";
-"settings.library.liked.pin" = "固定搜索和排序栏";
-"settings.library.liked.pin_hint" = "滚动浏览专辑、EP 或某位艺人的已点赞歌曲时，搜索栏会固定在顶部。";
-"settings.library.liked.pull" = "下拉搜索歌单和已点赞的歌曲";
-"settings.library.liked.pull_hint" = "在列表顶部下拉，即可按歌曲名、艺人或专辑搜索。";
-"settings.library.liked.default" = "默认";
-"settings.library.liked.light" = "浅蓝色";
-"settings.library.liked.cobalt" = "钴蓝色";
-"settings.library.liked.navy" = "海军蓝";
 "settings.library.preview.a11y" = "“你的音乐库”预览";
 "settings.library.preview.chips" = "筛选标签";
 "settings.library.preview.menu" = "排序与视图菜单";
@@ -1774,6 +1850,14 @@
 "settings.lyrics.card.share" = "分享";
 "settings.lyrics.card.share.label" = "分享歌词卡片";
 "settings.lyrics.card.title" = "歌词卡片";
+"settings.lyrics.colors.backing" = "和声";
+"settings.lyrics.colors.custom" = "自定义颜色";
+"settings.lyrics.colors.lead" = "对唱 · 第一人声";
+"settings.lyrics.colors.reset" = "重置自定义颜色";
+"settings.lyrics.colors.second" = "对唱 · 第二人声";
+"settings.lyrics.colors.solo" = "独唱歌词";
+"settings.lyrics.colors.title" = "歌词颜色";
+"settings.lyrics.colors.white" = "全部白色";
 "settings.lyrics.credit.from" = "歌词来自 %@";
 "settings.lyrics.delay.format" = "%ld 毫秒";
 "settings.lyrics.delay.title" = "延迟";
@@ -1908,6 +1992,8 @@
 "settings.lyrics.pronunciation.latin" = "拉丁字母";
 "settings.lyrics.pronunciation.subtitle" = "以你选择的字母显示读音。";
 "settings.lyrics.retry" = "重试";
+"settings.lyrics.rhymes.subtitle" = "为相近歌词行末尾的押韵词添加下划线";
+"settings.lyrics.rhymes.title" = "突出显示英文歌词中的押韵词";
 "settings.lyrics.romanized.title" = "发音";
 "settings.lyrics.show_source.subtitle" = "Spicy Lyrics 始终在最后一行后署名：其条款要求如此";
 "settings.lyrics.show_source.title" = "显示来源";
@@ -1919,6 +2005,13 @@
 "settings.lyrics.sources.header" = "来源";
 "settings.lyrics.sources.row.title" = "来源";
 "settings.lyrics.sources.summary.format" = "%@ +%lu";
+"settings.lyrics.study.actions" = "歌词行操作";
+"settings.lyrics.study.loading" = "正在查词…";
+"settings.lyrics.study.setup" = "请在「歌词 › 翻译与 AI」中设置服务，以查看词义和用法说明。";
+"settings.lyrics.study.subtitle" = "显示当前行的单词读音，长按查看语境解析。配置 AI 后，将逐行发送歌词以查询词义。";
+"settings.lyrics.study.title" = "单词学习";
+"settings.lyrics.tap_highlight.subtitle" = "按下或轻点歌词时，显示该行的背景色";
+"settings.lyrics.tap_highlight.title" = "轻点时高亮";
 "settings.lyrics.timing.footer" = "每行歌词比歌曲延后显示该时长，适用于播放略滞后于歌词的蓝牙耳机。立即生效。";
 "settings.lyrics.timing.footer.redesigned" = "每行歌词比歌曲延后显示该时长，适用于播放略滞后于歌词的蓝牙耳机。歌词页角落菜单中的“同步”可为单首歌曲和当前播放所用的耳机分别添加偏移。立即生效。";
 "settings.lyrics.timing.header" = "时间轴";
@@ -1939,37 +2032,20 @@
 "settings.lyricslook.adjust.a11y" = "调整";
 "settings.lyricslook.adjust.hint.a11y" = "打开滑块设置";
 "settings.lyricslook.adjust.value.custom" = "自定义";
-"settings.lyricslook.blur.title" = "模糊";
-"settings.lyrics.colors.title" = "歌词颜色";
-"settings.lyrics.colors.white" = "全部白色";
-"settings.lyrics.colors.custom" = "自定义颜色";
-"settings.lyrics.colors.solo" = "独唱歌词";
-"settings.lyrics.colors.lead" = "对唱 · 第一人声";
-"settings.lyrics.colors.second" = "对唱 · 第二人声";
-"settings.lyrics.colors.backing" = "和声";
-"settings.lyrics.colors.reset" = "重置自定义颜色";
-"settings.lyrics.rhymes.title" = "突出显示英文歌词中的押韵词";
-"settings.lyrics.study.actions" = "歌词行操作";
-"settings.lyrics.study.loading" = "正在查词…";
-"settings.lyrics.study.setup" = "请在「歌词 › 翻译与 AI」中设置服务，以查看词义和用法说明。";
-"settings.lyrics.study.subtitle" = "显示当前行的单词读音，长按查看语境解析。配置 AI 后，将逐行发送歌词以查询词义。";
-"settings.lyrics.study.title" = "单词学习";
-"settings.lyrics.tap_highlight.subtitle" = "按下或轻点歌词时，显示该行的背景色";
-"settings.lyrics.tap_highlight.title" = "轻点时高亮";
-"settings.lyrics.rhymes.subtitle" = "为相近歌词行末尾的押韵词添加下划线";
 "settings.lyricslook.anchor" = "当前歌词位置";
 "settings.lyricslook.anchor.center" = "居中";
 "settings.lyricslook.anchor.top" = "顶部";
 "settings.lyricslook.anchor.upper" = "中间偏上";
-"settings.lyricslook.context" = "上下文范围";
-"settings.lyricslook.context.balanced" = "上下各 3 行";
-"settings.lyricslook.context.compact" = "上下各 1 行";
-"settings.lyricslook.context.full" = "全部歌词";
+"settings.lyricslook.blur.title" = "模糊";
 "settings.lyricslook.choice.apple_music" = "Apple Music";
 "settings.lyricslook.choice.calm" = "舒缓";
 "settings.lyricslook.choice.compact" = "紧凑";
 "settings.lyricslook.choice.large" = "大";
 "settings.lyricslook.choice.vivid" = "鲜艳";
+"settings.lyricslook.context" = "上下文范围";
+"settings.lyricslook.context.balanced" = "上下各 3 行";
+"settings.lyricslook.context.compact" = "上下各 1 行";
+"settings.lyricslook.context.full" = "全部歌词";
 "settings.lyricslook.footer" = "模糊指离正在演唱的那一行越远的行柔化多少。发光和波浪指拖长的字词发光多强、其字母上扬多少。100% 为 Apple Music 的效果。";
 "settings.lyricslook.format.percent" = "%.0f%%";
 "settings.lyricslook.format.pt" = "%.0f pt";
@@ -2016,8 +2092,6 @@
 "settings.lyricssources.kugou.subtitle" = "逐字同步，中文曲库";
 "settings.lyricssources.lrclib.subtitle" = "逐行同步，开放的备选来源";
 "settings.lyricssources.lyricsplus.subtitle" = "逐字和逐行同步，多个曲库";
-"settings.lyricssources.reset" = "恢复默认设置";
-"settings.lyricssources.reset.subtitle" = "恢复推荐的来源及其顺序，并解除服务器冷却。";
 "settings.lyricssources.musixmatch.subtitle" = "Spotify 的授权曲库";
 "settings.lyricssources.netease.subtitle" = "逐字同步，含审查删减";
 "settings.lyricssources.offers.empty" = "没有来源提供歌词";
@@ -2028,6 +2102,8 @@
 "settings.lyricssources.pick.menu" = "歌词来源";
 "settings.lyricssources.pick.order" = "按排列顺序决定";
 "settings.lyricssources.qqmusic.subtitle" = "逐行同步，中文曲库";
+"settings.lyricssources.reset" = "恢复默认设置";
+"settings.lyricssources.reset.subtitle" = "恢复推荐的来源及其顺序，并解除服务器冷却。";
 "settings.lyricssources.spicy.action.open_dashboard" = "打开控制台";
 "settings.lyricssources.spicy.alert.instructions" = "在 Spicy Lyrics for Developers 注册，创建应用，开启客户端访问并允许无来源标头（No origin header allowed），然后粘贴其可发布密钥（publishable key，sl_pk_）。该密钥只保存在这台 iPhone 上。";
 "settings.lyricssources.spicy.alert.invalid_key" = "这不是可发布密钥。";
@@ -2078,6 +2154,8 @@
 "settings.lyricstext.weight.choice.regular" = "常规";
 "settings.lyricstext.weight.choice.semibold" = "半粗体";
 
+"settings.lyricstools.import" = "导入 LRC…";
+"settings.lyricstools.import.replace" = "要用导入的文件替换为这首歌选定的歌词吗？";
 "settings.lyricstools.meaning.artist" = "来自艺人的释义";
 "settings.lyricstools.menu.ai.service" = "你选择的服务";
 "settings.lyricstools.menu.bing" = "使用 Bing 翻译";
@@ -2105,9 +2183,6 @@
 "settings.lyricstools.menu.reload" = "重新加载歌词";
 "settings.lyricstools.menu.retranslate" = "再次翻译";
 "settings.lyricstools.menu.retranslate.subtitle" = "替换此处生成的译文";
-"settings.lyricstools.import" = "导入 LRC…";
-"settings.lyricstools.import.replace" = "要用导入的文件替换为这首歌选定的歌词吗？";
-"settings.lyricstools.panel" = "歌词来源与同步";
 "settings.lyricstools.menu.search.pinned" = "手动挑选";
 "settings.lyricstools.menu.simulate_words" = "模拟逐字时间轴";
 "settings.lyricstools.menu.simulate_words.scope" = "适用于所有歌曲";
@@ -2124,8 +2199,11 @@
 "settings.lyricstools.menu.translation.scope" = "适用于所有歌曲";
 "settings.lyricstools.menu.translation.show" = "显示翻译";
 "settings.lyricstools.notes.failed" = "无注释";
+"settings.lyricstools.panel" = "歌词来源与同步";
 "settings.lyricstools.player.search" = "搜索歌词";
 "settings.lyricstools.player.search.none" = "尚未从 LRCLIB 或 ALSong 找到结果";
+"settings.lyricstools.preview.apply" = "使用此歌词";
+"settings.lyricstools.preview.title" = "歌词预览";
 "settings.lyricstools.pronounce.failed" = "无发音";
 "settings.lyricstools.search.action" = "搜索";
 "settings.lyricstools.search.automatic.footer" = "将重新由“歌词”页面上的来源选择。";
@@ -2142,8 +2220,6 @@
 "settings.lyricstools.search.kind.plain" = "纯文本";
 "settings.lyricstools.search.kind.synced" = "同步";
 "settings.lyricstools.search.results.header" = "结果";
-"settings.lyricstools.preview.title" = "歌词预览";
-"settings.lyricstools.preview.apply" = "使用此歌词";
 "settings.lyricstools.search.searching" = "搜索中";
 "settings.lyricstools.search.source.alsong" = "ALSong";
 "settings.lyricstools.search.source.lrclib" = "LRCLIB";
@@ -2192,6 +2268,7 @@
 "settings.main.live_activity.title" = "实时活动";
 "settings.main.lock_screen.title" = "锁屏";
 "settings.main.look.header" = "外观与导航";
+"settings.main.lossless.title" = "Lossless sources";
 "settings.main.lyrics.title" = "歌词";
 "settings.main.mod.title" = "Mod";
 "settings.main.outside.header" = "Spotify 之外与设备";
@@ -2215,6 +2292,15 @@
 "settings.mod.backup.import_confirm.alert.title" = "导入设置？";
 "settings.mod.backup.invalid_file.alert.message" = "请选择由“导出设置”生成的文件。";
 "settings.mod.backup.invalid_file.alert.title" = "不是设置文件";
+"settings.mod.capture.copy" = "复制摘要";
+"settings.mod.capture.issue" = "在 GitHub 上创建议题";
+"settings.mod.capture.preview" = "问题报告预览";
+"settings.mod.capture.recording" = "录屏";
+"settings.mod.capture.review" = "查看问题报告";
+"settings.mod.capture.screenshot" = "截屏";
+"settings.mod.capture.share" = "分享";
+"settings.mod.capture.subtitle" = "开启后，可在截屏或结束录屏后预览问题报告。只有你选择分享时才会发送。";
+"settings.mod.capture.title" = "截屏或录屏后提示报告问题";
 "settings.mod.export_settings.title" = "导出设置";
 "settings.mod.import_settings.title" = "导入设置";
 "settings.mod.include_betas.subtitle" = "在每个正式版发布前提供测试构建";
@@ -2227,7 +2313,6 @@
 "settings.mod.keychain.title" = "清除钥匙串";
 "settings.mod.language.chinese" = "简体中文";
 "settings.mod.language.czech" = "Čeština";
-
 "settings.mod.language.english" = "English";
 "settings.mod.language.footer" = "重启 Spotify 后生效。";
 "settings.mod.language.korean" = "한국어";
@@ -2278,15 +2363,6 @@
 "settings.mod.storage.profiles.unavailable" = "当前账号无法使用艺人资料图片存储空间。";
 "settings.mod.storage.title" = "存储";
 "settings.mod.support" = "支持与诊断";
-"settings.mod.capture.title" = "截屏或录屏后提示报告问题";
-"settings.mod.capture.subtitle" = "开启后，可在截屏或结束录屏后预览问题报告。只有你选择分享时才会发送。";
-"settings.mod.capture.review" = "查看问题报告";
-"settings.mod.capture.preview" = "问题报告预览";
-"settings.mod.capture.copy" = "复制摘要";
-"settings.mod.capture.share" = "分享";
-"settings.mod.capture.issue" = "在 GitHub 上创建议题";
-"settings.mod.capture.screenshot" = "截屏";
-"settings.mod.capture.recording" = "录屏";
 "settings.mod.title" = "Mod";
 "settings.mod.tour.title" = "欢迎引导";
 "settings.mod.update.all_releases.subtitle" = "所有版本，包括当前及更早的版本";
@@ -2440,6 +2516,19 @@
 "settings.pixie.audio.snapshot" = "%@\n回调：%llu · 帧数：%llu\nPCM：%llu 字节 · 非零缓冲区：%llu\n%.0f Hz · %u 声道 · %u 位 · %@\n来源：%@\n输出：%@";
 "settings.pixie.auto_like.title" = "将单曲下载添加到“喜欢的歌曲”";
 "settings.pixie.back" = "返回";
+"settings.pixie.backup.access" = "离线访问";
+"settings.pixie.backup.changing" = "正在更改…";
+"settings.pixie.backup.count" = "已缓存 %@ 首歌曲 · 在 Spotify 中打开";
+"settings.pixie.backup.hide" = "隐藏离线备份";
+"settings.pixie.backup.no_answer" = "Spotify 未响应";
+"settings.pixie.backup.off" = "关";
+"settings.pixie.backup.off_confirm.action" = "关闭";
+"settings.pixie.backup.off_confirm.message" = "你将无法在此设备上离线播放内容。所有下载内容都将被删除。";
+"settings.pixie.backup.off_confirm.title" = "关闭离线访问？";
+"settings.pixie.backup.open" = "在 Spotify 中打开";
+"settings.pixie.backup.title" = "离线备份";
+"settings.pixie.backup.unchanged" = "Spotify 未更改离线访问。%@";
+"settings.pixie.backup.visibility_error" = "Spotify 无法更新你的音乐库。请重试。";
 "settings.pixie.cache.busy" = "缓存清理正在进行中。";
 "settings.pixie.cache.clear" = "清除 Spotify 缓存";
 "settings.pixie.cache.clear_failed" = "无法清除缓存";
@@ -2734,60 +2823,20 @@
 "settings.pixie.export.wait_requested" = "等待 Spotify 完成所请求的下载…";
 "settings.pixie.export.wait_selected" = "等待选中文件…";
 "settings.pixie.export.zip" = "ZIP 归档";
+"settings.pixie.footer.backup" = "隐藏离线备份会将其从所有设备的音乐库中移除。重新显示时会将其加回。离线访问和下载内容不受影响。";
 "settings.pixie.footer.diagnostics" = "启用“诊断”以记录详细的被动事件。";
 "settings.pixie.footer.download_export" = "下载内容保留在 Spotify 内。音频导出会生成可保存到“文件”或分享的文件。";
 "settings.pixie.footer.export" = "可通过 Pixie 或 Spotify 的“分享为文件”选项，将已下载的 Spotify 音频导出到其他 App 或“文件”。在分享面板中选择目标位置。所选格式适用于以后的导出。";
 "settings.pixie.footer.init_failed" = "Pixie 无法初始化下载（%@）。支持的 Spotify 版本：%@。检测到的版本：%@。菜单和日志仍可用。";
+"settings.pixie.footer.lyrics" = "为已下载的歌曲下载歌词，并管理已保存的歌词。";
 "settings.pixie.footer.troubleshooting" = "%@\n\n仅在下载无法正常工作时更改此菜单中的设置。";
 "settings.pixie.footer.version" = "Spotify %@ · Vitrine-Pixie v1.5.";
+"settings.pixie.header.about" = "关于";
 "settings.pixie.header.compatibility" = "下载兼容性";
 "settings.pixie.header.diagnostics" = "诊断";
 "settings.pixie.header.download" = "下载";
-"settings.pixie.header.about" = "关于";
-"settings.pixie.backup.changing" = "正在更改…";
-"settings.pixie.backup.count" = "已缓存 %@ 首歌曲 · 在 Spotify 中打开";
-"settings.pixie.backup.no_answer" = "Spotify 未响应";
-"settings.pixie.backup.off" = "关";
-"settings.pixie.backup.off_confirm.action" = "关闭";
-"settings.pixie.backup.off_confirm.message" = "你将无法在此设备上离线播放内容。所有下载内容都将被删除。";
-"settings.pixie.backup.off_confirm.title" = "关闭离线访问？";
-"settings.pixie.backup.open" = "在 Spotify 中打开";
-"settings.pixie.backup.access" = "离线访问";
-"settings.pixie.backup.hide" = "隐藏离线备份";
-"settings.pixie.backup.visibility_error" = "Spotify 无法更新你的音乐库。请重试。";
-"settings.pixie.backup.title" = "离线备份";
-"settings.pixie.backup.unchanged" = "Spotify 未更改离线访问。%@";
-"settings.pixie.footer.backup" = "隐藏离线备份会将其从所有设备的音乐库中移除。重新显示时会将其加回。离线访问和下载内容不受影响。";
-"settings.pixie.footer.lyrics" = "为已下载的歌曲下载歌词，并管理已保存的歌词。";
 "settings.pixie.header.download_backup" = "下载与离线备份";
 "settings.pixie.header.lyrics" = "歌词";
-"settings.pixie.lyrics.all_saved" = "所有歌词都已下载";
-"settings.pixie.lyrics.auto_wait" = "自动下载已暂停";
-"settings.pixie.lyrics.checking" = "正在检查已保存的歌词…";
-"settings.pixie.lyrics.count" = "%lu 首歌曲的歌词";
-"settings.pixie.lyrics.delete" = "删除已保存的歌词";
-"settings.pixie.lyrics.delete_confirm.action" = "删除歌词";
-"settings.pixie.lyrics.delete_confirm.message" = "你的音乐会保留。等待中的歌词下载将停止。你可以再次下载歌词。";
-"settings.pixie.lyrics.delete_confirm.title" = "删除所有已保存的歌词？";
-"settings.pixie.lyrics.download_missing" = "下载缺少的歌词";
-"settings.pixie.lyrics.footer.saved" = "删除歌词不会删除音乐。移除已下载的歌曲也会移除其已保存的歌词。";
-"settings.pixie.lyrics.footer.source" = "来源：%@。歌词随已下载的歌曲保存，Spotify 的歌词页面和播放器可离线显示。关闭后已保存的歌词仍会保留。歌曲按你的歌词来源顺序逐首请求。";
-"settings.pixie.lyrics.missing" = "%@ 首歌曲缺少歌词";
-"settings.pixie.lyrics.no_downloads" = "Spotify 报告没有已下载的歌曲";
-"settings.pixie.lyrics.no_songs" = "没有已下载的歌曲";
-"settings.pixie.lyrics.no_source" = "请先在 Retrine 的歌词设置中开启一个在线歌词来源";
-"settings.pixie.lyrics.progress.checking" = "正在检查下载 · %lu / %lu";
-"settings.pixie.lyrics.progress.counts" = "已保存 %@ · 失败 %@ · 未找到 %@";
-"settings.pixie.lyrics.progress.downloading" = "正在下载歌词 · %lu / %lu";
-"settings.pixie.lyrics.progress.preparing" = "正在准备下载歌词…";
-"settings.pixie.lyrics.progress.updating" = "正在更新歌词 · %lu / %lu";
-"settings.pixie.lyrics.row" = "歌词下载";
-"settings.pixie.lyrics.saved" = "已保存的歌词";
-"settings.pixie.lyrics.scan_failed" = "无法验证已下载的歌曲";
-"settings.pixie.lyrics.toggle" = "下载歌词";
-"settings.pixie.lyrics.unpatched" = "此 Spotify 版本暂时无法离线显示已保存的歌词";
-"settings.pixie.troubleshooting.detail" = "配额、离线设备和日志";
-"settings.pixie.troubleshooting.title" = "故障排除";
 "settings.pixie.header.status" = "状态";
 "settings.pixie.journal.add_errors_format" = "AddDownload 错误：%@\n";
 "settings.pixie.journal.allowed" = "已允许";
@@ -2900,6 +2949,31 @@
 "settings.pixie.log.reset_recording" = "已清除之前的 Pixie 日志。现已开始记录新日志。";
 "settings.pixie.log.reset_title" = "重置日志？";
 "settings.pixie.log.unknown_file_error" = "未知文件错误";
+"settings.pixie.lyrics.all_saved" = "所有歌词都已下载";
+"settings.pixie.lyrics.auto_wait" = "自动下载已暂停";
+"settings.pixie.lyrics.checking" = "正在检查已保存的歌词…";
+"settings.pixie.lyrics.count" = "%lu 首歌曲的歌词";
+"settings.pixie.lyrics.delete" = "删除已保存的歌词";
+"settings.pixie.lyrics.delete_confirm.action" = "删除歌词";
+"settings.pixie.lyrics.delete_confirm.message" = "你的音乐会保留。等待中的歌词下载将停止。你可以再次下载歌词。";
+"settings.pixie.lyrics.delete_confirm.title" = "删除所有已保存的歌词？";
+"settings.pixie.lyrics.download_missing" = "下载缺少的歌词";
+"settings.pixie.lyrics.footer.saved" = "删除歌词不会删除音乐。移除已下载的歌曲也会移除其已保存的歌词。";
+"settings.pixie.lyrics.footer.source" = "来源：%@。歌词随已下载的歌曲保存，Spotify 的歌词页面和播放器可离线显示。关闭后已保存的歌词仍会保留。歌曲按你的歌词来源顺序逐首请求。";
+"settings.pixie.lyrics.missing" = "%@ 首歌曲缺少歌词";
+"settings.pixie.lyrics.no_downloads" = "Spotify 报告没有已下载的歌曲";
+"settings.pixie.lyrics.no_songs" = "没有已下载的歌曲";
+"settings.pixie.lyrics.no_source" = "请先在 Retrine 的歌词设置中开启一个在线歌词来源";
+"settings.pixie.lyrics.progress.checking" = "正在检查下载 · %lu / %lu";
+"settings.pixie.lyrics.progress.counts" = "已保存 %@ · 失败 %@ · 未找到 %@";
+"settings.pixie.lyrics.progress.downloading" = "正在下载歌词 · %lu / %lu";
+"settings.pixie.lyrics.progress.preparing" = "正在准备下载歌词…";
+"settings.pixie.lyrics.progress.updating" = "正在更新歌词 · %lu / %lu";
+"settings.pixie.lyrics.row" = "歌词下载";
+"settings.pixie.lyrics.saved" = "已保存的歌词";
+"settings.pixie.lyrics.scan_failed" = "无法验证已下载的歌曲";
+"settings.pixie.lyrics.toggle" = "下载歌词";
+"settings.pixie.lyrics.unpatched" = "此 Spotify 版本暂时无法离线显示已保存的歌词";
 "settings.pixie.manager.title" = "Pixie 下载管理器";
 "settings.pixie.menu.download" = "下载";
 "settings.pixie.native.album_handler_missing" = "Spotify 的原生专辑下载处理器不可用。";
@@ -3171,6 +3245,8 @@
 "settings.pixie.transport.no_verified_stream" = "没有 Spotify 数据流候选通过只读验证。";
 "settings.pixie.transport.not_verified" = "没有已验证的 Spotify 传输通道。请先刷新设备状态。";
 "settings.pixie.transport.request_unanswered" = "Spotify 未响应该请求";
+"settings.pixie.troubleshooting.detail" = "配额、离线设备和日志";
+"settings.pixie.troubleshooting.title" = "故障排除";
 "settings.pixie.ui.allowed" = "允许";
 "settings.pixie.ui.audio" = "音频";
 "settings.pixie.ui.checking" = "检查中…";
@@ -3232,12 +3308,6 @@
 "settings.player.audio_quality.footer" = "立即生效。轻点音质标记可查看采样率和歌曲来源。开启无损文件时，此处仍显示 Spotify 流式播放的内容，而非你的文件。";
 "settings.player.audio_quality.subtitle" = "Spotify 播放歌曲的音质，显示在进度条下方";
 "settings.player.audio_quality.title" = "音质";
-"settings.player.queue_toast.title" = "“已加入播放队列”提示";
-"settings.player.queue_toast.compact" = "紧凑";
-"settings.player.queue_toast.duration" = "显示时长";
-"settings.player.queue_toast.seconds" = "%ld 秒";
-"settings.player.queue_toast.swipe" = "向下轻扫关闭";
-"settings.player.queue_toast.footer" = "下次加入播放队列时生效，不影响其他通知。";
 "settings.player.background.a11y" = "背景";
 "settings.player.background.animated" = "动态";
 "settings.player.background.black" = "纯黑";
@@ -3268,6 +3338,12 @@
 "settings.player.connect_sheet_switcher.title" = "从视频切换器打开 Connect 面板";
 "settings.player.controls.footer" = "音量会在控件下方显示滑块：在此 iPhone 上播放时控制本机音量，在其他设备上播放时控制扬声器音量。跟随封面会以正在播放歌曲的颜色为喜欢、随机播放和循环按钮着色。音乐 App 图标和“为设备按钮着色”会立即生效。其他一些控件需要重启 Spotify。";
 "settings.player.controls.header" = "控制";
+"settings.player.cover_cd.subtitle" = "在专辑封面旁旋转的 CD";
+"settings.player.cover_cd.title" = "带 CD";
+"settings.player.device_symbols.keywords" = "AirPods Beats 蓝牙 Bluetooth Connect 耳机 扬声器 音箱";
+"settings.player.device_symbols.subtitle" = "用已连接设备的图标替代 AirPlay 图标。";
+"settings.player.device_symbols.title" = "音频输出设备图标";
+"settings.player.disable_canvas.title" = "禁用 Canvas";
 "settings.player.elements.header" = "播放器元素";
 "settings.player.elements.hidden" = "隐藏";
 "settings.player.elements.options" = "歌词选项按钮";
@@ -3276,10 +3352,9 @@
 "settings.player.elements.solid" = "无玻璃效果";
 "settings.player.elements.timestamp" = "滚动歌词时的时间戳";
 "settings.player.elements.timestamp.keywords" = "滚动 时间";
-"settings.player.cover_cd.subtitle" = "在专辑封面旁旋转的 CD";
-"settings.player.cover_cd.title" = "带 CD";
-"settings.player.disable_canvas.title" = "禁用 Canvas";
 "settings.player.expand_sticky_header.title" = "轻点展开固定页头";
+"settings.player.fill_artwork.subtitle" = "Extend animated artwork behind the controls to fill the screen.";
+"settings.player.fill_artwork.title" = "Fill artwork to the bottom";
 "settings.player.fluid.blur" = "模糊";
 "settings.player.fluid.brightness" = "亮度";
 "settings.player.fluid.footer" = "平滑样式会让封面以流体效果流动，并带入下一首歌曲的封面，会稍微多耗电。亮度超过 100% 时，白色文字可能更难看清。歌曲暂停时背景会保持静止。动态和可视化效果在显示流体背景的位置会使用这些设置。";
@@ -3315,15 +3390,12 @@
 "settings.player.hide.share.title" = "分享";
 "settings.player.hide.shuffle.title" = "随机播放";
 "settings.player.hide.song_dna.title" = "歌曲 DNA";
+"settings.player.hide_ai_chat.title" = "隐藏 AI 聊天按钮";
 "settings.player.hide_cards.header" = "隐藏播放器下方的卡片";
 "settings.player.hide_context.subtitle" = "播放器顶部的艺人、专辑或歌单名称。";
 "settings.player.hide_context.title" = "播放来源";
-"settings.player.hide_ai_chat.title" = "隐藏 AI 聊天按钮";
-"settings.player.hide_dislike.title" = "隐藏“不喜欢”按钮";
 "settings.player.hide_dislike.keywords" = "X 减号 隐藏歌曲 不再播放";
-"settings.player.device_symbols.title" = "音频输出设备图标";
-"settings.player.device_symbols.subtitle" = "用已连接设备的图标替代 AirPlay 图标。";
-"settings.player.device_symbols.keywords" = "AirPods Beats 蓝牙 Bluetooth Connect 耳机 扬声器 音箱";
+"settings.player.hide_dislike.title" = "隐藏“不喜欢”按钮";
 "settings.player.hide_on_player.header" = "在播放器中隐藏";
 "settings.player.hide_video_switch.subtitle" = "带音乐视频的歌曲标题上方显示的切换标签";
 "settings.player.hide_video_switch.title" = "切换到视频";
@@ -3334,21 +3406,21 @@
 "settings.player.ipad.shuffle" = "随机播放";
 "settings.player.keep_paused.subtitle" = "在此设备上切歌时保持暂停";
 "settings.player.keep_paused.title" = "切歌时保持暂停";
+"settings.player.landscape.awake" = "播放时保持屏幕常亮";
+"settings.player.landscape.cinema" = "影院";
+"settings.player.landscape.clock" = "显示时钟";
+"settings.player.landscape.first" = "有歌词时优先显示";
+"settings.player.landscape.layout" = "布局";
+"settings.player.landscape.left" = "左侧";
 "settings.player.landscape.pause" = "暂停";
 "settings.player.landscape.play" = "播放";
-"settings.player.landscape.subtitle" = "在播放界面打开时旋转 iPhone，即使歌词已关闭也可以。";
-"settings.player.landscape.title" = "横屏播放器";
-"settings.player.landscape.layout" = "布局";
-"settings.player.landscape.split" = "并排";
-"settings.player.landscape.cinema" = "影院";
-"settings.player.landscape.side" = "并排模式下的封面位置";
-"settings.player.landscape.left" = "左侧";
-"settings.player.landscape.right" = "右侧";
-"settings.player.landscape.clock" = "显示时钟";
 "settings.player.landscape.progress" = "播放进度条";
-"settings.player.landscape.first" = "有歌词时优先显示";
-"settings.player.landscape.awake" = "播放时保持屏幕常亮";
+"settings.player.landscape.right" = "右侧";
+"settings.player.landscape.side" = "并排模式下的封面位置";
+"settings.player.landscape.split" = "并排";
+"settings.player.landscape.subtitle" = "在播放界面打开时旋转 iPhone，即使歌词已关闭也可以。";
 "settings.player.landscape.tap" = "仅在轻点时隐藏控件";
+"settings.player.landscape.title" = "横屏播放器";
 "settings.player.like_dislike.subtitle" = "当“用星标切换”开启时关闭并锁定：星标取代它们";
 "settings.player.like_dislike.title" = "喜欢和不喜欢按钮";
 "settings.player.lit_device.keywords" = "AirPlay Connect 输出 扬声器 路由 着色";
@@ -3402,9 +3474,12 @@
 "settings.player.queue.from" = "来自 %@";
 "settings.player.queue.header" = "播放队列";
 "settings.player.queue.history" = "历史记录";
+"settings.player.queue.jump" = "跳转到正在播放的歌曲";
 "settings.player.queue.menu" = "接下来播放";
+"settings.player.queue.no_matches" = "没有匹配的歌曲。";
 "settings.player.queue.now" = "正在播放";
 "settings.player.queue.playing_next" = "接下来播放";
+"settings.player.queue.search" = "搜索播放队列";
 "settings.player.queue.sleep" = "睡眠定时器";
 "settings.player.queue.sleep.album" = "专辑或歌单结束时";
 "settings.player.queue.sleep.deadline" = "%@ 停止播放";
@@ -3413,9 +3488,6 @@
 "settings.player.queue.sleep.minutes" = "%ld 分钟";
 "settings.player.queue.sleep.track" = "歌曲结束时";
 "settings.player.queue.title" = "接下来播放";
-"settings.player.queue.jump" = "跳转到正在播放的歌曲";
-"settings.player.queue.no_matches" = "没有匹配的歌曲。";
-"settings.player.queue.search" = "搜索播放队列";
 "settings.player.queue.up_next" = "接下来播放";
 "settings.player.queue_and_devices.title" = "播放队列与设备";
 "settings.player.queue_bottom_sheet.title" = "以底部面板显示播放队列";
@@ -3428,6 +3500,12 @@
 "settings.player.queue_style.spotify_note" = "Spotify 自带的播放队列界面会在播放器上方打开，可在其中重新排序和移除歌曲。";
 "settings.player.queue_style.subtitle" = "选择重启后播放队列的打开方式。iPad 的双栏播放器始终在侧栏中显示播放队列。";
 "settings.player.queue_style.title" = "播放队列";
+"settings.player.queue_toast.compact" = "紧凑";
+"settings.player.queue_toast.duration" = "显示时长";
+"settings.player.queue_toast.footer" = "下次加入播放队列时生效，不影响其他通知。";
+"settings.player.queue_toast.seconds" = "%ld 秒";
+"settings.player.queue_toast.swipe" = "向下轻扫关闭";
+"settings.player.queue_toast.title" = "“已加入播放队列”提示";
 "settings.player.redesigned_header.title" = "重新设计页头";
 "settings.player.remember_speed.keywords" = "播放 速率 节奏 半音 保持 滑块";
 "settings.player.remember_speed.subtitle" = "Spotify 再次打开时恢复上次的滑块值。";
@@ -3438,18 +3516,12 @@
 "settings.player.sleep_fade.subtitle" = "Labs 的“淡出”强制开启时，Spotify 自带的睡眠定时器会按自己的方式淡出。";
 "settings.player.song_card.menu" = "分享歌曲卡片";
 "settings.player.sound_menu" = "速度、音高与混响";
+"settings.player.spotify_title_font.subtitle" = "Use Spotify’s font, size and weight for the song title and artist.";
+"settings.player.spotify_title_font.title" = "Spotify title text style";
+"settings.player.static_cover.subtitle" = "Show the album cover full-screen when animated artwork is unavailable.";
+"settings.player.static_cover.title" = "Static full-screen cover";
 "settings.player.title" = "播放器";
 "settings.player.transcript" = "文稿";
-"podcast.back" = "后退 15 秒";
-"podcast.forward" = "快进 15 秒";
-"podcast.native" = "打开 Spotify 文稿";
-"podcast.no_matches" = "没有匹配结果。";
-"podcast.played" = "已播完";
-"podcast.remaining" = "还剩 %@";
-"podcast.speed" = "播放速度";
-"podcast.unavailable" = "本集暂无文稿。";
-"settings.podcast.title" = "播客页面和播放器";
-"settings.podcast.subtitle" = "为节目和单集页面添加玻璃效果。轻点播放器中的“文稿”即可搜索、跳转章节、前后跳转 15 秒或调整播放速度。重启 Spotify 后生效。";
 "settings.player.visualizer_heat.subtitle" = "iPhone 发热时仍保持可视化效果运行。会增加耗电。";
 "settings.player.visualizer_heat.title" = "忽略发热警告";
 "settings.player.visualizer_shuffle.subtitle" = "每首歌曲使用不同的样式";
@@ -3501,6 +3573,9 @@
 "settings.playlist.sort_mix.subtitle" = "位于歌单 ⋯ 菜单的顶部";
 "settings.playlist.sort_mix.title" = "排序与混排";
 "settings.playlist.title" = "歌单";
+
+"settings.podcast.subtitle" = "为节目和单集页面添加玻璃效果。轻点播放器中的“文稿”即可搜索、跳转章节、前后跳转 15 秒或调整播放速度。重启 Spotify 后生效。";
+"settings.podcast.title" = "播客页面和播放器";
 
 "settings.privacy.ad_flags.row.title" = "广告与推广标志";
 "settings.privacy.ad_flags.title" = "广告与推广标志";
@@ -3618,6 +3693,7 @@
 "settings.search.listening_stats.keywords" = "统计 历史 热门歌曲 连续记录 图表";
 "settings.search.live_activity.keywords" = "灵动岛 锁屏 Apple Watch CarPlay 卡片 活动";
 "settings.search.lock_screen.keywords" = "锁屏 壁纸 动态封面 歌词 小组件 lock screen wallpaper moving artwork lyrics widget";
+"settings.search.lossless.keywords" = "FLAC ALAC addon source provider quality authentication";
 "settings.search.lyrics.keywords" = "卡拉 OK 翻译 罗马字 注音 同步 延迟";
 "settings.search.mod.keywords" = "关于 版本 更新 导出 导入 备份 诊断";
 "settings.search.none" = "无结果";
@@ -3810,8 +3886,8 @@
 "settings.stats.chart.run.months" = "%lu 个月位列前 %lu 名";
 "settings.stats.chart.run.weeks" = "有 %lu 周进入前 %lu 名";
 "settings.stats.chart.run.years" = "%lu 年进入前 %lu 名";
-"settings.stats.days.plural" = "%lu 天";
 "settings.stats.days.few" = "%lu 天";
+"settings.stats.days.plural" = "%lu 天";
 "settings.stats.days.singular" = "%lu 天";
 "settings.stats.empty" = "暂无内容";
 "settings.stats.error.export_play_limit" = "播放历史超过 100 万次的导出上限。此手机上的历史记录未更改。";
@@ -3908,6 +3984,7 @@
 
 "settings.tabbar.action.add_tab" = "添加标签页…";
 "settings.tabbar.add_tab.title" = "添加标签页";
+"settings.tabbar.blur" = "背景模糊强度";
 "settings.tabbar.custom.title" = "自定义导航栏";
 "settings.tabbar.custom_bar.subtitle" = "你的排序、隐藏的标签页和添加的标签页";
 "settings.tabbar.custom_bar.title" = "自定义标签栏";
@@ -3915,21 +3992,15 @@
 "settings.tabbar.drop" = "将标签页拖到此处";
 "settings.tabbar.fade.subtitle" = "页面朝屏幕底部逐渐变暗，位于标签栏和正在播放栏后方";
 "settings.tabbar.fade.title" = "在标签栏下方渐隐";
-"settings.tabbar.shader.title" = "标签栏着色器";
-"settings.tabbar.shader.subtitle" = "在标签栏后方显示柔和流动的光晕，关闭渐隐效果后仍可显示";
-"settings.tabbar.blur" = "背景模糊强度";
-"settings.tabbar.strength" = "渐隐强度";
-"settings.tabbar.range" = "标签栏上方的渐隐高度";
-"settings.tabbar.reset_backdrop" = "重置模糊和渐隐效果";
-"settings.tabbar.haptics" = "切换标签页时振动";
-"settings.tabbar.keyboard" = "切换到搜索时打开键盘";
 "settings.tabbar.fallback" = "当前没有可见的标签页。在你显示某个标签页之前，标签栏会显示可用的默认标签页。";
+"settings.tabbar.haptics" = "切换标签页时振动";
 "settings.tabbar.intro" = "拖移可重新排序，轻点可显示或隐藏。";
 "settings.tabbar.item.hidden.a11y" = "已隐藏";
 "settings.tabbar.item.hint_edit" = "打开该标签页以进行编辑";
 "settings.tabbar.item.hint_toggle" = "显示或隐藏该标签页";
 "settings.tabbar.item.show_format.a11y" = "在标签栏显示 %@";
 "settings.tabbar.item.shown.a11y" = "已显示";
+"settings.tabbar.keyboard" = "切换到搜索时打开键盘";
 "settings.tabbar.labels.icons_and_names" = "图标和名称";
 "settings.tabbar.labels.icons_only" = "仅图标";
 "settings.tabbar.legacy.apart" = "仅最后一个可见标签页单独显示，其余留在主标签栏上；你保存的顺序保持不变。";
@@ -3957,11 +4028,15 @@
 "settings.tabbar.preset.your_episodes" = "你的单集";
 "settings.tabbar.preset.your_library" = "你的音乐库";
 "settings.tabbar.preview.a11y" = "标签栏预览";
+"settings.tabbar.range" = "标签栏上方的渐隐高度";
 "settings.tabbar.reset.alert.message" = "Spotify 的所有标签页都会恢复到 Spotify 原本的位置，你添加的标签页将被移除，也不会有标签页单独分开。";
 "settings.tabbar.reset.alert.title" = "使用 Spotify 的顺序";
 "settings.tabbar.reset.title" = "使用 Spotify 的顺序";
 "settings.tabbar.reset_alert.message" = "Spotify 的所有标签页都恢复到其原始位置，你添加的标签页将被移除，且没有任何标签页单独分开。";
 "settings.tabbar.reset_alert.title" = "使用 Spotify 的标签页";
+"settings.tabbar.reset_backdrop" = "重置模糊和渐隐效果";
+"settings.tabbar.shader.subtitle" = "在标签栏后方显示柔和流动的光晕，关闭渐隐效果后仍可显示";
+"settings.tabbar.shader.title" = "标签栏着色器";
 "settings.tabbar.split.intro" = "此处开启的标签页会与其他标签页分开，位于标签栏最右侧，就像“音乐” App 将“搜索”单独分开一样。隐藏的标签页会保持隐藏。";
 "settings.tabbar.split.status.default" = "与其他标签页一起";
 "settings.tabbar.split.status.hidden" = "已隐藏";
@@ -3971,6 +4046,7 @@
 "settings.tabbar.split_row.title" = "拆分标签页";
 "settings.tabbar.status.hidden" = "已隐藏";
 "settings.tabbar.status.stock_tab" = "Spotify 自带的标签页";
+"settings.tabbar.strength" = "渐隐强度";
 "settings.tabbar.symbols.subtitle" = "用 SF Symbols 绘制 Spotify 的标签页图标；你添加的标签页保留原有图标";
 "settings.tabbar.symbols.title" = "Apple 符号";
 "settings.tabbar.tab.albums" = "专辑";
@@ -4151,12 +4227,12 @@
 "settings.translation.models.manual.title" = "输入模型";
 "settings.translation.models.nomatch" = "没有匹配的模型";
 "settings.translation.models.openai.footer" = "这是服务商的完整模型列表。并非所有模型都支持翻译。";
-"settings.translation.models.retry" = "重试";
-"settings.translation.models.text" = "适合翻译";
 "settings.translation.models.reasoning" = "推理可能会减慢翻译速度";
-"settings.translation.models.unsuitable" = "不太适合文本翻译";
-"settings.translation.models.unknown" = "不确定是否支持文本";
+"settings.translation.models.retry" = "重试";
 "settings.translation.models.search" = "搜索模型";
+"settings.translation.models.text" = "适合翻译";
+"settings.translation.models.unknown" = "不确定是否支持文本";
+"settings.translation.models.unsuitable" = "不太适合文本翻译";
 "settings.translation.none.title" = "不翻译";
 "settings.translation.notes.subtitle" = "从歌词菜单请求时，AI 服务会在歌词行下方解释相关典故";
 "settings.translation.notes.title" = "文化背景注释";
@@ -4409,3 +4485,43 @@
 "settings.wireguard.unsupported_title" = "不支持";
 "settings.wireguard.username" = "用户名";
 "settings.wireguard.yes" = "是";
+
+"studio.album_logo" = "专辑标志";
+
+"studio.album_logos" = "自定义专辑标志";
+
+"studio.all" = "全部";
+
+"studio.confirm" = "删除所选的 %lu 张图片？";
+
+"studio.edit_cover" = "编辑封面";
+
+"studio.effect" = "设计效果";
+
+"studio.empty" = "长按专辑封面或艺人姓名以添加图片。";
+
+"studio.folder_covers" = "自定义文件夹封面";
+
+"studio.glass" = "彩色玻璃";
+
+"studio.glow" = "柔光";
+
+"studio.keywords" = "自定义 专辑 封面 艺人 歌手 标志 图标 logo 图片 照片 设计 效果 焦点 缩放";
+
+"studio.monochrome" = "黑白对比";
+
+"studio.no_matches" = "没有匹配的图片";
+
+"studio.search" = "标题、艺人、URI 或效果";
+
+"studio.shadow" = "清晰阴影";
+
+"studio.storage" = "将保留专辑标志（%lu 个）。请在“外观 → 封面与标志工作室”中管理。";
+
+"studio.title" = "封面与标志工作室";
+
+"studio.vignette" = "柔和暗角";
+
+"studio.x" = "水平焦点";
+
+"studio.y" = "垂直焦点";

@@ -131,6 +131,7 @@ typedef struct {
     // What Spotify connected to it, NULL when nothing is; `taken` while this file's callback stands in for that
     // connection, pulling it in chunks no larger than its own largest slice.
     _Atomic(AudioUnit) source;
+    atomic_uint_fast64_t identity;
     UInt32 sourceBus;
     atomic_bool taken;
     atomic_uint chunk;
@@ -193,6 +194,8 @@ static bool retiring(Output *output) {
     return atomic_load(&sg_disposalCount) &&
         (disposalPending(atomic_load(&output->unit)) || disposalPending(atomic_load(&output->source)));
 }
+
+static uint64_t sg_outputIdentity; // under sg_outputsLock, across all slots
 static atomic_bool multipleRunningOutputs;
 static _Atomic(Output *) sg_music;           // the output carrying the processors
 static SGRenderGate sg_processing;

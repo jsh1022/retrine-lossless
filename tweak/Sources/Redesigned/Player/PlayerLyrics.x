@@ -1044,11 +1044,7 @@ static BOOL shouldWakeForTouch(UITouch *touch) {
     }
     SGRPlayerLyricsOverlay *overlay = objc_getAssociatedObject(host, &kOverlayKey);
     if (!overlay.superview || sg_queuePage) return NO;
-    if (overlay.lines.untimed) return YES;
-    if (sg_flickedAlone) return NO;
-    SGRLyricsLayout l = layoutIn(host, sg_wide);
-    NSNumber *bottom = l.ok ? @(CGRectGetMaxY(l.stage)) : objc_getAssociatedObject(host, &kControlsUpBottomKey);
-    if (bottom && [touch locationInView:host].y <= bottom.doubleValue) return NO;
+    // With only lyrics visible, a tap anywhere restores the controls before karaoke can seek to a line.
     return YES;
 }
 

@@ -108,6 +108,9 @@ SGWGFailureReason SGWGCurrentFailureReason(void);
 SGWGFailureReason SGWGPreflightFailureReason(NSString *kind, OSStatus * _Nullable outCredentialStatus);
 OSStatus SGWGFailedCredentialStatus(void);
 BOOL SGWGActiveThisLaunch(void);
+#define SGWGKeyAmazonOnly @"spotifyglass.sources.wireguard.amazonOnly"
+BOOL SGWGAmazonOnlyThisLaunch(void);
+id _Nullable SGWGCreateAmazonProxyConfig(void);
 BOOL SGWGReady(void);
 BOOL SGWGGuardsInstalled(void);
 BOOL SGWGAdmissionReady(void);

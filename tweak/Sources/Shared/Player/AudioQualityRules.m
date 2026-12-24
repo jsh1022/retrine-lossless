@@ -35,6 +35,7 @@ BOOL SGAudioTierIsLossless(SGAudioTier tier) {
 NSString *SGAudioTierName(SGAudioTier tier) {
     switch (tier) {
         case SGAudioTierNone: return nil;
+        case SGAudioTierUnreported: return SGL(@"player.audio_quality.title", @"Audio Quality");
         case SGAudioTierLow: return SGL(@"player.audio_quality.tier.low", @"Low");
         case SGAudioTierNormal: return SGL(@"player.audio_quality.tier.normal", @"Normal");
         case SGAudioTierHigh: return SGL(@"player.audio_quality.tier.high", @"High");
@@ -52,6 +53,7 @@ NSString *SGAudioTierBadgeName(SGAudioTier tier) {
         case SGAudioTierNormal: return SGL(@"player.audio_quality.badge.normal", @"Normal Quality");
         case SGAudioTierHigh: return SGL(@"player.audio_quality.badge.high", @"High Quality");
         case SGAudioTierVeryHigh: return SGL(@"player.audio_quality.badge.very_high", @"Highest Quality");
+        case SGAudioTierUnreported:
         case SGAudioTierLossless: case SGAudioTierLossless24: return SGAudioTierName(tier);
     }
     return nil;
@@ -65,7 +67,7 @@ static const long kLosslessBits = 16, kLossless24Bits = 24;
 NSString *SGAudioTierRateText(SGAudioTier tier, long long playingHz) {
     long kbps = 0, bits = 0;
     switch (tier) {
-        case SGAudioTierNone: return nil;
+        case SGAudioTierNone: case SGAudioTierUnreported: return nil;
         case SGAudioTierLow: kbps = kLowKbps; break;
         case SGAudioTierNormal: kbps = kNormalKbps; break;
         case SGAudioTierHigh: kbps = kHighKbps; break;
@@ -80,7 +82,7 @@ NSString *SGAudioTierRateText(SGAudioTier tier, long long playingHz) {
 
 NSString *SGAudioTierSummary(SGAudioTier tier) {
     switch (tier) {
-        case SGAudioTierNone: return nil;
+        case SGAudioTierNone: case SGAudioTierUnreported: return nil;
         case SGAudioTierLow: return SGL(@"player.audio_quality.summary.low", @"The lightest stream, made to save data.");
         case SGAudioTierNormal: return SGL(@"player.audio_quality.summary.normal", @"A balance of sound and data for everyday listening.");
         case SGAudioTierHigh: return SGL(@"player.audio_quality.summary.high", @"A higher bitrate that brings out more of the detail.");

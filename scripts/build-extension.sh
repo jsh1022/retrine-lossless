@@ -58,17 +58,31 @@ extension_plist() {
   fi
   python3 -B "$ROOT/scripts/extension-plist.py" "$HOST_PLIST" "$1/Info.plist" "$2/Info.plist"
 }
+sign_extension() {
+  [[ "$HOST_PLIST" == --template ]] && return 0
+  # Finder metadata and resource forks are not allowed in signed bundles.
+  # Clean only the generated extension, not the sources or input IPA (Apple QA1940).
+  /usr/bin/find "$1" -type f \( -name '.DS_Store' -o -name '._*' \) -delete
+  /usr/bin/xattr -cr "$1"
+  if ! /usr/bin/codesign -f -s - "$1"; then
+    echo "==> Remaining extended attributes in $1:" >&2
+    /usr/bin/xattr -r "$1" >&2 || true
+    return 1
+  fi
+}
 extension_plist "$ROOT/extension/LiveActivity" "$APPEX"
 
 # The taps', the shortcuts' and the controls' intents run inside Spotify, so Spotify's metadata has to
 # name them too, under the module the tweak compiles them in (Theos names it after the tweak instance).
 metadata spotifyglass 16.0 "$OUT/app" "$SHARED" "$SHORTCUTS"
 
-if [[ "$HOST_PLIST" != --template ]]; then codesign -f -s - "$APPEX" >/dev/null 2>&1; fi
+sign_extension "$APPEX"
 
 ACTION_OUTPUT="$OUT/OpenInRetrine.appex"
 rm -rf "$ACTION_OUTPUT" "$OUT/OpenInVitrine.appex"
-ACTION_WORK="$(mktemp -d "$OUT/.open-in-retrine.XXXXXX")"
+# Build and sign the resource-heavy extensions outside the project folder,
+# which may be backed by iCloud Drive or another file provider.
+ACTION_WORK="$(mktemp -d "${TMPDIR:-/tmp}/retrine-extensions.XXXXXX")"
 trap 'rm -rf "$ACTION_WORK"' EXIT
 ACTION="$ACTION_WORK/OpenInRetrine.appex"
 mkdir -p "$ACTION"
@@ -79,21 +93,22 @@ xcrun --sdk iphoneos clang -target arm64-apple-ios16.1 -fobjc-arc -fapplication-
   "$ROOT/extension/OpenInRetrine/OpenInRetrine.m" "$ROOT/tweak/Sources/Shared/Navigation/LinkURL.m"
 extension_plist "$ROOT/extension/OpenInRetrine" "$ACTION"
 for locale in "$ROOT"/extension/OpenInRetrine/*.lproj; do
-  cp -R "$locale" "$ACTION/"
+  /bin/cp -RX "$locale" "$ACTION/"
 done
-if [[ "$HOST_PLIST" != --template ]]; then codesign -f -s - "$ACTION"; fi
+sign_extension "$ACTION"
 mv "$ACTION" "$ACTION_OUTPUT"
 SAFARI_NAME=OpenInRetrineSafari
 SAFARI_SRC="$ROOT/extension/$SAFARI_NAME"
 SAFARI="$ACTION_WORK/$SAFARI_NAME.appex"
 echo "==> building $SAFARI_NAME.appex"
-cp -R "$SAFARI_SRC/Resources" "$SAFARI"
+/bin/cp -RX "$SAFARI_SRC/Resources" "$SAFARI"
 mkdir "$SAFARI/icons"
-sips -z 128 128 "$ROOT/icons/Retrine.png" --out "$SAFARI/icons/retrine.png" >/dev/null
+/bin/cp -X "$ROOT/icons/Retrine.png" "$ACTION_WORK/Retrine.png"
+sips -z 128 128 "$ACTION_WORK/Retrine.png" --out "$SAFARI/icons/retrine.png" >/dev/null
 xcrun --sdk iphoneos clang -target arm64-apple-ios16.1 -fobjc-arc -fapplication-extension -Os \
   -framework Foundation -Xlinker -e -Xlinker _NSExtensionMain -o "$SAFARI/$SAFARI_NAME" "$SAFARI_SRC/RetrineSafariHandler.m"
 extension_plist "$SAFARI_SRC" "$SAFARI"
-if [[ "$HOST_PLIST" != --template ]]; then codesign -f -s - "$SAFARI"; fi
+sign_extension "$SAFARI"
 rm -rf "$OUT/$SAFARI_NAME.appex"
 mv "$SAFARI" "$OUT/"
 rm -rf "$WORK"

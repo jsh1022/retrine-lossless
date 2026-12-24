@@ -266,12 +266,12 @@ static BOOL writeReady(AVAssetWriter *writer, AVAssetWriterInput *input, CMTime 
 static BOOL writeLayoutPartial(NSURL *partial, CGImageRef backdrop, CGImageRef cover, NSString *previous, NSString *line,
                                  NSString *translation, NSString *next, CGSize size, SGLyricsClipStyle style,
                                  SGLyricsClipLayout layout, SGLyricsClipTextSize textSize, SGLyricsClipFont face,
-                                 int32_t fps, BOOL (^current)(void)) {
+                                 int32_t fps, int32_t bitRate, BOOL breathe, BOOL (^current)(void)) {
     if (current && !current()) return NO;
     AVAssetWriter *writer = [AVAssetWriter assetWriterWithURL:partial fileType:AVFileTypeMPEG4 error:nil];
     if (!writer) return NO;
-    // A scene has no backdrop to breathe: one frame, held as long as the loop.
-    int32_t frames = style == SGLyricsClipAnimated && !SGLyricsClipIsScene(layout) ? kLoopSeconds * fps : 1;
+    // Scenes and precomposed cards have no breathing animation: hold one frame.
+    int32_t frames = breathe && style == SGLyricsClipAnimated && !SGLyricsClipIsScene(layout) ? kLoopSeconds * fps : 1;
     CMTime length = CMTimeMake(style == SGLyricsClipAnimated ? kLoopSeconds : kStillSeconds, 1);
     AVAssetWriterInput *input = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:@{
         AVVideoCodecKey: AVVideoCodecTypeH264,
@@ -284,7 +284,7 @@ static BOOL writeLayoutPartial(NSURL *partial, CGImageRef backdrop, CGImageRef c
             AVVideoTransferFunctionKey: AVVideoTransferFunction_ITU_R_709_2,
             AVVideoYCbCrMatrixKey: AVVideoYCbCrMatrix_ITU_R_709_2,
         },
-        AVVideoCompressionPropertiesKey: @{AVVideoAverageBitRateKey: @(2000000), AVVideoMaxKeyFrameIntervalKey: @(fps)},
+        AVVideoCompressionPropertiesKey: @{AVVideoAverageBitRateKey: @(bitRate), AVVideoMaxKeyFrameIntervalKey: @(fps)},
     }];
     AVAssetWriterInputPixelBufferAdaptor *adaptor = [AVAssetWriterInputPixelBufferAdaptor assetWriterInputPixelBufferAdaptorWithAssetWriterInput:input
         sourcePixelBufferAttributes:@{
@@ -357,7 +357,7 @@ BOOL SGLyricsClipWriteWithFont(NSURL *file, CGImageRef backdrop, CGImageRef cove
                                  NSString *translation, NSString *next, CGSize size, SGLyricsClipStyle style,
                                  SGLyricsClipLayout layout, SGLyricsClipTextSize textSize, SGLyricsClipFont face, BOOL (^current)(void)) {
     return publishClip(file, ^BOOL(NSURL *partial) {
-        return writeLayoutPartial(partial, backdrop, cover, previous, line, translation, next, size, style, layout, textSize, face, kFPS, current);
+        return writeLayoutPartial(partial, backdrop, cover, previous, line, translation, next, size, style, layout, textSize, face, kFPS, 2000000, YES, current);
     });
 }
 
@@ -365,7 +365,17 @@ BOOL SGLyricsClipWriteBackdrop(NSURL *file, CGImageRef backdrop, CGSize size, in
     if (!backdrop || fps <= 0) return NO;
     return publishClip(file, ^BOOL(NSURL *partial) {
         return writeLayoutPartial(partial, backdrop, NULL, nil, nil, nil, nil, size, SGLyricsClipAnimated,
-                                  SGLyricsClipLeft, SGLyricsClipTextMedium, (SGLyricsClipFont){0}, fps, current);
+                                  SGLyricsClipLeft, SGLyricsClipTextMedium, (SGLyricsClipFont){0}, fps, 2000000, YES, current);
+    });
+}
+
+BOOL SGLyricsClipWriteStillBackdrop(NSURL *file, CGImageRef backdrop, CGSize size, int32_t fps,
+                                     int32_t bitRate, BOOL (^current)(void)) {
+    if (!backdrop || fps <= 0 || bitRate <= 0) return NO;
+    return publishClip(file, ^BOOL(NSURL *partial) {
+        // Keep the normal loop duration but render the card once, at phase zero.
+        return writeLayoutPartial(partial, backdrop, NULL, nil, nil, nil, nil, size, SGLyricsClipAnimated,
+                                  SGLyricsClipLeft, SGLyricsClipTextMedium, (SGLyricsClipFont){0}, fps, bitRate, NO, current);
     });
 }
 

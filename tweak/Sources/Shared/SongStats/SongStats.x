@@ -4,6 +4,7 @@
 #import "Popular.h"
 #import "SongPage.h"
 #import "StreamLabel.h"
+#import "SongStats.h"
 
 #import "StreamBinding.inc"
 
@@ -104,6 +105,8 @@ static void layoutPlaylist(UIView *cell, BOOL artist) {
         UIResponder *owner = list.nextResponder;
         while (owner && ![owner isKindOfClass:UIViewController.class]) owner = owner.nextResponder;
         if (owner) enabled = SGLikedPlaylist((id)owner) ? liked : playlists;
+        // Custom playlist personal/Spotify counts own the row when enabled; the official stream display remains available otherwise.
+        if (SGRedesignedUI() && SGInt(SGKeyCustomPlaylistCountsPlace, 0) != 0) enabled = NO;
     }
     static char key;
     UIView *row = enabled ? SGFindIdentifier(cell, artist ? @"Track.Row" : @"Encore.ListRow", &key) : nil;

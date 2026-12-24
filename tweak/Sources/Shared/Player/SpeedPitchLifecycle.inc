@@ -114,6 +114,7 @@ static OSStatus setProperty(AudioUnit unit, AudioUnitPropertyID property, AudioU
     }
     SGPlayerInvalidateSource();
     if (!connection->sourceAudioUnit) {
+        atomic_store(&output->identity, ++sg_outputIdentity);
         if (output == music()) invalidateDSPLocked();
         BOOL wasTaken = atomic_exchange(&output->taken, false);
         atomic_store(&output->source, NULL);
@@ -132,6 +133,7 @@ static OSStatus setProperty(AudioUnit unit, AudioUnitPropertyID property, AudioU
     // A new mixer: the old one's render, if any, ends first, and the new one's time starts at 0.
     BOOL newSource = atomic_load(&output->source) != connection->sourceAudioUnit || output->sourceBus != connection->sourceOutputNumber;
     if (newSource) {
+        atomic_store(&output->identity, ++sg_outputIdentity);
         if (output == music()) invalidateDSPLocked();
         atomic_store(&output->stageGeneration, UINT64_MAX);
         atomic_store(&output->taken, false);
@@ -381,6 +383,7 @@ static OSStatus disposeReserved(AudioUnit unit, unsigned slots) {
         Output *output = &sg_outputs[i];
         AudioUnit outputUnit = atomic_load(&output->unit);
         if (output == music()) { invalidateDSPLocked(); selected = YES; }
+        atomic_store(&output->identity, ++sg_outputIdentity);
         atomic_store(&output->source, NULL);
         if (outputUnit == unit) {
             device = output;
@@ -473,4 +476,152 @@ static OSStatus disposeUnit(AudioComponentInstance unit) {
     }
     pthread_mutex_unlock(&sg_outputsLock);
     return status;
+}
+
+#pragma mark - wired source rate
+
+uint64_t SGPlayerMusicOutputIdentity(void) {
+    pthread_mutex_lock(&sg_outputsLock);
+    Output *output = music();
+    uint64_t identity = output ? atomic_load(&output->identity) : 0;
+    pthread_mutex_unlock(&sg_outputsLock);
+    return identity;
+}
+
+BOOL SGPlayerTryMusicSampleRate(double sampleRate, uint64_t expectedIdentity, NSString **error) {
+    if (error) *error = nil;
+    if (!isfinite(sampleRate) || sampleRate < 44100 || sampleRate > 192000) {
+        if (error) *error = @"Source rate outside 44.1–192 kHz";
+        return NO;
+    }
+    pthread_mutex_lock(&sg_outputsLock);
+    Output *output = music();
+    AudioUnit unit = output ? atomic_load(&output->unit) : NULL;
+    AudioUnit source = output ? atomic_load(&output->source) : NULL;
+    AudioStreamBasicDescription client = {0}, mixer = {0};
+    UInt32 size = sizeof client;
+    NSString *why = nil;
+    BOOL ready = unit && source && expectedIdentity && atomic_load(&output->identity) == expectedIdentity;
+    if (!ready) why = @"Output rebuilding: active output or source identity changed";
+    else if (output->pending || !verifiedFormat(output) || !atomic_load(&output->running) || !atomic_load(&output->taken)) {
+        ready = NO;
+        why = @"Output rebuilding: the output is stopped, changing format or waiting for its mixer callback";
+    }
+    else if (AudioUnitGetProperty(unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 0, &client, &size) != noErr
+        || client.mChannelsPerFrame != 2) {
+        ready = NO; why = @"Active output does not provide a readable stereo client format";
+    }
+    if (ready && fabs(client.mSampleRate - sampleRate) < 0.5 && !refusal(output, &client)) {
+        pthread_mutex_unlock(&sg_outputsLock);
+        return YES;
+    }
+    AudioComponentDescription description = {0};
+    if (ready) {
+        OSStatus inspected = AudioComponentGetDescription(AudioComponentInstanceGetComponent(source), &description);
+        BOOL mixerUnit = description.componentType == kAudioUnitType_Mixer && description.componentSubType == kAudioUnitSubType_MultiChannelMixer;
+        BOOL converterUnit = description.componentType == kAudioUnitType_FormatConverter && description.componentSubType == kAudioUnitSubType_AUConverter;
+        ready = inspected == noErr && description.componentManufacturer == kAudioUnitManufacturer_Apple && (mixerUnit || converterUnit);
+        if (!ready) why = [NSString stringWithFormat:@"Unsupported source AudioUnit: type=%08x subtype=%08x manufacturer=%08x (status %d)",
+            (unsigned)description.componentType, (unsigned)description.componentSubType, (unsigned)description.componentManufacturer, (int)inspected];
+    }
+    // A mixer's other consumers must not inherit this output's rate request.
+    for (int i = 0; ready && i < kMaxOutputs; ++i)
+        if (&sg_outputs[i] != output && atomic_load(&sg_outputs[i].unit) && atomic_load(&sg_outputs[i].source) == source) {
+            ready = NO; why = @"Source AudioUnit is shared with another output";
+        }
+    size = sizeof mixer;
+    if (ready) {
+        OSStatus read = AudioUnitGetProperty(source, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output, output->sourceBus, &mixer, &size);
+        why = read == noErr ? refusal(output, &client) : [NSString stringWithFormat:@"Cannot read source output format (%d)", (int)read];
+        ready = read == noErr && !why;
+        if (!ready && read == noErr) why = [@"Output rebuilding: " stringByAppendingString:why];
+    }
+    if (!ready) {
+        if (error) *error = why ?: @"Source-rate negotiation unavailable";
+        pthread_mutex_unlock(&sg_outputsLock);
+        return NO;
+    }
+    // 1.0.4 reserves the render slot and processing gate before touching
+    // a live unit. A pending disposal invalidates the wired request.
+    BOOL reserved = !disposalPending(unit) && !disposalPending(source) &&
+        beginRouteChange(1u << (output - sg_outputs));
+    if (!reserved || disposalPending(unit) || disposalPending(source)) {
+        if (reserved) endRouteChange();
+        if (error) *error = @"Output rebuilding: render or disposal in progress";
+        pthread_mutex_unlock(&sg_outputsLock);
+        return NO;
+    }
+    // Only Apple's mixer/converter is reconfigured: its input retains Spotify's decoder at its
+    // original format. The lossless selector replaces the mixer's output after that conversion.
+    SGPlayerInvalidateSource();
+    OSStatus status = sg_stopOutput(unit);
+    if (status != noErr) {
+        if (error) *error = [NSString stringWithFormat:@"Could not pause output (%d)", (int)status];
+        endRouteChange();
+        pthread_mutex_unlock(&sg_outputsLock);
+        return NO;
+    }
+    invalidateDSPLocked();
+    // Direct AudioUnit setters do not pass through setProperty(). Fence the stage and
+    // native clock until settle() verifies the new format and reselect() tells watchers.
+    invalidateFormat(output, NULL, 0);
+    Float64 oldTime = output->sourceTime;
+    AudioStreamBasicDescription nextClient = client, nextMixer = mixer;
+    nextClient.mSampleRate = nextMixer.mSampleRate = sampleRate;
+    BOOL outputUninitialized = NO, mixerUninitialized = NO;
+    status = AudioUnitUninitialize(unit);
+    if (status == noErr) { outputUninitialized = YES; status = AudioUnitUninitialize(source); }
+    if (status == noErr) {
+        mixerUninitialized = YES;
+        status = sg_setProperty(source, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Output,
+            output->sourceBus, &nextMixer, sizeof nextMixer);
+    }
+    if (status == noErr) status = sg_setProperty(unit, kAudioUnitProperty_StreamFormat,
+        kAudioUnitScope_Input, 0, &nextClient, sizeof nextClient);
+    if (status == noErr) status = AudioUnitInitialize(source);
+    if (status == noErr) status = AudioUnitInitialize(unit);
+    AudioStreamBasicDescription checkedClient = {0}, checkedHardware = {0};
+    if (status == noErr) {
+        OSStatus connection = noErr;
+        NSString *why = settle(output, &checkedClient, &checkedHardware, NULL, &connection);
+        if (connection) status = connection;
+        else if (why || fabs(checkedClient.mSampleRate - sampleRate) >= 0.5) status = kAudioUnitErr_FormatNotSupported;
+    }
+    if (status == noErr) {
+        output->sourceTime = oldTime * sampleRate / client.mSampleRate;
+        status = sg_startOutput(unit);
+    }
+    if (status != noErr) {
+        // Even initialization or restart can fail after the properties were accepted. Restore
+        // both sides before resuming; never let mismatched rates change the song's pitch.
+        invalidateFormat(output, NULL, 0);
+        if (outputUninitialized) AudioUnitUninitialize(unit);
+        if (mixerUninitialized) AudioUnitUninitialize(source);
+        OSStatus restored = noErr;
+        if (mixerUninitialized) restored = sg_setProperty(source, kAudioUnitProperty_StreamFormat,
+            kAudioUnitScope_Output, output->sourceBus, &mixer, sizeof mixer);
+        OSStatus step = outputUninitialized ? sg_setProperty(unit, kAudioUnitProperty_StreamFormat,
+            kAudioUnitScope_Input, 0, &client, sizeof client) : noErr;
+        if (!restored) restored = step;
+        step = mixerUninitialized ? AudioUnitInitialize(source) : noErr;
+        if (!restored) restored = step;
+        step = outputUninitialized ? AudioUnitInitialize(unit) : noErr;
+        if (!restored) restored = step;
+        output->sourceTime = oldTime;
+        OSStatus connection = noErr;
+        settle(output, &checkedClient, &checkedHardware, NULL, &connection);
+        if (!restored) restored = connection;
+        step = restored ? restored : sg_startOutput(unit);
+        if (!restored) restored = step;
+        if (restored) {
+            output->baseRunning = false;
+            publishRunning(output);
+        }
+        if (error) *error = [NSString stringWithFormat:restored ? @"Rate rejected (%d); output restart failed (%d). Restart Spotify."
+            : @"Rate rejected (%d); previous format restored (%d)", (int)status, (int)restored];
+    }
+    reselect(YES, @"wired source-rate request");
+    endRouteChange();
+    pthread_mutex_unlock(&sg_outputsLock);
+    return status == noErr;
 }

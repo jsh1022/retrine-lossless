@@ -35,10 +35,9 @@ void SGShaderPortLockClip(SGPortShader *shader, SGShaderPortFeed *feed, BOOL all
 BOOL SGKaraokeLooking(NSString *trackID) { return NO; }
 static UIImage *preview(id art);
 static NSURL *video(id art);
-BOOL SGLyricsClipWriteWithLayout(NSURL *file, CGImageRef backdrop, CGImageRef cover, NSString *previous, NSString *line,
-                                 NSString *translation, NSString *next, CGSize size, SGLyricsClipStyle style,
-                                 SGLyricsClipLayout layout, BOOL (^current)(void)) {
-    HARNESS_CHECK(style == SGLyricsClipStill && CGSizeEqualToSize(size, CGSizeMake(480, 640)));
+BOOL SGLyricsClipWriteStillBackdrop(NSURL *file, CGImageRef backdrop, CGSize size, int32_t fps,
+                                     int32_t bitRate, BOOL (^current)(void)) {
+    HARNESS_CHECK(size.width == 960 && size.height == 1280 && fps == 15 && bitRate == 8000000);
     return recordClip(file, @"card", nil, current) && writeFrame(file, backdrop);
 }
 
@@ -99,7 +98,7 @@ static void checkLockedLyrics(void) {
     HARNESS_CHECK(title && SGShaderPortNeedsLockLyrics());
     HARNESS_AWAIT([requested isEqual:@"locked-lyrics"]);
     harnessLyricsRequested = nil;
-    harnessLines(@[lineOf(@"First", 0, 10000), lineOf(@"Second", 10000, 20000)]);
+    harnessLines(@[lineOf(@"First", 0, 10000), lineOf(@"Second", 10000, 20000), lineOf(@"Third", 20000, 30000)]);
     [NSNotificationCenter.defaultCenter postNotificationName:SGKaraokeLinesKeptNotification object:requested];
     HARNESS_AWAIT(artwork() && artwork() != title);
     id first = artwork();
@@ -107,6 +106,11 @@ static void checkLockedLyrics(void) {
     position = 10000;
     reportOnly();
     HARNESS_CHECK(artwork() && artwork() != first && preview(artwork()));
+    id second = artwork();
+    position = 20000;
+    reportOnly();
+    HARNESS_CHECK(artwork() && artwork() != second && preview(artwork()));
+    HARNESS_CHECK(cardTimer && !dispatch_source_testcancel(cardTimer));
     position = 0;
     reportOnly();
     NSLog(@"Uncached background card acquired timed lyrics and changed cues");

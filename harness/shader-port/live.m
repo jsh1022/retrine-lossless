@@ -13,6 +13,7 @@ CGRect SGRShaderCover(UIView *host) { return CGRectNull; }
 BOOL SGRShaderHostVisible(UIView *host, SGShaderPortSpot spot) {
     return !covered && !(spot == SGShaderPortSpotTabBar && playerVisible);
 }
+BOOL SGRShaderHostLyricsOpen(UIView *host) { return NO; }
 NSNotificationName const SGRPlayerVisibilityDidChangeNotification = @"fixture.visibility";
 static AVPlayerItem *motionItem;
 AVPlayerItem *SGRShaderMotionItem(void) { return motionItem; }

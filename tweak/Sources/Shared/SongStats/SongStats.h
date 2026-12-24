@@ -1,6 +1,7 @@
 #import "Core/SGPrefs.h"
 
 #define SGKeyAlbumStreams @"spotifyglass.streams.album"
+#define SGKeyCustomPlaylistCountsPlace @"spotifyglass.redesign.playlist.playCounts.place"
 #define SGKeyPlaylistStreams @"spotifyglass.streams.playlist"
 #define SGKeySearchStreams @"spotifyglass.streams.search"
 #define SGKeyLikedStreams @"spotifyglass.streams.liked"

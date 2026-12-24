@@ -5,6 +5,10 @@
 #import "AudioQuality.h"
 #import "PlayerEvents.h"
 #import "PlayerState.h"
+#import "Shared/AudioSources/SGPlaybackQuality.h"
+#import "Shared/Lossless/SGLossless.h"
+#import "Shared/AudioSources/SGAddonDiagnostics.h"
+#import "Shared/AudioSources/SGLosslessIcon.h"
 
 // The Music app's badge: semibold caption type in a capsule, a glyph before Lossless (before every tier in the redesign).
 static const CGFloat kFontSize = 11, kFontMax = 15, kPadX = 7, kPadY = 2, kGlyphGap = 3;
@@ -16,6 +20,7 @@ static const CGFloat kFontSize = 11, kFontMax = 15, kPadX = 7, kPadY = 2, kGlyph
 // plain where plusL cannot see what is behind (SGAudioQualitySetRedesignedInk).
 static const CGFloat kRedesignPadY = 2.6, kRedesignCornerShare = 0.25, kRedesignFillLight = 17 / 255.0, kRedesignInkLight = 0.40;
 // Kept clear between the badge and either time, and around the badge for a finger.
+static const CGFloat kShineLightBackdrop = 0.50;
 static const CGFloat kTimeGap = 8, kTouchOutset = 4;
 static const NSTimeInterval kFade = 0.25;
 static const CGFloat kPanelWidth = 280, kPanelMargin = 16, kPanelRowGap = 10;
@@ -47,12 +52,16 @@ static BOOL sg_presentationDirty;
 static SGQualityShown sg_shown;
 // The track sg_shown is for, nil while it shows nothing.
 static NSString *sg_shownTrack;
+static NSDictionary *sg_measuredFacts;
 // The duration units register even when there is nothing to show yet.
 static NSHashTable<UIView *> *sg_units;
 static NSHashTable<UIView *> *sg_badges;
-static char kBadgeKey, kTakeKey, kRemainingKey, kTakeLabelKey;
+static NSString *sg_loggedFacts;
+static char kBadgeKey, kTakeKey, kRemainingKey, kTakeLabelKey, kRedesignedTimesDropKey;
+static NSTimer *sg_renderWatch;
 
 static void checkDetails(void);
+static void placeBadge(UIView *unit, BOOL redesigned, CGFloat timesDrop);
 
 static BOOL qualityAppIsActive(void) {
     UIApplication *app = UIApplication.sharedApplication;
@@ -87,70 +96,68 @@ static BOOL sameShown(SGQualityShown a, SGQualityShown b) {
 
 #pragma mark - Spotify's report
 
-static long long integerValue(id value) {
+static long long integerIn(id object, NSString *key) {
+    if (![object respondsToSelector:NSSelectorFromString(key)]) return 0;
+    id value = [object valueForKey:key];
     return [value isKindOfClass:NSNumber.class] ? [value longLongValue] : 0;
 }
 
-enum { Bitrate, HiFi, Strategy, Origin, PlayingRate, HardwareRate, Resampled, Restriction, FactCount };
-static NSString *const keys[FactCount] = {
-    [Bitrate] = @"bitrateLevel", [HiFi] = @"hifiStatus", [Strategy] = @"strategy", [Origin] = @"fileOrigin",
-    [PlayingRate] = @"playingSampleRateHz", [HardwareRate] = @"hardwareSampleRateHz",
-    [Resampled] = @"isResampled", [Restriction] = @"qualityRestrictionReason"
-};
+// Every field of the report once per change, so the values a song really plays at are in the log.
+static void logFacts(NSString *uri, id quality) {
+    NSMutableArray<NSString *> *facts = [NSMutableArray arrayWithObject:uri ?: @"no track"];
+    for (NSString *key in @[@"bitrateLevel", @"hifiStatus", @"strategy", @"fileOrigin", @"playingSampleRateHz",
+                            @"hardwareSampleRateHz", @"isResampled", @"qualityRestrictionReason"]) {
+        id value = [quality respondsToSelector:NSSelectorFromString(key)] ? [quality valueForKey:key] : nil;
+        [facts addObject:[NSString stringWithFormat:@"%@ %@", key, value ?: @"-"]];
+    }
+    NSString *line = [facts componentsJoinedByString:@", "];
+    if ([line isEqualToString:sg_loggedFacts]) return;
+    sg_loggedFacts = line;
+    SGLog(@"audio quality: %@", line);
+}
 
 static void update(SPTPlayerState *state) {
-    ensureQualityActivityObserver();
     SGQualityShown shown = {0};
+    NSDictionary *facts = sg_on && state ? SGPlaybackQualityInfo() : nil;
     NSString *track = nil;
-    static BOOL observed, lastLocal, lastRemote;
-    static NSString *lastURI;
-    static id last[FactCount];
     if (sg_on && state) {
         id quality = [state respondsToSelector:NSSelectorFromString(@"playbackQuality")] ? [state valueForKey:@"playbackQuality"] : nil;
         NSString *uri = SGURIString(state.track.URI);
-        BOOL local = SGPlayerPlaybackIsLocal(), remote = SGPlayerPlaybackIsRemote();
-        BOOL factsChanged = !observed || (uri != lastURI && ![uri isEqual:lastURI]);
-        id values[FactCount];
-        for (NSUInteger i = 0; i < FactCount; i++) {
-            NSString *key = keys[i];
-            values[i] = [quality respondsToSelector:NSSelectorFromString(key)] ? [quality valueForKey:key] : nil;
-            if (values[i] != last[i] && ![values[i] isEqual:last[i]]) factsChanged = YES;
-        }
-        if (!factsChanged && lastLocal == local && lastRemote == remote) return;
-        observed = YES;
-        lastLocal = local;
-        lastRemote = remote;
-        if (factsChanged) {
-            lastURI = [uri copy];
-            NSMutableArray *facts = [NSMutableArray arrayWithObject:uri ?: @"no track"];
-            for (NSUInteger i = 0; i < FactCount; i++) {
-                id value = values[i];
-                last[i] = [value conformsToProtocol:@protocol(NSCopying)] ? [value copy] : value;
-                [facts addObject:[NSString stringWithFormat:@"%@ %@", keys[i], value ?: @"-"]];
+        logFacts(uri, quality);
+        BOOL redesigned = SGRedesignedUI();
+        BOOL local = SGPlayerPlaybackIsLocal() || (redesigned && !SGPlayerPlaybackIsRemote());
+        shown.tier = SGAudioTierShown(YES, local, uri, integerIn(quality, @"bitrateLevel"));
+        if (redesigned && local && [uri hasPrefix:@"spotify:track:"]) {
+            // Only frames actually rendered by the replacement engine establish an addon tier.
+            if ([facts[@"external"] boolValue]) {
+                shown.tier = [facts[@"label"] isEqualToString:@"고해상도 무손실"]
+                    ? SGAudioTierLossless24 : SGAudioTierLossless;
+            } else if (shown.tier == SGAudioTierNone) {
+                shown.tier = SGAudioTierUnreported;
             }
-            SGLog(@"audio quality: %@", [facts componentsJoinedByString:@", "]);
         }
-        shown.tier = SGAudioTierShown(YES, local, uri, integerValue(values[Bitrate]));
         if (shown.tier != SGAudioTierNone) {
             track = uri;
-            shown.source = SGAudioSourceForStrategy(integerValue(values[Strategy]));
-            shown.playingHz = integerValue(values[PlayingRate]);
-            shown.hardwareHz = integerValue(values[HardwareRate]);
-            shown.resampled = integerValue(values[Resampled]) != 0;
+            shown.source = SGAudioSourceForStrategy(integerIn(quality, @"strategy"));
+            shown.playingHz = integerIn(quality, @"playingSampleRateHz");
+            shown.hardwareHz = integerIn(quality, @"hardwareSampleRateHz");
+            shown.resampled = integerIn(quality, @"isResampled") != 0;
         }
-    } else {
-        if (!observed) return;
-        observed = NO;
     }
+    BOOL sameFacts = facts == sg_measuredFacts || [facts isEqual:sg_measuredFacts];
+    sg_measuredFacts = facts;
+    if (sameFacts && sameShown(shown, sg_shown) && (track == sg_shownTrack || [track isEqualToString:sg_shownTrack])) return;
     sg_shown = shown;
     sg_shownTrack = [track copy];
-    if (!qualityAppIsActive()) {
-        sg_presentationDirty = YES;
-        return;
-    }
+    sg_presentationDirty = YES;
+    if (!qualityAppIsActive()) return;
     sg_presentationDirty = NO;
     checkDetails();
-    for (UIView *unit in sg_units.allObjects) [unit setNeedsLayout];
+    for (UIView *unit in sg_units.allObjects) {
+        NSNumber *drop = objc_getAssociatedObject(unit, &kRedesignedTimesDropKey);
+        if (drop && unit.window) placeBadge(unit, YES, drop.doubleValue);
+        else [unit setNeedsLayout];
+    }
 }
 
 static void hideBadge(UIView *badge);
@@ -159,12 +166,13 @@ static void hideBadge(UIView *badge);
 static SGAudioQualityTransitionStatus sg_status;
 
 void SGAudioQualitySettingChanged(void) {
-    BOOL on = SGFlag(SGKeyPlayerAudioQuality, NO);
+    BOOL on = SGFlag(SGKeyPlayerAudioQuality, SGRedesignedUI());
     if (on == sg_on) return;
     sg_on = on;
     update(SGPlayerState());
     if (!on && !sg_status)
         for (UIView *badge in sg_badges.allObjects) hideBadge(badge);
+    if (!on) { [sg_renderWatch invalidate]; sg_renderWatch = nil; }
 }
 
 @interface SGAudioQualityWatcher : NSObject <SGPlayerStateObserver>
@@ -298,7 +306,7 @@ static __weak SGAudioQualityPanel *sg_panel;
 }
 
 - (void)showQuality:(SGQualityShown)shown {
-    if (sameShown(shown, _shown)) return;
+    if (!_redesigned && sameShown(shown, _shown)) return;
     _shown = shown;
     if (self.isViewLoaded) [self fill];
 }
@@ -384,25 +392,67 @@ static UILabel *summaryLabel(NSString *text, UIFontTextStyle style, UIFontWeight
     return label;
 }
 
-// The redesign's: the waveform over the tier's name, its rate, a sentence on what it is and a footnote, centered, in
-// the primary, secondary and tertiary label colors (vibrant over the popover's glass).
+// Spotify streams use Retrine's tier summary. External lossless uses measured source and output data.
 - (void)fillSummary {
-    SGAudioTier tier = _shown.tier;
+    NSDictionary *info = SGPlaybackQualityInfo();
+    BOOL external = [info[@"external"] boolValue];
     UIImageSymbolConfiguration *size = [UIImageSymbolConfiguration configurationWithPointSize:kSummaryGlyphSize weight:UIImageSymbolWeightMedium];
-    UIImageView *glyph = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"waveform" withConfiguration:size]];
+    UIImage *image = external ? SGPlaybackLosslessIconImage() : [UIImage systemImageNamed:@"waveform" withConfiguration:size];
+    UIImageView *glyph = [[UIImageView alloc] initWithImage:image];
     glyph.tintColor = UIColor.labelColor;
-    glyph.contentMode = UIViewContentModeCenter;
+    glyph.contentMode = external ? UIViewContentModeScaleAspectFit : UIViewContentModeCenter;
+    if (external) [glyph.heightAnchor constraintEqualToConstant:kSummaryGlyphSize].active = YES;
     glyph.isAccessibilityElement = NO;
-    UILabel *title = summaryLabel(SGAudioTierBadgeName(tier), UIFontTextStyleTitle3, UIFontWeightBold, UIColor.labelColor);
+
+    SGAudioTier tier = _shown.tier;
+    NSString *name = external ? info[@"label"] : SGAudioTierBadgeName(tier);
+    NSString *rateText = SGAudioTierRateText(tier, _shown.playingHz);
+    NSString *summaryText = SGAudioTierSummary(tier);
+    NSString *footnoteText = tier == SGAudioTierUnreported ? nil : SGAudioTierFootnote(tier);
+    if (external) {
+        rateText = [NSString stringWithFormat:@"%@ · %@", info[@"bits"], info[@"sourceRate"]];
+        NSString *conversion = [info[@"resampling"] isEqualToString:@"예"] ? @"리샘플링 중" :
+            ([info[@"resampling"] isEqualToString:@"아니요"] ? @"샘플레이트 유지" : @"변환 여부 확인 불가");
+        summaryText = [NSString stringWithFormat:@"원본 %@\n출력 %@ · %@", rateText, info[@"outputRate"], conversion];
+        footnoteText = [NSString stringWithFormat:@"현재 재생 중인 곡 · %@", info[@"source"]];
+    }
+
+    UILabel *title = summaryLabel(name, UIFontTextStyleTitle3, UIFontWeightBold, UIColor.labelColor);
     title.accessibilityTraits = UIAccessibilityTraitHeader;
-    UILabel *rate = summaryLabel(SGAudioTierRateText(tier, _shown.playingHz), UIFontTextStyleSubheadline, UIFontWeightMedium, UIColor.secondaryLabelColor);
-    UILabel *summary = summaryLabel(SGAudioTierSummary(tier), UIFontTextStyleSubheadline, UIFontWeightRegular, UIColor.secondaryLabelColor);
-    UILabel *footnote = summaryLabel(SGAudioTierFootnote(tier), UIFontTextStyleFootnote, UIFontWeightRegular, UIColor.tertiaryLabelColor);
-    for (UIView *view in @[glyph, title, rate, summary, footnote]) [_stack addArrangedSubview:view];
+    [_stack addArrangedSubview:glyph];
+    [_stack addArrangedSubview:title];
     [_stack setCustomSpacing:kSummaryGlyphGap afterView:glyph];
-    [_stack setCustomSpacing:kSummaryRateGap afterView:title];
-    [_stack setCustomSpacing:kSummaryTextGap afterView:rate];
-    [_stack setCustomSpacing:kSummaryFootGap afterView:summary];
+    if (rateText.length) {
+        UILabel *rate = summaryLabel(rateText, UIFontTextStyleSubheadline, UIFontWeightMedium, UIColor.secondaryLabelColor);
+        [_stack addArrangedSubview:rate];
+        [_stack setCustomSpacing:kSummaryRateGap afterView:title];
+        [_stack setCustomSpacing:kSummaryTextGap afterView:rate];
+    }
+    if (summaryText.length) {
+        UILabel *summary = summaryLabel(summaryText, UIFontTextStyleSubheadline, UIFontWeightRegular, UIColor.secondaryLabelColor);
+        [_stack addArrangedSubview:summary];
+        [_stack setCustomSpacing:kSummaryFootGap afterView:summary];
+    }
+    if (footnoteText.length) {
+        UILabel *footnote = summaryLabel(footnoteText, UIFontTextStyleFootnote, UIFontWeightRegular, UIColor.tertiaryLabelColor);
+        [_stack addArrangedSubview:footnote];
+    }
+
+    UIButtonConfiguration *config = [UIButtonConfiguration filledButtonConfiguration];
+    config.title = SGL(@"player.audio_quality.preparation", @"View Audio Source Details");
+    config.baseForegroundColor = UIColor.labelColor;
+    config.baseBackgroundColor = [UIColor colorWithWhite:1 alpha:0.18];
+    config.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+    config.contentInsets = NSDirectionalEdgeInsetsMake(10, 12, 10, 12);
+    UIButton *details = [UIButton buttonWithType:UIButtonTypeSystem];
+    details.configuration = config;
+    details.accessibilityIdentifier = @"retrine.lossless.details";
+    [details.heightAnchor constraintGreaterThanOrEqualToConstant:44].active = YES;
+    [details addTarget:self action:@selector(openCurrentPreparation) forControlEvents:UIControlEventTouchUpInside];
+    [_stack addArrangedSubview:details];
+}
+- (void)openCurrentPreparation {
+    [self dismissViewControllerAnimated:YES completion:^{ SGShowCurrentAddonPreparation(); }];
 }
 
 - (void)loadView {
@@ -455,6 +505,14 @@ static void checkDetails(void) {
 // Placed, faded in and fitting between the times.
 @property (nonatomic) BOOL shown;
 @property (nonatomic, strong) SGAudioQualityTap *tap;
+@property (nonatomic, strong) UIView *shineOverlay;
+@property (nonatomic, strong) CALayer *shineShape;
+@property (nonatomic, copy) NSString *shineLabel;
+@property (nonatomic, strong) UIFont *shineFont;
+@property (nonatomic) BOOL shineUsesAddonGlyph;
+@property (nonatomic) BOOL shineRightToLeft;
+@property (nonatomic) CFTimeInterval shineStart;
+@property (nonatomic, strong) CAGradientLayer *shineBand;
 - (void)sg_open;
 @end
 
@@ -478,7 +536,19 @@ static void checkDetails(void) {
     self.contentMode = UIViewContentModeRedraw;
     self.userInteractionEnabled = NO;
     _backdropLightness = -1;
-    // The player is dark under either look, whatever the system's style.
+    _shineOverlay = [UIView new];
+    _shineOverlay.userInteractionEnabled = NO;
+    _shineOverlay.isAccessibilityElement = NO;
+    _shineOverlay.hidden = YES;
+    _shineBand = [CAGradientLayer layer];
+    UIColor *transparentWhite = [UIColor colorWithWhite:1 alpha:0];
+    _shineBand.colors = @[(id)transparentWhite.CGColor, (id)UIColor.whiteColor.CGColor, (id)transparentWhite.CGColor];
+    _shineBand.startPoint = CGPointMake(0, 0.5);
+    _shineBand.endPoint = CGPointMake(1, 0.5);
+    _shineShape = [CALayer layer];
+    _shineOverlay.layer.mask = _shineShape;
+    [_shineOverlay.layer addSublayer:_shineBand];
+    [self addSubview:_shineOverlay];
     self.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
     _tap = [[SGAudioQualityTap alloc] initWithTarget:nil action:nil];
     [_tap addTarget:_tap action:@selector(sg_tapped)];
@@ -491,16 +561,17 @@ static void checkDetails(void) {
 - (void)didMoveToWindow {
     [super didMoveToWindow];
     // The player closing takes the badge out of the window, and its details with it.
-    if (!self.window) {
-        if (qualityAppIsActive()) checkDetails();
-        else sg_presentationDirty = YES;
-    }
+    if (!self.window) { [self.shineBand removeAllAnimations]; self.shineOverlay.hidden = YES; checkDetails(); }
+    [self setNeedsDisplay];
 }
 
 - (void)setShown:(BOOL)shown {
+    if (shown == _shown) return;
     _shown = shown;
     self.isAccessibilityElement = shown;
     self.accessibilityElementsHidden = !shown;
+    if (!shown) { [self.shineBand removeAllAnimations]; self.shineOverlay.hidden = YES; }
+    [self setNeedsDisplay];
 }
 
 - (BOOL)accessibilityActivate {
@@ -510,7 +581,7 @@ static void checkDetails(void) {
 }
 
 - (void)showTier:(SGAudioTier)tier status:(SGAudioQualityTransitionStatus)status {
-    if (tier == _tier && status == _status) return;
+    if (tier == _tier && status == _status && !_redesigned) return;
     _tier = tier;
     _status = status;
     _tap.enabled = !status;
@@ -528,7 +599,7 @@ static void checkDetails(void) {
 - (NSString *)text {
     if (_status == SGAudioQualityTransitionStatusMixing) return SGL(@"player.automix.mixing", @"Mixing");
     if (_status == SGAudioQualityTransitionStatusCrossfading) return SGL(@"player.automix.crossfading", @"Crossfading");
-    return _redesigned ? SGAudioTierBadgeName(_tier) : SGAudioTierName(_tier);
+    return _redesigned ? ([sg_measuredFacts[@"external"] boolValue] ? sg_measuredFacts[@"label"] : SGAudioTierBadgeName(_tier)) : SGAudioTierName(_tier);
 }
 
 - (UIFont *)font {
@@ -556,6 +627,14 @@ static void checkDetails(void) {
     [self setNeedsDisplay];
 }
 
+- (void)setBackdropLightness:(CGFloat)lightness {
+    BOOL wasLight = _backdropLightness >= kShineLightBackdrop;
+    _backdropLightness = lightness;
+    if (wasLight != (lightness >= kShineLightBackdrop) && _redesigned && SGAudioTierIsLossless(_tier)) {
+        [self setNeedsDisplay];
+    }
+}
+
 - (void)setRedesigned:(BOOL)redesigned {
     _redesigned = redesigned;
     [self updateCompositing];
@@ -568,6 +647,12 @@ static void checkDetails(void) {
 // The redesign's before every tier, the native look's before the lossless ones only.
 - (UIImage *)glyphIn:(UIFont *)font {
     if (!_status && (_tier == SGAudioTierNone || (!_redesigned && !SGAudioTierIsLossless(_tier)))) return nil;
+    if (!_status && _redesigned && [sg_measuredFacts[@"external"] boolValue]) {
+        UIImage *wave = SGPlaybackLosslessIconImage();
+        CGSize size = CGSizeMake(font.pointSize * 1.6, font.pointSize);
+        UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size];
+        return [[renderer imageWithActions:^(UIGraphicsImageRendererContext *context) { [wave drawInRect:(CGRect){CGPointZero, size}]; }] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    }
     NSString *symbol = _status == SGAudioQualityTransitionStatusMixing ? @"infinity" : @"waveform";
     return [UIImage systemImageNamed:symbol withConfiguration:[UIImageSymbolConfiguration configurationWithFont:font scale:UIImageSymbolScaleSmall]];
 }
@@ -587,6 +672,12 @@ static void checkDetails(void) {
     CGRect bounds = self.bounds;
     UITraitCollection *traits = self.traitCollection;
     BOOL lit = self.lit;
+    BOOL adds = self.adds;
+    UIFont *font = self.font;
+    NSString *text = self.text ?: @"";
+    UIImage *glyph = [self glyphIn:font];
+    BOOL shine = _redesigned && self.shown && self.window && !UIAccessibilityIsReduceMotionEnabled()
+                 && SGAudioTierIsLossless(_tier) && glyph && text.length;
     CGContextRef context = UIGraphicsGetCurrentContext();
     UIColor *ink = lit ? (_inkColor ?: [UIColor colorWithWhite:1 alpha:kRedesignInkLight]) : [UIColor.secondaryLabelColor resolvedColorWithTraitCollection:traits];
     UIColor *fill = lit ? (_fillColor ?: [UIColor colorWithWhite:1 alpha:kRedesignFillLight]) : [UIColor.quaternaryLabelColor resolvedColorWithTraitCollection:traits];
@@ -602,24 +693,68 @@ static void checkDetails(void) {
         [[UIBezierPath bezierPathWithRoundedRect:bounds cornerRadius:bounds.size.height / 2] fill];
     }
     // The ink adds its light to the fill's, as the Music app's does over its own.
-    CGBlendMode inkBlend = self.adds ? kCGBlendModePlusLighter : kCGBlendModeNormal;
+    CGBlendMode inkBlend = adds ? kCGBlendModePlusLighter : kCGBlendModeNormal;
     CGContextSetBlendMode(context, inkBlend);
 
-    UIFont *font = self.font;
-    NSString *text = self.text ?: @"";
     NSDictionary *attributes = @{NSFontAttributeName: font, NSForegroundColorAttributeName: ink};
     CGSize textSize = [text sizeWithAttributes:attributes];
-    UIImage *glyph = [self glyphIn:font];
     CGFloat glyphWidth = glyph ? glyph.size.width + kGlyphGap : 0;
     CGFloat x = round(CGRectGetMidX(bounds) - (glyphWidth + textSize.width) / 2);
     BOOL rightToLeft = self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
     CGFloat glyphX = rightToLeft ? x + textSize.width + kGlyphGap : x, textX = rightToLeft ? x : x + glyphWidth;
+    CGRect glyphRect = CGRectMake(glyphX, CGRectGetMidY(bounds) - glyph.size.height / 2, glyph.size.width, glyph.size.height);
     if (glyph) {
-        CGRect glyphRect = CGRectMake(glyphX, CGRectGetMidY(bounds) - glyph.size.height / 2, glyph.size.width, glyph.size.height);
         [[glyph imageWithTintColor:ink renderingMode:UIImageRenderingModeAlwaysOriginal] drawInRect:glyphRect
                                                                                           blendMode:inkBlend alpha:1];
     }
-    [text drawAtPoint:CGPointMake(textX, CGRectGetMidY(bounds) - font.lineHeight / 2) withAttributes:attributes];
+    CGPoint textOrigin = CGPointMake(textX, CGRectGetMidY(bounds) - font.lineHeight / 2);
+    [text drawAtPoint:textOrigin withAttributes:attributes];
+
+    self.shineOverlay.hidden = !shine;
+    if (!shine) {
+        [self.shineBand removeAnimationForKey:@"quality-shine"];
+        return;
+    }
+    // Keep the icon and lettering in a static mask and sweep the light underneath it.
+    CGRect overlay = CGRectMake(x, 0, ceil(glyphWidth + textSize.width), bounds.size.height);
+    CGSize oldSize = self.shineOverlay.bounds.size;
+    BOOL resized = !CGSizeEqualToSize(oldSize, overlay.size);
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    self.shineOverlay.frame = overlay;
+    BOOL addonGlyph = [sg_measuredFacts[@"external"] boolValue];
+    if (resized || ![self.shineLabel isEqualToString:text] || ![self.shineFont isEqual:font]
+        || self.shineUsesAddonGlyph != addonGlyph || self.shineRightToLeft != rightToLeft) {
+        self.shineLabel = text;
+        self.shineFont = font;
+        self.shineUsesAddonGlyph = addonGlyph;
+        self.shineRightToLeft = rightToLeft;
+        UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:overlay.size];
+        UIImage *shape = [renderer imageWithActions:^(UIGraphicsImageRendererContext *render) {
+            [[glyph imageWithTintColor:UIColor.whiteColor renderingMode:UIImageRenderingModeAlwaysOriginal]
+                 drawInRect:CGRectOffset(glyphRect, -overlay.origin.x, -overlay.origin.y)];
+            [text drawAtPoint:CGPointMake(textOrigin.x - overlay.origin.x, textOrigin.y - overlay.origin.y)
+                withAttributes:@{NSFontAttributeName: font, NSForegroundColorAttributeName: UIColor.whiteColor}];
+        }];
+        self.shineShape.frame = self.shineOverlay.bounds;
+        self.shineShape.contentsScale = shape.scale;
+        self.shineShape.contents = (__bridge id)shape.CGImage;
+    }
+    if (resized || ![self.shineBand animationForKey:@"quality-shine"]) {
+        CGFloat width = MAX(1, overlay.size.width * 0.6);
+        self.shineBand.frame = CGRectMake(-width, 0, width, overlay.size.height);
+        CABasicAnimation *animation = [CABasicAnimation animationWithKeyPath:@"transform.translation.x"];
+        animation.fromValue = @0;
+        animation.toValue = @(overlay.size.width + width);
+        animation.duration = 3;
+        animation.repeatCount = HUGE_VALF;
+        if (self.shineStart == 0) self.shineStart = CACurrentMediaTime();
+        // Use the original clock even if layout changed the mask width.
+        animation.beginTime = [self.shineBand convertTime:self.shineStart fromLayer:nil];
+        animation.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
+        [self.shineBand addAnimation:animation forKey:@"quality-shine"];
+    }
+    [CATransaction commit];
 }
 
 - (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
@@ -799,7 +934,27 @@ void SGAudioQualityPlaceBadge(UIView *unit) {
 }
 
 void SGAudioQualityPlaceRedesignedBadge(UIView *unit, CGFloat timesDrop) {
+    if (!unit) return;
+    NSNumber *drop = objc_getAssociatedObject(unit, &kRedesignedTimesDropKey);
+    if (!drop || drop.doubleValue != timesDrop)
+        objc_setAssociatedObject(unit, &kRedesignedTimesDropKey, @(timesDrop), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     placeBadge(unit, YES, timesDrop);
+
+    // The addon may start rendering between Spotify reports. Watch the render state only while the player is attached.
+    if (!sg_on || !qualityAppIsActive() || !unit.window || sg_renderWatch) return;
+    sg_renderWatch = [NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *timer) {
+        BOOL attached = NO;
+        for (UIView *host in sg_units.allObjects) {
+            if (host.window) { attached = YES; break; }
+        }
+        if (!sg_on || !attached || UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) {
+            [timer invalidate];
+            sg_renderWatch = nil;
+            return;
+        }
+        if (SGLosslessRendering() != [sg_measuredFacts[@"external"] boolValue]) update(SGPlayerState());
+    }];
+    sg_renderWatch.tolerance = 0.05;
 }
 
 void SGAudioQualitySetRedesignedInk(UIView *unit, UIColor *ink, UIColor *fill, BOOL plusL) {
@@ -827,7 +982,7 @@ UIView *SGAudioQualityShownBadge(UIView *unit) {
 static SGAudioQualityWatcher *sg_watcher;
 
 %ctor {
-    sg_on = SGFlag(SGKeyPlayerAudioQuality, NO);
+    sg_on = SGFlag(SGKeyPlayerAudioQuality, SGRedesignedUI());
     ensureQualityActivityObserver();
     sg_watcher = [SGAudioQualityWatcher new];
     SGAddPlayerStateObserver(sg_watcher);
@@ -852,6 +1007,7 @@ static SGAudioQualityWatcher *sg_watcher;
             sg_presentationDirty = YES;
             return;
         }
+        update(SGPlayerState());
         for (UIView *unit in sg_units.allObjects) [unit setNeedsLayout];
     }];
 }

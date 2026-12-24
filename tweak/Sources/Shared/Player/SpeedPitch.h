@@ -157,6 +157,9 @@ void SGPlayerSetOutputControl(BOOL on, double gainDB, double thresholdDB, double
 BOOL SGPlayerMusicClientFormat(AudioStreamBasicDescription *format);
 // The settled client format of the selected mixer callback only. For the stage's output watcher.
 BOOL SGPlayerStageFormat(AudioStreamBasicDescription *format);
+// Off the render thread. A reconnected mixer or reused output slot invalidates the saved identity.
+uint64_t SGPlayerMusicOutputIdentity(void);
+BOOL SGPlayerTryMusicSampleRate(double sampleRate, uint64_t expectedIdentity, NSString **error);
 // `watcher` is called with the music's output each time it changes (NULL when there is none any more), Spotify
 // starts or stops it, or a format of it changes: the time to read its format, add a render notify to it and start
 // over what was held. Called on Spotify's audio thread or a queue of Shared/Player's, under a lock a dispose

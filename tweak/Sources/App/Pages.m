@@ -29,6 +29,7 @@
 #import "Native/Player/NowPlaying.h"
 #import "Shared/LiveActivity/LiveActivity.h"
 #import "Shared/Lossless/SGLossless.h"
+#import "Shared/AudioSources/SGAddons.h"
 #import "Shared/LocalFiles/LocalAudioImport.h"
 #import "Shared/LocalFiles/LocalMusicStore.h"
 #import "Redesigned/Lyrics/LyricsText.h"
@@ -424,3 +425,5 @@ UIViewController *SGDJSettingsPage(void) {
     if (labs) [sections addObject:labs];
     return [[SGModPage alloc] initWithTitle:SGL(@"settings.dj.section", @"DJ") intro:SGRestartNote sections:sections footer:nil];
 }
+
+UIViewController *SGLosslessSettingsPage(void) { return SGAudioSourcesPage(); }

@@ -1,4 +1,5 @@
 // Portions adapted from SpyGdev/Clover, commit c259ed9d9b3ccd7a41011f5e074bc5ec5693838c (GPL-3.0).
+#import "SGPortLockQuality.h"
 // iOS asks for artwork while the app is backgrounded. Prepare an opaque local movie while active;
 // no MediaPlayer request handler ever starts Metal. Serialize jobs and publish only complete files.
 #import "SGPortRenderer.h"
@@ -8,7 +9,7 @@
 #import <AVFoundation/AVFoundation.h>
 #import "Core/SGFileHash.h"
 
-enum { kWidth = 480, kHeight = 640, kFPS = 15, kSeconds = 6 };
+enum { kSeconds = 6 };
 static NSProgress *sg_current;
 
 void SGShaderPortCancelLockClip(void) {
@@ -19,15 +20,15 @@ void SGShaderPortCancelLockClip(void) {
 static BOOL writeMovie(NSURL *url, NSProgress *job, SGPortRenderer *renderer, SGPortFrame frame) {
     AVAssetWriter *writer = [AVAssetWriter assetWriterWithURL:url fileType:AVFileTypeMPEG4 error:nil];
     AVAssetWriterInput *input = [AVAssetWriterInput assetWriterInputWithMediaType:AVMediaTypeVideo outputSettings:@{
-        AVVideoCodecKey: AVVideoCodecTypeH264, AVVideoWidthKey: @(kWidth), AVVideoHeightKey: @(kHeight),
-        AVVideoCompressionPropertiesKey: @{AVVideoAverageBitRateKey: @2000000, AVVideoMaxKeyFrameIntervalKey: @(kFPS)}
+        AVVideoCodecKey: AVVideoCodecTypeH264, AVVideoWidthKey: @(SGPortLockVideoWidth), AVVideoHeightKey: @(SGPortLockVideoHeight),
+        AVVideoCompressionPropertiesKey: @{AVVideoAverageBitRateKey: @(SGPortLockMovieBitRate), AVVideoMaxKeyFrameIntervalKey: @(SGPortLockVideoFPS)}
     }];
     AVAssetWriterInputPixelBufferAdaptor *adaptor = [AVAssetWriterInputPixelBufferAdaptor
         assetWriterInputPixelBufferAdaptorWithAssetWriterInput:input sourcePixelBufferAttributes:@{
             (id)kCVPixelBufferPixelFormatTypeKey: @(kCVPixelFormatType_32BGRA),
             (id)kCVPixelBufferMetalCompatibilityKey: @YES,
             (id)kCVPixelBufferIOSurfacePropertiesKey: @{},
-            (id)kCVPixelBufferWidthKey: @(kWidth), (id)kCVPixelBufferHeightKey: @(kHeight)
+            (id)kCVPixelBufferWidthKey: @(SGPortLockVideoWidth), (id)kCVPixelBufferHeightKey: @(SGPortLockVideoHeight)
         }];
     if (![writer canAddInput:input]) return NO;
     [writer addInput:input];
@@ -38,7 +39,7 @@ static BOOL writeMovie(NSURL *url, NSProgress *job, SGPortRenderer *renderer, SG
     NSDictionary *attributes = @{(id)kCVMetalTextureUsage: @(MTLTextureUsageRenderTarget)};
     BOOL ok = adaptor.pixelBufferPool && CVMetalTextureCacheCreate(NULL, NULL, renderer.device,
         (__bridge CFDictionaryRef)attributes, &cache) == kCVReturnSuccess;
-    for (int i = 0; i < kFPS * kSeconds && ok; i++) @autoreleasepool {
+    for (int i = 0; i < SGPortLockVideoFPS * kSeconds && ok; i++) @autoreleasepool {
         while (!input.readyForMoreMediaData && writer.status == AVAssetWriterStatusWriting &&
                !job.cancelled && CACurrentMediaTime() < deadline) [NSThread sleepForTimeInterval:.002];
         if (job.cancelled || SGCloverPaused() || CACurrentMediaTime() >= deadline || writer.status != AVAssetWriterStatusWriting) {
@@ -46,8 +47,8 @@ static BOOL writeMovie(NSURL *url, NSProgress *job, SGPortRenderer *renderer, SG
             break;
         }
         frame.index = i;
-        frame.delta = 1.f / kFPS;
-        frame.time = (float)i / kFPS;
+        frame.delta = 1.f / SGPortLockVideoFPS;
+        frame.time = (float)i / SGPortLockVideoFPS;
         frame.motion = frame.sinceTrackChange = frame.time;
         CVPixelBufferRef pixels = NULL;
         if (CVPixelBufferPoolCreatePixelBuffer(NULL, adaptor.pixelBufferPool, &pixels) != kCVReturnSuccess) {
@@ -56,7 +57,7 @@ static BOOL writeMovie(NSURL *url, NSProgress *job, SGPortRenderer *renderer, SG
         }
         CVMetalTextureRef surface = NULL;
         ok = CVMetalTextureCacheCreateTextureFromImage(NULL, cache, pixels, NULL,
-             MTLPixelFormatBGRA8Unorm, kWidth, kHeight, 0, &surface) == kCVReturnSuccess;
+             MTLPixelFormatBGRA8Unorm, SGPortLockVideoWidth, SGPortLockVideoHeight, 0, &surface) == kCVReturnSuccess;
         if (ok) {
             id<MTLCommandBuffer> command = job.cancelled ? nil : [renderer draw:frame into:CVMetalTextureGetTexture(surface) opaque:YES];
             ok = command != nil;
@@ -67,7 +68,7 @@ static BOOL writeMovie(NSURL *url, NSProgress *job, SGPortRenderer *renderer, SG
                 if (!ok) SGLog(@"shader port: movie GPU error: %@", command.error);
             }
             CFRelease(surface);
-            if (ok && !job.cancelled) ok = [adaptor appendPixelBuffer:pixels withPresentationTime:CMTimeMake(i, kFPS)];
+            if (ok && !job.cancelled) ok = [adaptor appendPixelBuffer:pixels withPresentationTime:CMTimeMake(i, SGPortLockVideoFPS)];
         }
         CVPixelBufferRelease(pixels);
     }
@@ -86,7 +87,7 @@ static BOOL writeMovie(NSURL *url, NSProgress *job, SGPortRenderer *renderer, SG
 
 void SGShaderPortLockClip(SGPortShader *shader, SGShaderPortFeed *feed, BOOL allowRender, void (^done)(NSURL *file)) {
     SGShaderPortCancelLockClip();
-    SGPortFrame frame = SGPortSnapshot(CGSizeMake(kWidth, kHeight), 1);
+    SGPortFrame frame = SGPortSnapshot(CGSizeMake(SGPortLockVideoWidth, SGPortLockVideoHeight), 1);
     // A repeatable loop, not a second playback clock. Cache by track, shader and visual inputs.
     frame.position = 0;
     frame.playing = YES;
@@ -95,7 +96,7 @@ void SGShaderPortLockClip(SGPortShader *shader, SGShaderPortFeed *feed, BOOL all
                   !SGCloverPaused();
     shader.clipStatus = active ? SGL(@"clover.lock.preparing_clip", @"Preparing clip…") : SGL(@"clover.lock.cache", @"Checking cache…");
     NSProgress *work = sg_current = [NSProgress discreteProgressWithTotalUnitCount:1];
-    NSMutableString *key = [NSMutableString stringWithFormat:@"shader-v3:%dx%d:%d:%d\n", kWidth, kHeight, kFPS, kSeconds];
+    NSMutableString *key = [NSMutableString stringWithFormat:@"shader-v3:%dx%d:%d:%d\n", SGPortLockVideoWidth, SGPortLockVideoHeight, SGPortLockVideoFPS, kSeconds];
     if (shader.builtInPrism) {
         [key appendFormat:@"%@\n", shader.identifier];
     } else {

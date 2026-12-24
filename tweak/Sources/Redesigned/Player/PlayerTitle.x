@@ -44,7 +44,7 @@
 #import "Player.h"
 #import "PlayerTheme.h"
 
-static char kOriginalKey, kRoleKey, kWantsHiddenKey, kMarkKey, kSpacingKey, kMarginsKey, kTitleHoldKey, kAddKey;
+static char kOriginalKey, kOriginalFontKey, kRoleKey, kWantsHiddenKey, kMarkKey, kSpacingKey, kMarginsKey, kTitleHoldKey, kAddKey;
 // Spotify's add button, whose slot in the title row PlayerMenu.m gives the ⋯, or leaves to the star.
 static NSString *const kAddButtonID = @"Components.UI.AddToButton";
 // Spotify's own class's setText:, setFont:, setTextColor: and a mark holder's setHidden: for each subclass made, by
@@ -246,6 +246,7 @@ static void placeRow(void);
 // app draws in: the system font, which Fonts.x draws in the chosen one, unless Spotify's is drawn (Shared/Fonts,
 // SGAppFontDrawn); then the family of `given`, the font Spotify set, at the Music app's size and weight.
 static UIFont *shownFont(BOOL title, UIFont *given) {
+    if (given && SGFlag(SGRKeyPlayerSpotifyTitleFont, NO)) return given;
     BOOL lyrics = SGRPlayerPageOpen() && !SGRPlayerTwoColumns();
     UIFontTextStyle style = lyrics ? (title ? UIFontTextStyleHeadline : UIFontTextStyleSubheadline) : UIFontTextStyleTitle3;
     UIFontWeight weight = title ? UIFontWeightSemibold : UIFontWeightRegular;
@@ -257,6 +258,20 @@ static UIFont *shownFont(BOOL title, UIFont *given) {
         UIFontDescriptorTraitsAttribute: @{UIFontWeightTrait: @(weight)},
     }];
     return [UIFont fontWithDescriptor:descriptor size:system.pointSize];
+}
+
+static IMP spotifys(UIView *view, SEL selector);
+static BOOL isTitle(UILabel *label);
+
+static UIFont *originalFont(UILabel *label) {
+    return objc_getAssociatedObject(label, &kOriginalFontKey) ?: label.font;
+}
+
+static void applyShownFont(UILabel *label) {
+    UIFont *font = shownFont(isTitle(label), originalFont(label));
+    if ([label.font isEqual:font]) return;
+    SEL setter = @selector(setFont:);
+    ((void (*)(id, SEL, UIFont *))spotifys(label, setter))(label, setter, font);
 }
 
 static NSString *setterKey(Class class, SEL selector) {
@@ -331,14 +346,16 @@ static void setShownAttributedText(UILabel *self, SEL _cmd, NSAttributedString *
     NSDictionary *attributes = text.length ? [text attributesAtIndex:0 effectiveRange:NULL] : @{};
     NSAttributedString *drawn = shown ? [[NSAttributedString alloc] initWithString:shown attributes:attributes] : text;
     ((void (*)(id, SEL, NSAttributedString *))spotifys(self, _cmd))(self, _cmd, drawn);
-    SEL font = @selector(setFont:), color = @selector(setTextColor:);
     UIFont *given = [attributes[NSFontAttributeName] isKindOfClass:UIFont.class] ? attributes[NSFontAttributeName] : self.font;
-    ((void (*)(id, SEL, UIFont *))spotifys(self, font))(self, font, shownFont(title, given));
+    if (given) objc_setAssociatedObject(self, &kOriginalFontKey, given, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    applyShownFont(self);
+    SEL color = @selector(setTextColor:);
     if (!title) ((void (*)(id, SEL, UIColor *))spotifys(self, color))(self, color, SGRSecondary());
     if (title) placeSoon();
 }
 
 static void setShownFont(UILabel *self, SEL _cmd, UIFont *font) {
+    if (font) objc_setAssociatedObject(self, &kOriginalFontKey, font, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     ((void (*)(id, SEL, UIFont *))spotifys(self, _cmd))(self, _cmd, shownFont(isTitle(self), font));
 }
 
@@ -436,11 +453,15 @@ static void adopt(UILabel *label, BOOL title) {
         Class shown = subclassOf(object_getClass(label), kLabelPrefix, setters, sizeof(setters) / sizeof(*setters));
         if (!shown) return;
         objc_setAssociatedObject(label, &kOriginalKey, label.text, OBJC_ASSOCIATION_COPY_NONATOMIC);
+        NSAttributedString *attributed = label.attributedText;
+        UIFont *font = attributed.length ? [attributed attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL] : nil;
+        if (![font isKindOfClass:UIFont.class]) font = label.font;
+        objc_setAssociatedObject(label, &kOriginalFontKey, font, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         object_setClass(label, shown);
     }
     objc_setAssociatedObject(label, &kRoleKey, @(title), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [label setText:objc_getAssociatedObject(label, &kOriginalKey)];
-    [label setFont:label.font];
+    applyShownFont(label);
     [label setTextColor:label.textColor];
     // The artist's ink follows how light the backdrop is: taken again at each new reading.
     if (!title) {
@@ -463,9 +484,7 @@ void SGRShownTitleRestyle(void) {
         });
     }
     for (UILabel *label in @[sg_titleLabel ?: (id)NSNull.null, sg_artistLabel ?: (id)NSNull.null]) {
-        if (![label isKindOfClass:UILabel.class]) continue;
-        UIFont *font = shownFont(label == sg_titleLabel, label.font);
-        if (![label.font isEqual:font]) label.font = font;
+        if ([label isKindOfClass:UILabel.class]) applyShownFont(label);
     }
     placeRow();
 }

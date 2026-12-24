@@ -1274,6 +1274,16 @@ static NSArray<SGModSection *> *backgroundSections(SGModPage *(^host)(void), dis
     });
     noClip.visible = ^BOOL { return SGRPlayerBackground() == SGRPlayerBackgroundAnimated; };
     noClip.searchIdentifier = @"spotifyglass.redesign.player.noClip";
+    SGModRow *staticCover = SGOptionRow(SGL(@"settings.player.static_cover.title", @"Static full-screen cover"),
+                                        SGL(@"settings.player.static_cover.subtitle", @"Show the album cover full-screen when animated artwork is unavailable."),
+                                        SGRKeyPlayerStaticCover);
+    staticCover.visible = ^BOOL { return SGRPlayerBackground() == SGRPlayerBackgroundAnimated; };
+    staticCover.changed = ^(BOOL on) { (void)on; SGRPlayerStaticCoverUpdate(); changed(); };
+    SGModRow *fillArtwork = SGOptionRow(SGL(@"settings.player.fill_artwork.title", @"Fill artwork to the bottom"),
+                                        SGL(@"settings.player.fill_artwork.subtitle", @"Extend animated artwork behind the controls to fill the screen."),
+                                        SGRKeyPlayerFillArtwork);
+    fillArtwork.visible = ^BOOL { return SGRPlayerBackground() == SGRPlayerBackgroundAnimated; };
+    fillArtwork.changed = ^(BOOL on) { (void)on; SGRPlayerMotionFieldLaidOut(); changed(); };
     SGModRow *holdNoClip = SGOptionRow(SGL(@"settings.player.no_clip.hold", @"Keep background still"), nil, SGRKeyPlayerHoldNoClip);
     holdNoClip.visible = ^BOOL {
         SGRNoClip choice = noClipStored();
@@ -1326,6 +1336,7 @@ static NSArray<SGModSection *> *backgroundSections(SGModPage *(^host)(void), dis
     NSMutableArray *sections = [NSMutableArray arrayWithObjects:SGSection(nil, @[behind, choosePhoto]),
         SGNotedSection(nil, @[noClip, holdNoClip], sheet ? SGL(@"settings.player.no_clip.sheet_note", @"These settings apply only when a song has no clip.") :
                        SGL(@"settings.player.no_clip.footer", @"Full-screen cover fills the screen with the album cover. In Low Power Mode or with Reduce Motion, the artwork background stays still.")), nil];
+    [sections addObject:SGSection(SGL(@"settings.player.artwork.header", @"Artwork"), @[staticCover, fillArtwork])];
     if (sheet) {
         [sections addObjectsFromArray:visualiserSections(refresh, ^BOOL { return SGRPlayerBackground() == SGRPlayerBackgroundVisualiser ||
             (SGRPlayerBackground() == SGRPlayerBackgroundAnimated && noClipStored() == SGRNoClipVisualiser); })];
@@ -1418,6 +1429,10 @@ UIViewController *SGRPlayerSettingsPage(NSArray *more) {
         SGRPlayerCoverStyleChanged();
         [weakPlayerPage.preview setNeedsLayout];
     };
+    SGModRow *spotifyTitleFont = SGOptionRow(SGL(@"settings.player.spotify_title_font.title", @"Spotify title text style"),
+        SGL(@"settings.player.spotify_title_font.subtitle", @"Use Spotify’s font, size and weight for the song title and artist."),
+        SGRKeyPlayerSpotifyTitleFont);
+    spotifyTitleFont.changed = ^(BOOL on) { (void)on; SGRShownTitleRestyle(); };
     // iPad turns Spotify's own player.
     SGModRow *landscape = SGWithNew(SGOptionRow(SGL(@"settings.player.landscape.title", @"Landscape player"),
                                                 SGL(@"settings.player.landscape.subtitle", @"Turn your iPhone while the player is open, even with the lyrics closed."),
@@ -1434,7 +1449,7 @@ UIViewController *SGRPlayerSettingsPage(NSArray *more) {
                                       SGWithNew(SGOptionRow(SGL(@"settings.player.lyric_line.title", @"Lyrics Line"),
                                                   SGL(@"settings.player.lyric_line.subtitle", @"The line being sung, under the cover. Tap it to open the lyrics."),
                                                   SGRKeyPlayerLyricLine), @"playerLyricLine"),
-                                      size, coverCD, SGSimplifyTitlesRow(),
+                                      size, coverCD, spotifyTitleFont, SGSimplifyTitlesRow(),
                                       SGWithNew(SGSwitchRow(SGL(@"settings.player.rolling_digits.title", @"Rolling time digits"),
                                                   SGL(@"settings.player.rolling_digits.subtitle", @"The digits that change under the progress bar roll into place."),
                                                   SGRKeyPlayerRollingDigits), @"playerRollingDigits"),

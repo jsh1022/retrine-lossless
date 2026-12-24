@@ -123,7 +123,8 @@ static const CGFloat kMusicHistoryGap = 25;
     cell.isAccessibilityElement = YES;
     cell.accessibilityLabel = artist ? [NSString stringWithFormat:@"%@, %@", title, artist] : title;
     SGRQueueGroup *group = [self groupAt:path.section];
-    BOOL playable = group.upcoming || ([self canReplay:group] && [self replayable:track back:NULL]);
+    BOOL playable = group.upcoming || ([self canReplay:group] &&
+        (_musicStyle ? [self replayable:track back:NULL] != nil : SGRPlayerCanReplaySpotifyHistoryTrack(track)));
     cell.accessibilityTraits = playable ? UIAccessibilityTraitButton : UIAccessibilityTraitStaticText;
     cell.selectionStyle = playable ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
     return cell;

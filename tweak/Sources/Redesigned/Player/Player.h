@@ -45,6 +45,9 @@
 // SGRKeyPlayerMotion is the switch the choice replaced: until a choice is stored, it picks Still or Colors.
 #define SGRKeyPlayerBackground @"spotifyglass.redesign.player.background"
 #define SGRKeyPlayerMotion @"spotifyglass.redesign.player.movingBackground"
+#define SGRKeyPlayerStaticCover @"spotifyglass.redesign.player.staticCoverFallback"
+#define SGRKeyPlayerFillArtwork @"spotifyglass.redesign.player.fillArtworkToBottom"
+#define SGRKeyPlayerSpotifyTitleFont @"spotifyglass.redesign.player.spotifyTitleFont"
 typedef NS_ENUM(NSInteger, SGRPlayerBackgroundKind) {
     SGRPlayerBackgroundStill,      // the artwork blurred and held still
     SGRPlayerBackgroundColours,    // the artwork's colors drifting (SGRFlow.h)
@@ -439,6 +442,7 @@ BOOL SGRPlayerStillOn(void);
 // The Player page switched the full-screen cover on or off: the open player follows at once. Switching it on
 // switches the Visualizer without a clip off.
 void SGRPlayerStillChanged(void);
+void SGRPlayerStaticCoverUpdate(void);
 // Animated's Visualizer for a track with no clip (PlayerMotion.x, PlayerVisualiser.m): off until switched on. Switching
 // it on switches the full-screen cover off (the last one switched on wins); the open player follows at once.
 #define SGRKeyPlayerAnimatedVisualiser @"spotifyglass.redesign.player.animatedVisualizer"

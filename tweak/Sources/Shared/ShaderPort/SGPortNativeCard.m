@@ -1,5 +1,6 @@
 // Portions adapted from SpyGdev/Clover, commit c259ed9d9b3ccd7a41011f5e074bc5ec5693838c (GPL-3.0).
 #import "SGPortNativeCard.h"
+#import "SGPortLockQuality.h"
 #import "Core/SGCore.h"
 
 @implementation SGPortNativeCard {
@@ -18,7 +19,7 @@
             UIImage *upright = cover;
             if (cover && (cover.imageOrientation != UIImageOrientationUp || !cover.CGImage) &&
                 cover.size.width > 0 && cover.size.height > 0) {
-                CGFloat factor = MIN(1,640/MAX(cover.size.width,cover.size.height));
+                CGFloat factor = MIN(1,(CGFloat)SGPortLockVideoHeight/MAX(cover.size.width,cover.size.height));
                 CGSize size = CGSizeMake(MAX(1,round(cover.size.width*factor)),MAX(1,round(cover.size.height*factor)));
                 UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
                 format.scale = 1;

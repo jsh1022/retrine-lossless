@@ -1,5 +1,5 @@
-// Spotify owns the queue. In the sheet and the two-column side list History is read-only
-// above the current song; only Up Next offers a skip.
+// Spotify owns the queue. The Spotify-style sheet can replay its history;
+// a sheet used as a fallback for Music style leaves its history read-only.
 // History adapted from the GPL-3 jadetheda and michaelmelita1 forks.
 //
 // The Music app's queue (SGRKeyPlayerQueueStyle) is the same list drawn its way, as the page PlayerLyrics.x puts under the
@@ -26,13 +26,14 @@
 #import "PlayerQueue.h"
 #import "PlayerElements.h"
 #import "Redesigned/Kit/SGRGlass.h"
+#import "PlayerHistory.h"
 #import "Redesigned/Kit/SGRPlayingBarsView.h"
 #import "Redesigned/Kit/SGRAnimatedCovers.h"
 #import <UIKit/UIGestureRecognizerSubclass.h>
 #import <objc/message.h>
 
 static const NSUInteger kMaxRows = 50;
-static const NSUInteger kHistoryRows = 10;
+static const NSUInteger kHistoryRows = 10, kSpotifyHistoryRows = 25;
 @interface SGRQueueArtwork : NSObject
 @property(nonatomic, strong) SPTPlayerTrack *occurrence;
 @property(nonatomic, copy) NSIndexPath *path;
@@ -718,7 +719,9 @@ typedef NS_ENUM(NSUInteger, SGRQueueDragFinish) {
     // played (nothing before), each song once, at its latest place, never the song playing.
     BOOL carried = _musicStyle && _carry && !holdHistory;
     if (carried) history = _carryPhase < 2 ? @[] : [self carriedOn:history];
-    _history = history.count > kHistoryRows ? [history subarrayWithRange:NSMakeRange(history.count - kHistoryRows, kHistoryRows)] : history;
+    NSUInteger historyLimit = !_musicStyle && SGRPlayerQueueStyle() == SGRPlayerQueueStyleSpotify
+        ? kSpotifyHistoryRows : kHistoryRows;
+    _history = history.count > historyLimit ? [history subarrayWithRange:NSMakeRange(history.count - historyLimit, historyLimit)] : history;
     if (_musicStyle && _hiddenHistory.count) {
         _history = [_history filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(SPTPlayerTrack *track, NSDictionary *bindings) {
             return ![self->_hiddenHistory containsObject:historyKey(track)];
@@ -1037,6 +1040,7 @@ static NSString *playingFrom(NSArray<SPTPlayerTrack *> *run) {
 #import "Redesigned/Player/PlayerQueueMoves.inc"
 
 - (BOOL)canReplay:(SGRQueueGroup *)group {
+    if (group.history && !_musicStyle) return SGRPlayerQueueStyle() == SGRPlayerQueueStyleSpotify;
     return _musicStyle && group.history &&
         [SGPlayerInstance() respondsToSelector:NSSelectorFromString(@"skipToPreviousTrackWithOptions:track:")] &&
         [NSClassFromString(@"SPTSkipPrevOptions") instancesRespondToSelector:NSSelectorFromString(@"setOverrideRestrictions:")];
@@ -1085,6 +1089,10 @@ static NSString *playingFrom(NSArray<SPTPlayerTrack *> *run) {
     SGRQueueGroup *group = [self groupAt:path.section];
     if (!track) return;
     if ([self canReplay:group]) {
+        if (!_musicStyle) {
+            SGRPlayerReplaySpotifyHistoryTrack(self, track);
+            return;
+        }
         BOOL back = NO;
         SPTPlayerTrack *spotify = [self replayable:track back:&back];
         if (!spotify) return;

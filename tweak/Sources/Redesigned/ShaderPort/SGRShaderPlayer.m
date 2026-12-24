@@ -164,10 +164,16 @@ void SGRShaderCoverLaidOut(UIView *cell) {
     else SGPortCoverChanged(field);
 }
 
+BOOL SGRShaderHostLyricsOpen(UIView *host) {
+    if (!host) return NO;
+    if (host == SGRPlayerField()) return SGRPlayerLyricsOpen();
+    return [landscapeCovers objectForKey:host] && ![bareFields containsObject:host];
+}
+
 void SGRShaderFieldLayout(UIView *field) {
     if (fieldOwners.count || objc_getAssociatedObject(field, &fieldMasksKey)) reconcileField(field);
     if (field != SGRPlayerField() && ![landscapeCovers objectForKey:field]) return;
-    BOOL lyrics = field == SGRPlayerField() ? SGRPlayerLyricsOpen() : ![bareFields containsObject:field];
+    BOOL lyrics = SGRShaderHostLyricsOpen(field);
     SGPortShader *pick = SGShaderPortOn() && lyrics ? SGShaderPortPick(SGShaderPortSpotLyrics) : nil;
     SGShaderPortAttach(field, pick && !pick.linePass ? SGShaderPortSpotLyrics : SGShaderPortSpotPlayer, YES);
     if (SGShaderPortReplacesCover(field)) SGPortCoverChanged(field);

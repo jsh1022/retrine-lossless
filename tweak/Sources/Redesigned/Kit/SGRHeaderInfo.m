@@ -93,9 +93,8 @@ static BOOL setText(UILabel *label, NSString *text) {
     return YES;
 }
 
-// The most a title picture takes: a share of the text's width, and a height near two and a half lines of the artist's
-// Large Title, the wordmark's weight on the Music app's hero.
-static const CGFloat kLogoWidthShare = 0.9, kLogoMaxHeight = 100;
+// The most a title picture takes: a share of the text's width, and a height near three lines of the title.
+static const CGFloat kLogoWidthShare = 0.9, kLogoMaxHeight = 96;
 static const NSUInteger kMeasuredWidths = 3;
 typedef struct { CGSize slot; CGRect pixels, visible; } LogoLayout;
 static LogoLayout logoLayout(CGSize master, CGRect ink, SGArtistLogoAdjustments a, CGFloat text) {

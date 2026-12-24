@@ -1,5 +1,6 @@
 // Portions adapted from SpyGdev/Clover, commit c259ed9d9b3ccd7a41011f5e074bc5ec5693838c (GPL-3.0).
 #import "SGPortCardDrawing.h"
+#import "SGPortLockQuality.h"
 #import "../LockScreenLyrics/SGLyricsWrapping.h"
 #import "Core/SGCore.h"
 #import <CoreText/CoreText.h>
@@ -84,8 +85,8 @@ static NSString *bounded(NSString *text) {
 }
 @end
 
-static const CGRect canvas = {{0,0},{480,640}};
-CGSize SGPortCardCanvas(void) { return canvas.size; }
+static const CGRect canvas = {{0,0},{SGPortLockCardWidth,SGPortLockCardHeight}};
+CGSize SGPortCardCanvas(void) { return CGSizeMake(SGPortLockVideoWidth, SGPortLockVideoHeight); }
 
 static CGFloat component(unsigned rgb, unsigned shift) { return ((rgb >> shift) & 255) / 255.; }
 static unsigned mix(unsigned a, unsigned b, CGFloat t) {
@@ -108,10 +109,10 @@ static CGContextRef bitmap(size_t w, size_t h) CF_RETURNS_RETAINED {
 }
 
 static CGContextRef cardContext(void) CF_RETURNS_RETAINED {
-    CGContextRef g = bitmap(canvas.size.width, canvas.size.height);
+    CGContextRef g = bitmap(SGPortLockVideoWidth, SGPortLockVideoHeight);
     if (g) {
-        CGContextTranslateCTM(g, 0, canvas.size.height);
-        CGContextScaleCTM(g, 1, -1);
+        CGContextTranslateCTM(g, 0, SGPortLockVideoHeight);
+        CGContextScaleCTM(g, (CGFloat)SGPortLockVideoWidth/SGPortLockCardWidth, -(CGFloat)SGPortLockVideoHeight/SGPortLockCardHeight);
         CGContextSetInterpolationQuality(g, kCGInterpolationHigh);
     }
     return g;
@@ -549,11 +550,11 @@ static CTFrameRef frameIn(CTFramesetterRef setter, CGSize size) {
         _coverProvider = nil;
     }
     if (!_cover) return;
-    // At most 640 px per side is kept for repeated artwork composites; the tiny
+    // At most 1280 px per side is kept for repeated artwork composites; the tiny
     // sample doubles as soft focus and a cheap per-track color estimate.
     size_t width = CGImageGetWidth(_cover), height = CGImageGetHeight(_cover);
-    if (MAX(width,height) > 640) {
-        CGFloat scale = 640. / MAX(width,height);
+    if (MAX(width,height) > SGPortLockVideoHeight) {
+        CGFloat scale = (CGFloat)SGPortLockVideoHeight / MAX(width,height);
         CGContextRef reduced = bitmap(MAX(1,round(width*scale)), MAX(1,round(height*scale)));
         if (reduced) {
             CGContextSetInterpolationQuality(reduced, kCGInterpolationHigh);

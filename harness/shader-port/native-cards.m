@@ -49,13 +49,13 @@ static id render(SGPortCardDrawing *drawing, NSString *key, SGPortCardCueText *c
 
 static NSData *pixels(id image) {
     CGImageRef ref = (__bridge CGImageRef)image;
-    check(ref && CGImageGetWidth(ref) == 480 && CGImageGetHeight(ref) == 640,@"native card is 480×640");
-    check(CGImageGetBytesPerRow(ref) == 480*4,@"RGBA card stride");
+    check(ref && CGImageGetWidth(ref) == 960 && CGImageGetHeight(ref) == 1280,@"native card is 960×1280");
+    check(CGImageGetBytesPerRow(ref) == 960*4,@"RGBA card stride");
     return CFBridgingRelease(CGDataProviderCopyData(CGImageGetDataProvider(ref)));
 }
 
 static NSUInteger pixel(NSData *bytes, NSUInteger x, NSUInteger y) {
-    const unsigned char *p = (const unsigned char *)bytes.bytes + (y*480+x)*4;
+    const unsigned char *p = (const unsigned char *)bytes.bytes + ((y*2)*960+x*2)*4;
     check(p[3] == 255,@"opaque artwork");
     return (p[0] << 16) | (p[1] << 8) | p[2];
 }
@@ -105,8 +105,8 @@ static void cacheTests(SGPortCardDrawing *drawing, SGPortCardCueText *text) {
 static CGRect changes(NSData *a, NSData *b) {
     CGRect bounds = CGRectNull;
     const uint32_t *left = a.bytes, *right = b.bytes;
-    for (NSUInteger i = 0; i < 480*640; i++)
-        if (left[i] != right[i]) bounds = CGRectUnion(bounds,CGRectMake(i%480,i/480,1,1));
+    for (NSUInteger i = 0; i < 960*1280; i++)
+        if (left[i] != right[i]) bounds = CGRectUnion(bounds,CGRectMake((i%960)/2.,(i/960)/2.,.5,.5));
     check(!CGRectIsNull(bounds),@"visible ink");
     return bounds;
 }
@@ -332,7 +332,7 @@ int main(int argc, char **argv) {
         }
         printf("%lu styles; distinct with/without cover; lyric/rest/Unicode, fallback, cancellation and cache checks passed\n",
                (unsigned long)count);
-        printf("Mac, 480×640: %.2f ms first render, %.2f ms new cue with cached artwork, %.3f ms cache hit (means)\n",
+        printf("Mac, 960×1280: %.2f ms first render, %.2f ms new cue with cached artwork, %.3f ms cache hit (means)\n",
                1000*coldTime/count,1000*warmTime/(count-coverOnly),1000*cacheTime/(count*40));
     }
 }

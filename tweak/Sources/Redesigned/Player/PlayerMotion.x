@@ -368,6 +368,12 @@ static void layOut(void) {
     CGRect frame = CGRectMake(0, 0, size.width, MAX(size.height, screen) + field.bleed.bottom);
     if (!CGRectEqualToRect(sg_motion.frame, frame)) sg_motion.frame = frame;
     sg_motion.screenHeight = screen;
+    static BOOL knownFill, lastFill;
+    BOOL fill = SGFlag(SGRKeyPlayerFillArtwork, NO);
+    if (!knownFill || fill != lastFill) {
+        knownFill = YES; lastFill = fill;
+        [sg_motion setNeedsLayout];
+    }
 }
 
 static void cover(BOOL covering) {
@@ -443,7 +449,8 @@ static BOOL sg_stageTakesCover;
 static BOOL coverWanted(void) {
 #if SG_CLOVER
     // A field-only shader retires the full-screen view, not its claim on the sleeve.
-    if (SGShaderPortFieldCoverage(SGRPlayerField()) == SGShaderPortFieldOnly && stillWanted()) return NO;
+    if (SGShaderPortFieldCoverage(SGRPlayerField()) == SGShaderPortFieldOnly && stillWanted() &&
+        (SGRPlayerStillOn() || sg_stillOf)) return NO;
 #endif
     return sg_motion == nil && !sg_stageTakesCover;
 }
@@ -559,12 +566,13 @@ static BOOL animatedBackground(void) {
     return SGRPlayerBackground() == SGRPlayerBackgroundAnimated && !SGRPlayerNativeVideoShowing() && !sg_customVideo;
 }
 
+// The custom static-cover option is a fallback, not a request to suppress available video.
 static BOOL clipWanted(void) {
     return animatedBackground() && motionAllowed();
 }
 
 static BOOL stillWanted(void) {
-    return animatedBackground() && SGRPlayerStillOn();
+    return animatedBackground() && (SGRPlayerStillOn() || SGFlag(SGRKeyPlayerStaticCover, NO));
 }
 
 static BOOL showStill(void);
@@ -747,6 +755,13 @@ static BOOL showStill(void) {
     return YES;
 }
 
+void SGRPlayerStaticCoverUpdate(void) {
+    if (sg_stillOf && !stillWanted()) clear(YES);
+    else if (stillWanted()) showStill();
+    [sg_follower restart];
+    SGRPlayerVisualiserUpdate();
+}
+
 void SGRPlayerStillChanged(void) {
 #if SG_CLOVER
     if (SGShaderPortFieldCoverage(SGRPlayerField()) == SGShaderPortFieldOnly)
@@ -766,7 +781,7 @@ void SGRPlayerStillChanged(void) {
             showStill();
         }
     } else {
-        if (sg_stillOf) clear(YES);
+        if (sg_stillOf && !stillWanted()) clear(YES);
         else if (sg_motion && sg_shown && sg_motionFile && sg_motionPoster &&
                  sg_motionPoster.size.width > 0 && sg_motionPoster.size.height / sg_motionPoster.size.width <= kSquareAspect &&
                  [sg_shown isEqualToString:sg_track] && consumerVisible() && clipWanted()) {
@@ -800,7 +815,7 @@ void SGRPlayerReconcileFallbackSwitches(void) {
 
 BOOL SGRPlayerVisualiserFallbackWanted(void) {
     // This stand-in has its own heat switch. It needs a confirmed miss, not a decoder.
-    return SGRPlayerAnimatedVisualiserOn() && !SGRPlayerStillOn() && [sg_noClip isEqualToString:sg_track]
+    return SGRPlayerAnimatedVisualiserOn() && !stillWanted() && [sg_noClip isEqualToString:sg_track]
         && consumerVisible() && animatedBackground()
         && SGRResolveMotion(SGRMotionPreference(), UIAccessibilityIsReduceMotionEnabled(),
                             NSProcessInfo.processInfo.lowPowerModeEnabled) != SGRMotionReduced;
